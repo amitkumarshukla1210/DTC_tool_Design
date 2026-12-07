@@ -26,6 +26,7 @@ from .costing_setup import NESTING_VARIABLES, OVERRIDABLE_PART_ITEMS, RM_FAMILIE
 from .trace import Trace
 
 FAMILIES = RM_FAMILIES
+RETIRED_INPUTS = ("runner_pct", "yield_pct")         # stage 69
 
 
 class RMError(ValueError):
@@ -53,11 +54,10 @@ def _inputs(setup: dict, family: str) -> list[dict]:
     if not rows:
         raise RMError(f"Master data has no RM formula inputs for {family} (scope {scope(family)} in "
                       "Countries, machines & formulas → Formula inputs).")
-    # stage 69: an input no formula of the scope uses (e.g. runner_pct kept in your own master data) is left out
+    # stage 69: runner_pct / yield_pct, retired by the design-based gross weight, are left out when no formula uses them
+    # (they stay in master data that was yours before the update)
     used = {n for r in setup["cost_formulas"] if r["scope"] == scope(family) for n in formula.names(r["formula"])}
-    if any(r["source"] == "part" and r["item"] == "blanks_per_sheet" for r in rows if r["variable"] in used):
-        used |= set(NESTING_VARIABLES)
-    return [r for r in rows if r["variable"] in used]
+    return [r for r in rows if r["variable"] in used or r["variable"] not in RETIRED_INPUTS]
 
 
 def _parameter_row(family: str, name: str) -> dict | None:

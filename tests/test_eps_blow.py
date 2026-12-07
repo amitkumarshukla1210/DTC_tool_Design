@@ -52,7 +52,9 @@ def test_eps_part_rm_tool_and_part_cost(tmp_path):
     rm = client.get(f"/api/parts/{pid}").json()["rm"]["latest"]
     vol_cm3 = (500 * 300 * 80 - 440 * 240 * 60) / 1000
     assert rm["net_weight_g"] == pytest.approx(vol_cm3 * 0.020, rel=1e-3)                      # foam density x volume
-    assert rm["gross_weight_g"] == pytest.approx(rm["net_weight_g"] * 1.03, rel=1e-3)           # 3 % trim and fines
+    assert rm["gross_weight_g"] == pytest.approx(rm["net_weight_g"], rel=1e-6)                  # stage 69: no feed system
+    n = client.get(f"/api/parts/{pid}/rm-cost/trace").json()["nodes"]
+    assert n["calc:input_g"]["value"] == pytest.approx(rm["net_weight_g"] * 1.04, rel=1e-3)     # 4 % bead / steam loss
     tool = client.post(f"/api/parts/{pid}/tool-cost", json={})
     assert tool.status_code == 200, tool.text
     tr = client.get(f"/api/parts/{pid}/tool-cost/trace").json()
