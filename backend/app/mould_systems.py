@@ -24,7 +24,7 @@ from . import formula, master_data, mould_db, register_setup
 from . import projects_db as db
 
 EXAMPLE = "EXAMPLE - typical engineering rule: replace with your toolroom's practice"
-SYSTEMS = ("gate", "overflow", "ejection", "cooling")
+SYSTEMS = ("gate", "overflow", "ejection", "cooling", "feed")
 KINDS = ("value", "check")
 TYPES = ("plastic", "die_casting", "eps", "blow", "foundry")
 
@@ -37,7 +37,8 @@ FACTS = {
     "cavities": "Cavities of the mould", "layout_rows": "Rows of cavities", "layout_cols": "Columns of cavities",
     "runner_len_mm": "Runner length from the sprue to the farthest gate (mm)", "hot_runner_on": "1 with a hot runner, else 0",
     "density_g_cm3": "Density of the part material (g/cm³)",
-    "spacer_block_mm": "Spacer block height of the mould base (mm)", "ejector_plates_mm": "Ejector + retainer plates together (mm)",
+    "spacer_block_mm": "Spacer block height of the mould base (mm)",
+    "a_plate_mm": "A plate (cavity plate) of the mould base (mm)", "clamp_plates_mm": "Clamp plates of the mould base, both (mm)", "ejector_plates_mm": "Ejector + retainer plates together (mm)",
     "cope_h_mm": "Foundry: cope flask height = sprue head (mm)", "fill_gun_bom": "EPS: fill guns in the tool BOM",
     "melt_c": "Melt / metal / pour temperature (Process windows, °C)", "mould_c": "Mould / die temperature (°C)",
     "eject_c": "Part temperature at ejection (°C)", "diffusivity_mm2_s": "Thermal diffusivity (Flow materials, mm²/s)",
@@ -340,6 +341,8 @@ def design_facts(part: dict, shape, cells: list, rows: int, cols: int, val, base
             "runner_len_mm": (reach + max(bb.xlen, bb.ylen) / 2) if len(cells) > 1 else 0.0,
             "hot_runner_on": 1.0 if val("v:hot_runner", 0) > 0 else 0.0,
             "density_g_cm3": float(part.get("density_g_cm3") or 0) or (weight / max(vol / 1000, 1e-6) if weight else 1.0),
+            "a_plate_mm": float(base.get("a_plate_mm") or 0), "clamp_plates_mm": float(base.get("clamp_plates_mm") or 0),
+            "cope_h_mm": float(base.get("a_plate_mm") or 200),
             "spacer_block_mm": float(base.get("spacer_block_mm") or 0), "ejector_plates_mm": float(base.get("ejector_plates_mm") or 0),
             "fill_gun_bom": float(fill.get("quantity") or 0)}
 

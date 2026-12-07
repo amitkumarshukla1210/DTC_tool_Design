@@ -21,7 +21,7 @@ out, the rate is shown as missing and the result is marked as not priced.
 
 from __future__ import annotations
 
-from . import costing_setup, master_data, rate_engine, rates
+from . import costing_setup, formula, master_data, rate_engine, rates
 from .costing_setup import NESTING_VARIABLES, OVERRIDABLE_PART_ITEMS, RM_FAMILIES
 from .trace import Trace
 
@@ -53,7 +53,11 @@ def _inputs(setup: dict, family: str) -> list[dict]:
     if not rows:
         raise RMError(f"Master data has no RM formula inputs for {family} (scope {scope(family)} in "
                       "Countries, machines & formulas → Formula inputs).")
-    return rows
+    # stage 69: an input no formula of the scope uses (e.g. runner_pct kept in your own master data) is left out
+    used = {n for r in setup["cost_formulas"] if r["scope"] == scope(family) for n in formula.names(r["formula"])}
+    if any(r["source"] == "part" and r["item"] == "blanks_per_sheet" for r in rows if r["variable"] in used):
+        used |= set(NESTING_VARIABLES)
+    return [r for r in rows if r["variable"] in used]
 
 
 def _parameter_row(family: str, name: str) -> dict | None:

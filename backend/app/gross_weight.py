@@ -19,9 +19,12 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
-from . import costing_setup, register_setup, rm_cost
+from . import costing_setup, feed_weight, register_setup, rm_cost
+from .trace import Trace
 
 PART_FIELDS = ("thickness_mm", "blank_length_mm", "blank_width_mm")
+FEED_NOTE = ("No tool design on the Estimate page: type the feed system (sprue, runner, gates, biscuit, overflows, risers) in "
+             "grams per part. The Part register works it out from the part's tool design.")
 # API field -> rate category of the formula input it replaces
 RATE_FIELDS = {"material_rate_per_kg": "material", "scrap_rate_per_kg": "material_scrap"}
 
@@ -58,6 +61,12 @@ class GrossWeightInput(BaseModel):
     runner_pct: Optional[float] = Field(None, ge=0, le=500)
     yield_pct: Optional[float] = Field(None, gt=0, le=100)
     process_loss_pct: Optional[float] = Field(None, ge=0, le=50)
+
+    # Stage 69: feed system per part (g): sprue, runner, gates, biscuit, overflows, risers. The Estimate page has no tool
+    # design yet, so you type it (empty = 0, gross = net); the Part register works it out from the part's tool design.
+    feed_g: Optional[float] = Field(None, ge=0)
+    # Sheet metal: the strip of a stage (multi-stage) die is a blank strip; a progressive tool keeps its carrier
+    die: Literal["stage", "progressive"] = "stage"
 
     # Sheet metal
     thickness_mm: Optional[float] = Field(None, gt=0)
@@ -109,8 +118,26 @@ def calculate(inp: GrossWeightInput) -> dict:
         v = getattr(inp, k)
         if v is not None:
             part[k] = {"value": v, "unit": "mm", "source": cad if k in inp.estimated else you}
+    t = Trace("")
+    notes = []
+    if family in feed_weight.MOULD_TYPES and "feed_g" not in given:
+        if inp.feed_g is None:
+            notes.append(FEED_NOTE)
+        part["feed_g"] = {"value": inp.feed_g or 0.0, "unit": "g", "label": "Feed system per part",
+                          "source": you if inp.feed_g is not None else {"type": "base", "note": FEED_NOTE}}
+    if family == "sheet_metal":
+        for k in PART_FIELDS:
+            v = given.pop(k, None)
+            src = you if v is not None else part[k]["source"]
+            t.add_input(f"in:{k}", k.replace("_mm", "").replace("_", " ").capitalize(), v if v is not None else part[k]["value"], "mm", src)
+            part[k] = f"in:{k}"
+        st = feed_weight.strip(t, "in:thickness_mm", "in:blank_length_mm", "in:blank_width_mm", inp.die == "progressive")
+        for k in ("strip_pitch_mm", "strip_width_mm"):
+            if k not in given:
+                part[k] = st[k]
     r = rm_cost.run(family, country=(inp.country or default_country()).upper(), as_of=inp.as_of,
-                    material=inp.material, part=part, given=given, given_source=you)
+                    material=inp.material, part=part, given=given, given_source=you, trace=t)
+    r["notes"] = notes
 
     # Named results kept for older callers of this API (they follow the formula names in master data).
     n = r["named"]

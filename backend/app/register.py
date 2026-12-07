@@ -1232,19 +1232,79 @@ def _rm_compute(part_id: int, country: str | None = None) -> dict:
     country = (country or d["country"] or register_setup.settings()["default_country"]).upper()
     as_of = d["costing_month"] or rates.current_month()
     t.overrides = (d.get("trace_overrides") or {}).get("rm") or {}
-    r = rm_cost.run(family, country=country, as_of=as_of, material=d["material"], part=part, given=overrides,
-                    given_source={"type": "user", "note": f"Typed in the part register for {d['part_code']}"}, trace=t)
+    you = {"type": "user", "note": f"Typed in the part register for {d['part_code']}"}
+    feed = _rm_feed(part_id, d, rev, g, t, family, part, overrides, you)        # stage 69: gross weight from the tool design
+    given = {k: v for k, v in overrides.items() if k not in feed["taken"]}
+    r = rm_cost.run(family, country=country, as_of=as_of, material=d["material"], part=part, given=given,
+                    given_source=you, trace=t)
+    r["feed"] = {k: v for k, v in feed.items() if k != "taken"}
     r["blank"] = blank if family == "sheet_metal" else None
     r["stock"] = stock
     r["key"] = {"blank": [blank["length"], blank["width"]] if family == "sheet_metal" else None,
                 **({"stock": [stock["shape"], stock["size_mm"], stock["width_mm"], stock["length_mm"]]} if stock else {}),
                 "overrides": t.overrides, "revision_id": rev["id"], "material": d["material"], "family": family, "country": country,
-                "as_of": as_of, "inputs": overrides, "net_weight_g": round(t.value("weight"), 6),
+                "as_of": as_of, "inputs": overrides, "net_weight_g": round(t.value("weight"), 6), "feed": feed["values"],
                 "rates": sorted(x["id"] for x in r["rates_used"]), "formulas": _formula_hash(family)}
     r["revision"] = {"id": rev["id"], "rev": rev["rev"]}
     r["process"] = d["process"]
     r["warnings"] = warnings
     return r
+
+
+def _rm_feed(part_id: int, d: dict, rev: dict, g: dict, t, family: str, part: dict, overrides: dict, you: dict) -> dict:
+    """Stage 69: the design-based part of the gross weight, traced into `t`, its node ids put in `part`.
+    Moulds: feed system per part (sprue, runner, gates, biscuit, overflows, risers) from the part's own tool design.
+    Sheet metal: strip pitch and width from the strip rules (stage dies: blank strip; progressive tool: with carrier).
+    A value typed under RM inputs wins and is traced as your input."""
+    from . import feed_weight
+    out = {"kind": "", "values": {}, "taken": set(), "problem": ""}
+    if family in feed_weight.MOULD_TYPES:
+        out["kind"] = "mould"
+        if overrides.get("feed_g") is not None:
+            return out
+        cap = {}
+        try:
+            tool = _tool_compute(part_id, capture=cap)
+        except (ToolNotApplicable, tool_cost.ToolCostError, RegisterError, ValueError) as exc:
+            raise RMNotApplicable(f"The gross weight comes from the tool design (feed system), and the tool cannot be "
+                                  f"worked out: {exc}") from None
+        inp = cap.get("inp")
+        facts = feed_weight.mould_facts(tool, g, float(g.get("wall_mm") or 0), bool(getattr(inp, "hot_runner", False)))
+        from . import mould_systems
+        try:
+            part["feed_g"] = feed_weight.mould_feed(t, family, facts, d["material"], mould_systems.typed(part_id),
+                                                    fixed={"part_weight_g": "weight", "density_g_cm3": "density"})
+        except feed_weight.FeedError as exc:
+            raise RMNotApplicable(f"Feed system of the tool design: {exc}") from None
+        rows = [k for k in t.nodes if k.startswith("feed:feed_")]
+        out["values"] = feed_weight.per_part_values(t, {k[5:]: k for k in rows})
+        out["cavities"] = int(tool.get("cavities") or 1)
+        out["hot_runner"] = bool(getattr(inp, "hot_runner", False))
+        out["base"] = f"{(tool.get('base') or {}).get('series', '')} {(tool.get('base') or {}).get('size_code', '')}".strip()
+        return out
+    if family == "sheet_metal":
+        out["kind"] = "strip"
+        labels = {"thickness_mm": "Sheet thickness", "blank_length_mm": "Flat blank length", "blank_width_mm": "Flat blank width"}
+        for k, label in labels.items():
+            v = part[k]
+            if overrides.get(k) is not None:
+                t.add_input(f"in:{k}", label, float(overrides[k]), "mm", you)
+            else:
+                t.add_input(f"in:{k}", label, v["value"], v.get("unit", "mm"), v.get("source"))
+            part[k] = f"in:{k}"
+            out["taken"].add(k)
+        progressive = d["process"] == "sheet_metal_progressive"
+        try:
+            st = feed_weight.strip(t, "in:thickness_mm", "in:blank_length_mm", "in:blank_width_mm", progressive)
+        except feed_weight.FeedError as exc:
+            raise RMNotApplicable(str(exc)) from None
+        for k in ("strip_pitch_mm", "strip_width_mm"):
+            if overrides.get(k) is None:
+                part[k] = st[k]
+        out["values"] = feed_weight.per_part_values(t, {k: st[k] for k in ("strip_pitch_mm", "strip_width_mm")})
+        out["progressive"] = progressive
+        out["feed_along"] = st["feed"]
+    return out
 
 
 def _rm_row(row) -> dict:

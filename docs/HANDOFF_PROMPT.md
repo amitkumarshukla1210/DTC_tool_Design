@@ -9,7 +9,7 @@ Project: **Design to Cost — Part Cost Estimator**, repository `amitkumarshukla
 I am Amit, Head of Operations / costing at an OEM (supply chain, production, strategic sourcing, projects; RM, part and tool cost,
 BOM cost and CAPEX, EBITDA, digital transformation). Answer simply, **INR first**.
 
-**State (27 Nov 2026):** stages 1–68 are built (68 = family tools: one mould / die for 2–4 parts, PR 96; 67 = header + copyright footer on every PDF / Excel, PR 95; fin fixes PR 94; 66 = output packs, PR 92; 66b = faster packs: first ZIP ~1 min, reuse unchanged simulation / FEA, PR 93; 65 = fin die set made to size 2400 × 1600 × 650 mm, ~4700 kg, PR 91; 63 = search on long dropdowns, 64 = fin parts in the country comparison and landed cost, both PR 90; PR 89 = foil width follows typed die rows + fin cases in the audit) (57-62 = heat-exchanger fin dies: cost PR 83, design PR 84, FEA PR 85, fin parts in Parts PR 86, fin simulation PR 87, oil & air system), plus the audit fixes PR 78 (FEA iterative solver, `fea_max_elements`), PR 80 (FEA `fea_mesh_per_circle`, core insert pins) and PR 81 (plastic cooling rod or plate, coring saving) (41 = progressive vs stage dies and tool life, PR 51; 42 = part-cost cycle time = the calculated
+**State (27 Nov 2026):** stages 1–69 are built (69 = gross weight from the actual tool design, PR 97; 68 = family tools: one mould / die for 2–4 parts, PR 96; 67 = header + copyright footer on every PDF / Excel, PR 95; fin fixes PR 94; 66 = output packs, PR 92; 66b = faster packs: first ZIP ~1 min, reuse unchanged simulation / FEA, PR 93; 65 = fin die set made to size 2400 × 1600 × 650 mm, ~4700 kg, PR 91; 63 = search on long dropdowns, 64 = fin parts in the country comparison and landed cost, both PR 90; PR 89 = foil width follows typed die rows + fin cases in the audit) (57-62 = heat-exchanger fin dies: cost PR 83, design PR 84, FEA PR 85, fin parts in Parts PR 86, fin simulation PR 87, oil & air system), plus the audit fixes PR 78 (FEA iterative solver, `fea_max_elements`), PR 80 (FEA `fea_mesh_per_circle`, core insert pins) and PR 81 (plastic cooling rod or plate, coring saving) (41 = progressive vs stage dies and tool life, PR 51; 42 = part-cost cycle time = the calculated
 cycle, PR 53; 43 = toolmaker review, 44 = design skills, both PR 55; 45 = tool internals, production data, FEA, 3D outputs, PR 57; fixes PR 59, 61, 62;
 46 = cavities, gate, overflow, ejection, cooling of the mould, PR 64; 47 = saved files with revisions, 48 = India vs China per cost line,
 49 = scrap reuse and scrap rate % of RM, all PR 66; 50 = several countries per part, traces for admin, tool life per part,
@@ -212,6 +212,19 @@ What the later stages added (details in README):
   "Family split" first), pack.zip. Audit: FAMILY_CASES (5), 1,424 calls, 0 findings. One part = one family at most.
   Suite 588 passed (FEA tests need Gmsh + CalculiX: in a fresh cloud container pip install -r requirements-fea.txt,
   apt-get install calculix-ccx libglu1-mesa libxcursor1 libxft2 libxinerama1).
+- 69 (PR 97): gross weight from the actual tool design, no runner % / yield %. `feed_weight.py`: Mould systems rows system
+  **feed** (seed, EXAMPLE) per type → `feed_g` = feed_cm3 × density ÷ cavities (plastic sprue cone A plate + ½ clamp, runner Ø ×
+  cavities × max(layout runner_len_mm, runner_min_len_mm), gates; hot runner 0; die casting biscuit from a sized shot sleeve
+  `feed_sleeve_d` (sleeve_fill_pct, sleeve_len_d_ratio, sleeve_d_min_mm ≤ shot_sleeve_d_mm) + runner + gates + overflows; foundry
+  sprue × cope (a_plate) + runner + ingates + risers; EPS / blow 0). Facts from `register._tool_compute` (cavities, layout, base,
+  hot runner) via `mould_facts`; `_trace_rows` traces only the rows feed_g needs (nodes feed:*). Sheet: `strip()` with Strip rules
+  (both feed ways, smaller pitch × width; stage dies carrier 0, progressive Parameters carrier_mm) → nodes strip:*, gross =
+  strip_pitch_mm × strip_width_mm × t × ρ. Cost formulas gross_g moved only where still the old shipped text; old runner_pct /
+  yield_pct inputs removed, and `rm_cost._inputs` skips inputs no formula uses (users' old rows). `register._rm_feed`; key "feed";
+  typed feed_g / strip_* / blank under RM inputs win. Estimate page (`gross_weight.py`): feed_g typed (empty = 0 + note), `die`
+  stage / progressive. Examples: plastic cover 64.3 → 57.8 g (₹1.19 less), DC 246 → 268 g (₹6.03 more), FG260 596 → 453 g
+  (₹6.66 less), bracket 106.2 → 102.0 g. Open: family-mould parts still use their own tool's feed; 3D design shot sleeve still
+  shot_sleeve_d_mm; carrier_mm EXAMPLE 0.
 - To open a STEP: his CAD, eDrawings Viewer (SOLIDWORKS free downloads; not "3DEXPERIENCE Exchange", that is a SOLIDWORKS add-in),
   CAD Assistant, FreeCAD, or the app's own 3D viewer. Windows 3D Viewer opens the STL, not STEP.
 - Amit's PC: kit at `D:\Project\DTC Tool and mould`, app on port 8100, CalculiX 2.22 `ccx_static.exe` in

@@ -371,7 +371,7 @@ TABLES = {
     "mould_systems": {"title": "Mould systems", "unique": ("part_type", "name"), "columns": [
         col("part_type", "Part type", "part_type", PART_TYPES),
         col("step", "Order", "number"),
-        col("system", "System (gate, overflow, ejection, cooling)", "text", ("gate", "overflow", "ejection", "cooling")),
+        col("system", "System (gate, overflow, ejection, cooling, feed)", "text", ("gate", "overflow", "ejection", "cooling", "feed")),
         col("name", "Name (used by the rows after it)"),
         col("formula", "Value (formula); a check row: ok when true", "formula"),
         col("unit", "Unit", required=False),

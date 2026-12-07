@@ -2049,6 +2049,38 @@ table, saving), tool cost PDF and Excel (sheet *Family split* + the usual tool c
 read-me). Header and copyright footer as on every file. API: `/api/families…`. Files: `family_tool.py` (engine), `families.py`
 (storage, switch, outputs), `frontend/family-tools.*`.
 
+## Gross weight from the actual tool design (stage 69)
+
+No runner % and no casting yield % any more: the gross weight is what the part's own tool design pours or cuts per part.
+
+| Tool type | Gross weight per part | From the tool design |
+|---|---|---|
+| Plastic injection | net + (sprue + runner + gates) ÷ cavities | sprue: A plate + ½ clamp plates of the chosen mould base, cone `sprue_top_d_mm` → runner Ø; runner: Ø (stage 46) × length of the cavity layout (min `runner_min_len_mm`); gates: n × thickness × width × land. **Hot runner: feed = 0, gross = net** |
+| Die casting | net + (biscuit + runner + gates + overflows) ÷ cavities | shot sleeve Ø sized from the metal of the shot (`sleeve_fill_pct`, `sleeve_len_d_ratio`, between `sleeve_d_min_mm` and `shot_sleeve_d_mm`) × `biscuit_mm`; runner and gates from the gate area; overflows of the die |
+| Foundry | net + (sprue + runner + ingates + risers) ÷ cavities | sprue Ø (choke area) × cope height; square runner; ingates × `ingate_len_mm`; `risers_per_cavity` risers, H = Ø |
+| EPS, PET stretch blow | net (nothing is cut off) | bead / steam / trim loss stays the loss % |
+| Sheet metal, stage dies | one pitch of a **blank strip** = (blank along the feed + bridge) × (blank across + 2 × edge) × t × density | Strip rules (bridge, edge); both feed directions tried, smaller strip area wins; no carrier |
+| Sheet metal, progressive | one pitch of the strip, **with carrier** = pitch × strip width × t × density | Strip rules + Parameters → `carrier_mm` (EXAMPLE 0: type your carrier) |
+| Fin, machined | unchanged (fin: foil per stroke; machined: bar stock) | |
+
+The **process / melt loss %** stays a separate traced line: material used = gross × (1 + loss %). Every step is a formula row of
+*Mould & die database → Mould systems*, system **feed** (sheet metal: *Strip rules*) and opens to its inputs in the trace: cavities,
+layout, mould base, hot runner from the part's tool cost, Design rules (new EXAMPLE rows above), flow data of the material. A feed weight,
+strip pitch or strip width typed under *RM inputs* wins (traced as your input). A new tool design (cavities, hot runner, rule) makes a
+new RM version. The Estimate page (no tool yet) asks for the feed weight in grams (empty = gross = net) and stage / progressive.
+
+| Sample part (EXAMPLE rates) | Before (%) | Now (design) | ₹ effect per part |
+|---|---|---|---|
+| Plastic cover ABS, 1 cavity (net 55.9 g) | 64.3 g (runner 15 %) | 57.8 g (sprue 1.4 cm³, runner, gate) | **₹1.19 less** |
+| Same, 4 cavities cold runner | 64.3 g | 64.3 g (runner 696 mm) | ₹0 |
+| Die-cast cover ADC12 (net 147 g) | 246 g (yield 60 %) | 268 g (biscuit Ø40 × 25, overflows) | **₹6.03 more** |
+| Grey iron cover FG260 (net 387 g) | 596 g (yield 65 %) | 453 g (sprue, runner, ingate, riser) | **₹6.66 less** |
+| Bracket CRCA, stage dies (net 92.6 g) | 106.2 g (gap 5 mm) | 102.0 g (pitch 52.4 × strip 124 mm) | **₹0.27 less** |
+
+Stored RM versions show "changed since version n" until recalculated. Shipped Cost formulas `gross_g` were moved to the design formula
+only where they were still the shipped formula (your own formulas stay); `runner_pct` / `yield_pct` are no longer used.
+Files: `feed_weight.py`, `register._rm_feed`, `gross_weight.py` (Estimate page).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
