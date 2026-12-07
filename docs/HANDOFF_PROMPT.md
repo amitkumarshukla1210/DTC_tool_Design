@@ -224,7 +224,7 @@ What the later stages added (details in README):
   typed feed_g / strip_* / blank under RM inputs win. Estimate page (`gross_weight.py`): feed_g typed (empty = 0 + note), `die`
   stage / progressive. Examples: plastic cover 64.3 → 57.8 g (₹1.19 less), DC 246 → 268 g (₹6.03 more), FG260 596 → 453 g
   (₹6.66 less), bracket 106.2 → 102.0 g. Open: family-mould parts still use their own tool's feed; 3D design shot sleeve still
-  shot_sleeve_d_mm; carrier_mm EXAMPLE 0.
+  shot_sleeve_d_mm; carrier_mm EXAMPLE 0. Suite 597 passed (1 skipped: Tesseract), audit 1,424 calls 0 findings.
 - To open a STEP: his CAD, eDrawings Viewer (SOLIDWORKS free downloads; not "3DEXPERIENCE Exchange", that is a SOLIDWORKS add-in),
   CAD Assistant, FreeCAD, or the app's own 3D viewer. Windows 3D Viewer opens the STL, not STEP.
 - Amit's PC: kit at `D:\Project\DTC Tool and mould`, app on port 8100, CalculiX 2.22 `ccx_static.exe` in
