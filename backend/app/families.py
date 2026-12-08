@@ -14,7 +14,7 @@ import zipfile
 
 from sqlalchemy import select
 
-from . import family_tool, register, register_setup, tool_cost
+from . import family_tool, output_pack, register, register_setup, tool_cost
 from . import projects_db as db
 from .family_tool import FamilyError
 
@@ -482,7 +482,23 @@ def pack(fid: int, version: int | None = None) -> bytes:
         z.writestr(f"{code}_family_tool_cost.pdf", pdf(fid, version))
         z.writestr(f"{code}_family_tool_cost.xlsx", excel(fid, version))
         z.writestr(f"{code}_family_bom.csv", bom.getvalue())
+        design = []
+        for s in tr["shares"]:
+            rev, files = output_pack.design_files(int(s["part_id"]))
+            if not files:
+                design.append(f"   - {s['part_code']}: no finished output pack yet (make it on the Output packs page, then download "
+                              "this family pack again)")
+                continue
+            used: set = set()
+            for folder, name, file_id in files:
+                arc = f"Parts tool design/{output_pack._safe(s['part_code'])}/{output_pack._safe(folder)}/{output_pack._safe(name)}"
+                if arc in used:
+                    continue
+                used.add(arc)
+                z.writestr(arc, output_pack._bytes(file_id))
+            design.append(f"   ✓ {s['part_code']}: {len(used)} files from output pack {rev}")
         z.writestr("README.txt", f"Family tool {code} · {tr['mode_label']}\nVersion {tr.get('version') or 'live'} · {tr['country']} "
                                  f"{tr['as_of']}\nParts: " + ", ".join(f"{s['part_code']} {s['pct']:.2f} %" for s in tr["shares"])
-                                 + "\nThe parts' own outputs (drawings, simulation, FEA ...) are in each part's output pack.\n")
+                                 + "\n\nTool / mould design of each part (design pack, 2D, 3D, strip layout) in 'Parts tool design':\n"
+                                 + "\n".join(design) + "\nSimulation, FEA and costs of each part stay in the part's own output pack.\n")
     return buf.getvalue()

@@ -721,7 +721,7 @@ async function packLoad(p = part) {
   try {
     const o = await api(`/api/parts/${p.id}/output-packs`);
     if (part !== p || !$("packOut")) return;
-    $("packOut").innerHTML = window.OutputPacks.panelHtml(o);
+    window.OutputPacks.swap($("packOut"), window.OutputPacks.panelHtml(o));      // keeps your scroll while the pack runs
     if (window.OutputPacks.busy(o.packs) || o.auto_in_s != null) packTimer = setTimeout(() => packLoad(p), 3000);
   } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; }
 }

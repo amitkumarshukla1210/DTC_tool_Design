@@ -1,7 +1,7 @@
 // Output packs page (stage 66): every part of your tool groups, its newest pack (progress, every output, the ZIP) and,
 // on request, every earlier revision. While a pack runs the page asks again every 5 s.
 (function () {
-  const { $, esc, api } = window.DTC;
+  const { $, esc, api, thumb } = window.DTC;
   const form = $("filters");
   let timer = null;
   const TYPES = { plastic: "Plastic mould", die_casting: "Die casting", foundry: "Foundry", sheet_metal: "Press parts", fin: "Fin press die",
@@ -24,9 +24,12 @@
       const all = form.all.checked;
       const cols = r.columns;
       const body = parts.map((p) => {
-        const packs = all ? p.packs : p.packs.slice(0, 1);
+        // newest pack; while it waits or runs, the last finished one stays under it, so its files can still be downloaded
+        const done = p.packs.find((x) => x.status === "done");
+        const packs = all ? p.packs : done && done !== p.packs[0] && window.OutputPacks.busy(p.packs.slice(0, 1)) ? [p.packs[0], done] : p.packs.slice(0, 1);
         const busy = window.OutputPacks.busy(p.packs);
-        const partCell = `<a class="link" href="/parts?part=${p.id}"><b>${esc(p.part_code)}</b></a> · ${esc(p.name)}
+        const partCell = `<a href="/parts?part=${p.id}" class="pk-thumb">${thumb(p.thumbnail_file_id)}</a>
+          <a class="link" href="/parts?part=${p.id}"><b>${esc(p.part_code)}</b></a> · ${esc(p.name)}
           <div class="note">${esc(p.project)} · ${esc(TYPES[p.part_type] || p.part_type || "–")}${p.packs.length > 1 ? ` · ${p.packs.length} revisions` : ""}</div>
           <button type="button" class="btn btn-outline small op-start" data-part="${p.id}" ${busy ? "disabled" : ""}>${p.packs.length ? "New revision" : "Make output pack"}</button>`;
         if (!packs.length) {
@@ -34,10 +37,10 @@
         }
         return window.OutputPacks.rows(p.id, packs, cols, { partCell, all: true });
       }).join("");
-      $("out").innerHTML = parts.length ? `<div class="table-wrap"><table class="cost-table pk-table">${window.OutputPacks.head(cols, true)}<tbody>${body}</tbody></table></div>`
-        : '<p class="note">No part matches.</p>';
+      window.OutputPacks.swap($("out"), parts.length ? `<div class="table-wrap"><table class="cost-table pk-table">${window.OutputPacks.head(cols, true)}<tbody>${body}</tbody></table></div>`
+        : '<p class="note">No part matches.</p>');
       if (r.parts.some((p) => window.OutputPacks.busy(p.packs))) timer = setTimeout(load, 5000);
-    } catch (err) { $("out").innerHTML = `<p class="status error">${esc(err.message)}</p>`; }
+    } catch (err) { window.OutputPacks.swap($("out"), `<p class="status error">${esc(err.message)}</p>`); }
   }
 
   document.addEventListener("click", async (e) => {

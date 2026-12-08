@@ -678,6 +678,23 @@ def item_file(part_id: int, pack_id: int, n: int, k: int = 0) -> tuple[bytes, st
     return _bytes(files[k]["file_id"]), files[k]["filename"]
 
 
+FAMILY_GROUPS = ("design", "2d", "3d", "strip")     # what a family tool pack takes from each part's own pack
+
+
+def design_files(part_id: int) -> tuple[str | None, list[tuple[str, str, int]]]:
+    """Tool / mould design files (design pack, 2D, 3D, strip layout) of the part's newest finished output pack:
+    (revision, [(folder, file name, file id)]); (None, []) when no pack of the part has finished yet."""
+    done = next((p for p in packs(part_id) if p["status"] == "done"), None)
+    if not done:
+        return None, []
+    out = []
+    for it in done["items"]:
+        if it["group"] in FAMILY_GROUPS:
+            for f in it.get("files") or ([it] if it.get("file_id") else []):
+                out.append((GROUP_LABEL[it["group"]], f["filename"], f["file_id"]))
+    return done["rev"], out
+
+
 def zip_file(part_id: int, pack_id: int) -> tuple[bytes, str]:
     p = get_pack(part_id, pack_id)
     if not p.get("zip_file_id"):
@@ -691,8 +708,11 @@ def listing(project_id: int | None = None, group: str = "") -> dict:
     g = scope.groups()
     procs = register_setup.processes()
     with db.engine().connect() as conn:
-        q = select(db.parts.c.id, db.parts.c.part_code, db.parts.c.name, db.parts.c.process, db.parts.c.project_id,
-                   db.parts.c.status, db.projects.c.code.label("project")).join(db.projects, db.projects.c.id == db.parts.c.project_id)
+        cur = db.revisions.alias("cur")                  # the picture of the current revision, as in the part list
+        q = (select(db.parts.c.id, db.parts.c.part_code, db.parts.c.name, db.parts.c.process, db.parts.c.project_id,
+                    db.parts.c.status, db.projects.c.code.label("project"), cur.c.thumbnail_file_id)
+             .join(db.projects, db.projects.c.id == db.parts.c.project_id)
+             .outerjoin(cur, cur.c.id == db.parts.c.current_revision_id))
         if project_id:
             q = q.where(db.parts.c.project_id == project_id)
         parts = [dict(r) for r in conn.execute(q.order_by(db.projects.c.code, db.parts.c.part_code)).mappings()]

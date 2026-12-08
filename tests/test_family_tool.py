@@ -174,3 +174,25 @@ def test_outputs_pdf_excel_layout_and_pack():
     # the parts' own outputs do not change
     assert client.get(f"/api/parts/{a}/tool-cost/export.pdf").content[:4] == b"%PDF"
     assert client.get("/api/families").json()[0]["latest"]["version"] == 1
+
+
+def test_family_pack_has_each_parts_tool_design():
+    """Family pack ZIP: tool / mould design of every part (from its newest finished output pack), or a note when none."""
+    from backend.app import output_pack
+    from backend.app import projects_db as db
+    fam, a, b = plastic_family("FD")
+    design = output_pack._store(b"%PDF-design", "mould design pack.pdf")
+    step = output_pack._store(b"ISO-10303", "mould.step")
+    cost = output_pack._store(b"PK-cost", "tool cost.xlsx")
+    with db.engine().begin() as conn:
+        conn.execute(db.output_packs.insert().values(part_id=a, rev_no=0, status="done", progress=100, items=[
+            {"group": "design", "label": "Mould design pack", "file_id": design, "filename": "mould design pack.pdf"},
+            {"group": "3d", "label": "3D mould", "files": [{"file_id": step, "filename": "mould.step"}]},
+            {"group": "tool_cost", "label": "Tool cost", "file_id": cost, "filename": "tool cost.xlsx"}]))
+        conn.execute(db.output_packs.insert().values(part_id=a, rev_no=1, status="queued", progress=0, items=[]))
+    z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/families/{fam['id']}/pack.zip").content))
+    names = [n for n in z.namelist() if n.startswith("Parts tool design/")]
+    assert len(names) == 2 and not any("cost" in n for n in names)        # design and 3D only, from the finished Rev.00
+    assert z.read(next(n for n in names if n.endswith(".step"))) == b"ISO-10303"
+    readme = z.read("README.txt").decode()
+    assert "FD-A: 2 files from output pack Rev.00" in readme and "FD-B: no finished output pack yet" in readme

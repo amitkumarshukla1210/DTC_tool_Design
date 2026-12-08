@@ -183,3 +183,7 @@ tr.tf-hidden { display: none; }
 .pk-table td { min-width: 120px; }
 .pk-table .btn { white-space: nowrap; }
 .pk-auto, .pk-auto label { font-size: 13px; text-transform: none; letter-spacing: normal; font-weight: 400; color: var(--grey, #555); }
+/* Output packs page: the part picture above its code */
+.pk-thumb { display: block; margin-bottom: 6px; }
+.pk-thumb img.thumb, .pk-thumb span.thumb { width: 72px; height: 72px; object-fit: contain; border-radius: 6px; background: var(--grey-light);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted, #667); }

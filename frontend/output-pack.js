@@ -72,5 +72,19 @@ window.OutputPacks = (function () {
         : '<p class="note">No output pack yet.</p>'}`;
   }
 
-  return { panelHtml, rows, head, kindOf, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
+  // Refresh a block while packs run without moving what you look at: nothing is redrawn when nothing changed; otherwise the
+  // left / top scroll of each table and the block height are kept, so the page does not jump back to the left or up.
+  function swap(el, html) {
+    if (!el || el.dataset.html === html) return;
+    const wraps = [...el.querySelectorAll(".table-wrap")].map((w) => [w.scrollLeft, w.scrollTop]);
+    const x = window.scrollX, y = window.scrollY;
+    el.style.minHeight = `${el.offsetHeight}px`;
+    el.innerHTML = html;
+    el.dataset.html = html;
+    el.querySelectorAll(".table-wrap").forEach((w, i) => { if (wraps[i]) [w.scrollLeft, w.scrollTop] = wraps[i]; });
+    el.style.minHeight = "";
+    window.scrollTo(x, y);
+  }
+
+  return { panelHtml, rows, head, kindOf, swap, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
 })();
