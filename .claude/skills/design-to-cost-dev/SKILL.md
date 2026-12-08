@@ -3,7 +3,7 @@ name: design-to-cost-dev
 description: Use for any work on the Design to Cost / Part Cost Estimator repository (part, RM and tool cost, tool design and drawings, master data, rates, releases). Holds the project memory (stages 1-50) and the working rules (master data only added, main wins, one PR).
 ---
 
-Project: **Design to Cost — Part Cost Estimator**, repository `amitkumarshukla1210/Tool_part_cost_estimator`.
+Project: **Design to Cost — Part Cost Estimator**, repository `amitkumarshukla1210/DTC_tool_Design` (renamed from Tool_part_cost_estimator in Dec 2026; public; the app folder keeps the name Tool_part_cost_estimator).
 I am Amit, Head of Operations / costing at an OEM (supply chain, production, strategic sourcing, projects; RM, part and tool cost,
 BOM cost and CAPEX, EBITDA, digital transformation). Answer simply, **INR first**.
 

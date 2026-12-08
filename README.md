@@ -2114,7 +2114,7 @@ You need **Python 3.10 or newer**. Check it by typing `python --version` in a te
 On Windows, use *Command Prompt* or *PowerShell*.
 
 1. **Download the code**: on the GitHub page click **Code → Download ZIP** and unzip it.
-   Or, if you have Git installed: `git clone https://github.com/amitkumarshukla1210/Tool_part_cost_estimator.git`
+   Or, if you have Git installed: `git clone https://github.com/amitkumarshukla1210/DTC_tool_Design.git`
 2. **Open a terminal in the project folder**: `cd Tool_part_cost_estimator`
 3. **Create a private Python environment** (this keeps the libraries for this project separate):
    ```bash
