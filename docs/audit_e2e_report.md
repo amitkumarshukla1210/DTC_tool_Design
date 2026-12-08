@@ -1,6 +1,6 @@
 # End-to-end audit report
 
-Run on the current code, 2026-12-07 15:52, 1424 calls in 26.7 min.
+Run on the current code, 2026-12-08 16:28, 1424 calls in 28.2 min.
 
 | Case | Part type | Tools | RM INR | Tool CAPEX INR | Part cost INR | Findings |
 |---|---|---|---|---|---|---|
@@ -34,14 +34,15 @@ None.
 
 ## Slowest calls
 
-- 26 s fin_one_row_high `/api/parts/21/fin-design/all.zip`
-- 24 s fin_louver `/api/parts/20/fin-design/all.zip`
-- 18 s global `/api/examples/export.xlsx`
-- 18 s fin_7mm_plain `/api/parts/22/fin-design/all.zip`
-- 18 s family_eps `/api/parts/25/piece-cost`
-- 14 s family_plastic `/api/parts/23/piece-cost`
+- 25 s fin_louver `/api/parts/20/fin-design/all.zip`
+- 25 s fin_one_row_high `/api/parts/21/fin-design/all.zip`
+- 22 s family_plastic `/api/parts/23/piece-cost`
+- 20 s family_eps `/api/parts/25/piece-cost`
+- 20 s global `/api/examples/export.xlsx`
+- 19 s fin_7mm_plain `/api/parts/22/fin-design/all.zip`
+- 16 s global `/api/admin/backups`
 - 12 s plastic_high `/api/parts/2/vs-country/export.xlsx`
-- 12 s plastic_high `/api/parts/2/country-comparison`
-- 11 s global `/api/admin/backups`
-- 11 s plastic_large `/api/parts/3/vs-country`
-- 11 s family_diecast `/api/parts/28/piece-cost`
+- 12 s family_diecast `/api/parts/28/piece-cost`
+- 11 s robustness `/api/parts/34/drawing-data`
+- 11 s blow `/api/parts/17/country-comparison`
+- 10 s plastic_large `/api/parts/3/country-comparison`
