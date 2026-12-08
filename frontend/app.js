@@ -221,7 +221,7 @@ async function startStageB(data, material) {
   });
 
   // Fresh defaults (from Master data → Parameters) for each analysed part. Rates stay empty: the approved library rate is used.
-  for (const input of formB.elements) if (input.name) input.value = "";
+  for (const input of formB.elements) if (input.name && input.tagName !== "SELECT") input.value = "";
   for (const [key, value] of Object.entries(defaultsB[type])) if (formB.elements[key]) formB.elements[key].value = value;
   if (data.sheet_metal) {
     formB.elements.thickness_mm.value = data.sheet_metal.thickness_mm;
@@ -254,6 +254,7 @@ async function calculateB() {
   const body = { part_type: m.part_type, net_weight_g: m.net_weight_g, density_g_cm3: m.density_g_cm3,
     material: chosenMaterial()?.material ?? registered?.material ?? "", country: $("country").value, estimated: [] };
   if ($("asOf").value.trim()) body.as_of = $("asOf").value.trim();
+  if (m.part_type === "sheet_metal" && formB.elements.die) body.die = formB.elements.die.value; // stage 69: strip of the tool
   for (const input of formB.querySelectorAll("label:not([hidden]) input")) {
     if (input.value === "") continue;
     const same = input.value === baseline[input.name];
@@ -275,7 +276,7 @@ async function calculateB() {
     if (!res.ok) throw new Error(errorText(data.detail));
     lastB = data;
     lastCurrency = data.currency;
-    $("statusB").textContent = data.missing.join(" ");
+    $("statusB").textContent = [...data.missing, ...(data.notes || [])].join(" ");
     $("resultsB").hidden = false;
     showResultsB(data);
   } catch (err) {
@@ -602,6 +603,7 @@ function toolBody() {
     material: chosenMaterial()?.material ?? registered?.material ?? "",
   };
   if ($("asOf").value.trim()) body.as_of = $("asOf").value.trim();
+  if (m.part_type === "sheet_metal" && formB.elements.die) body.die = formB.elements.die.value; // stage 69: strip of the tool
   for (const k of ["slides_per_cavity", "lifters_per_cavity", "inserts_per_cavity"]) {
     body[k] = formM.elements[k].closest("label").hidden ? 0 : Number(formM.elements[k].value || 0);
   }

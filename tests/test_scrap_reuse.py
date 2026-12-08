@@ -9,12 +9,13 @@ from backend.app.main import app
 from tests.test_rm_cost import add_part, project
 
 client = TestClient(app)
-PART = {"net_weight_g": {"value": 1400, "unit": "g", "label": "Net weight"}}
+PART = {"net_weight_g": {"value": 1400, "unit": "g", "label": "Net weight"},
+        "feed_g": {"value": 600, "unit": "g", "label": "Feed system per part"}}            # stage 69: gross 2 kg
 
 
 def _run(**given):
     r = rm_cost.run("plastic", country="IN", material="PP (polypropylene)", part=PART,
-                    given={"runner_pct": 600 / 14, "process_loss_pct": 0} | given)
+                    given={"process_loss_pct": 0} | given)
     return {k.split(":", 1)[1]: v for k, v in r["nodes"].items()}
 
 

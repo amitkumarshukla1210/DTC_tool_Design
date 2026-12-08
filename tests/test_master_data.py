@@ -67,11 +67,11 @@ def test_bad_value_is_rejected_and_file_unchanged(master_data_copy):
 
 def test_missing_parameter_gives_clear_message():
     data = client.get("/api/master-data").json()
-    data["Parameters"] = [r for r in data["Parameters"] if not (r["part_type"] == "foundry" and r["parameter"] == "yield_pct")]
+    data["Parameters"] = [r for r in data["Parameters"] if not (r["part_type"] == "foundry" and r["parameter"] == "process_loss_pct")]
     client.put("/api/master-data", json=data)
     r = client.post("/api/gross-weight", json={"part_type": "foundry", "net_weight_g": 650, "density_g_cm3": 7.2})
     assert r.status_code == 400
-    assert "yield_pct" in r.text and "Parameters" in r.text
+    assert "process_loss_pct" in r.text and "Parameters" in r.text
 
 
 def test_download_and_upload_round_trip():
@@ -80,14 +80,14 @@ def test_download_and_upload_round_trip():
     wb = load_workbook(io.BytesIO(xlsx.content))
     ws = wb["Parameters"]
     for row in ws.iter_rows(min_row=2):
-        if row[0].value == "plastic" and row[1].value == "runner_pct":
+        if row[0].value == "plastic" and row[1].value == "process_loss_pct":
             row[2].value = 20
     buf = io.BytesIO()
     wb.save(buf)
 
     up = client.post("/api/master-data/upload", files={"file": ("master_data.xlsx", buf.getvalue())})
     assert up.status_code == 200
-    assert client.get("/api/gross-weight/defaults").json()["plastic"]["runner_pct"] == 20
+    assert client.get("/api/gross-weight/defaults").json()["plastic"]["process_loss_pct"] == 20
 
 
 def test_upload_rejects_bad_files():

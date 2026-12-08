@@ -286,6 +286,13 @@ function rmBlock(p) {
     html += `<div class="table-wrap"><table class="cost-table" data-vsblock="rm"><tbody>
       <tr><td>Net weight (body, from the 3D file × density)</td><td class="calc num">${amount("weight", "g")}</td></tr>
       <tr><td>Gross weight</td><td class="calc num">${amount("calc:gross_g", "g")}</td></tr>
+      ${has("feed:feed_g") ? `<tr><td>Feed system per part, from the tool design (${esc(Object.values(tr.nodes)
+        .filter((x) => x.id.startsWith("feed:feed_") && x.unit === "cm³" && !["feed:feed_cm3", "feed:feed_shot_cm3"].includes(x.id) && x.value > 0)
+        .map((x) => x.label.replace(" volume", "").toLowerCase()).join(", ") || "nothing cut off")})</td>
+        <td class="calc num">${amount("feed:feed_g", "g")}</td></tr>` : ""}
+      ${has("strip:pitch_mm") ? `<tr><td>Strip pitch × width, from the strip of the tool${node("strip:carrier_mm") ? " (blank strip, no carrier)" : ""}</td>
+        <td class="calc num">${amount("strip:pitch_mm", "mm", 1)} × ${amount("strip:strip_width_mm", "mm", 1)}</td></tr>` : ""}
+      ${has("calc:loss_g") ? `<tr><td>Process / melt loss</td><td class="calc num">${amount("calc:loss_g", "g")}</td></tr>` : ""}
       <tr><td>Returns / scrap</td><td class="calc num">${amount("calc:returns_g", "g")}</td></tr>
       <tr><td>Material used per part</td><td class="calc num">${amount("calc:input_g", "g")}</td></tr>
       <tr><td>Material yield</td><td class="calc num">${amount("calc:material_yield_pct", "%", 1)}</td></tr>

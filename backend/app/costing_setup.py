@@ -85,6 +85,9 @@ TOOL_ITEMS = {
 }
 # Values of the part itself an RM formula can use (source = part).
 PART_ITEMS = {
+    "feed_g": "Feed system per part (g): sprue, runner, gates, biscuit, overflows, risers of the tool design (stage 69)",
+    "strip_pitch_mm": "Strip pitch (mm): blank along the feed + bridge, from the strip rules of the tool (stage 69)",
+    "strip_width_mm": "Strip width (mm): blank across + 2 × edge (+ carrier on a progressive tool), strip rules (stage 69)",
     "net_weight_g": "Net part weight (g): CAD volume × material density (body only for insert-moulded parts)",
     "density_g_cm3": "Material density (g/cm³) from Master data → Materials",
     "thickness_mm": "Sheet thickness (mm): most common wall of the 3D model",
@@ -112,7 +115,7 @@ MACHINING_ITEMS = {
     "annual_volume": "Annual volume of the part (part, else Σ variants, else Parameters)",
 }
 # Part values you may type over per part (the others are measured or worked out).
-OVERRIDABLE_PART_ITEMS = ("thickness_mm", "blank_length_mm", "blank_width_mm")
+OVERRIDABLE_PART_ITEMS = ("thickness_mm", "blank_length_mm", "blank_width_mm", "feed_g", "strip_pitch_mm", "strip_width_mm")
 # Variables the nesting search needs when a scope uses blanks_per_sheet.
 NESTING_VARIABLES = ("sheet_length_mm", "sheet_width_mm", "gap_mm", "edge_mm", "blank_length_mm", "blank_width_mm")
 

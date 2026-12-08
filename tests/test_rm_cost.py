@@ -49,7 +49,8 @@ def test_plastic_rm_cost_from_the_rate_library_by_hand():
     d = detail(pid)
     v = d["rm"]["latest"]
     net = d["revisions"][0]["geometry"]["volume_cm3"] * 1.04               # ABS density from Master data → Materials
-    gross = net * 1.15                                                     # runner 15 % (Parameters)
+    tr = client.get(f"/api/parts/{pid}/rm-cost/trace").json()
+    gross = net + tr["nodes"]["feed:feed_g"]["value"]                      # stage 69: + feed system of the tool design
     used = gross * 1.02                                                    # purge loss 2 %
     assert v["net_weight_g"] == pytest.approx(net, rel=1e-5)
     assert v["gross_weight_g"] == pytest.approx(gross, rel=1e-5)
@@ -63,7 +64,7 @@ def test_sheet_metal_uses_the_nesting_and_traces_it():
     pid = add_part(project(), "sheet_metal_bracket.step", "Mild steel CRCA / HR", "sheet_metal_multistage", "SM-1")
     v = detail(pid)["rm"]["latest"]
     net = 11800 / 1000 * 7.85
-    gross = (118 + 5) * (50 + 5) * 2 / 1000 * 7.85                         # calculated blank 118 × 50 + 5 mm gap
+    gross = 52.4 * 124 * 2 / 1000 * 7.85                                   # stage 69: one pitch of the blank strip
     assert v["gross_weight_g"] == pytest.approx(gross, rel=1e-4)
     cost = gross / 1000 * 65 - (gross - net) / 1000 * 30
     assert v["net_rm_cost"] == pytest.approx(cost, rel=1e-4)
@@ -80,22 +81,23 @@ def test_everything_is_traceable_and_every_input_has_a_source():
     assert root["label"] == "Net RM cost per part" and root["formula"] == "rm_cost + scrap_credit"
     for n in tr["nodes"].values():
         if n["kind"] == "input":
-            assert n["source"]["type"] in {"rate", "master", "cad", "base"}, n
+            assert n["source"]["type"] in {"rate", "master", "cad", "base", "register"}, n
     mat = tr["nodes"]["in:material_rate"]["source"]["rate"]
     assert mat["status"] == "approved" and mat["is_example"] and mat["month"] == "2026-10"
-    assert tr["nodes"]["in:runner_pct"]["source"] == {"type": "master", "sheet": "Parameters", "row": "plastic / runner_pct"}
+    assert tr["nodes"]["in:process_loss_pct"]["source"] == {"type": "master", "sheet": "Parameters", "row": "plastic / process_loss_pct"}
+    assert tr["nodes"]["feed:a_plate_mm"]["source"]["type"] == "register"   # stage 69: from the part's tool design
     assert tr["stored"] and tr["version"] == 1 and tr["rates_used"]
 
 
 def test_typed_input_replaces_the_default_and_is_traced_as_yours():
     pid = add_part(project())
     base = detail(pid)["rm"]["latest"]["net_rm_cost"]
-    r = client.post(f"/api/parts/{pid}/rm-cost", json={"rm_inputs": {"runner_pct": 0}, "reason": "hot runner"})
+    r = client.post(f"/api/parts/{pid}/rm-cost", json={"rm_inputs": {"feed_g": 0}, "reason": "hot runner"})
     assert r.status_code == 200 and r.json()["version"] == 2
     d = detail(pid)
-    assert d["rm_inputs"] == {"runner_pct": 0}
+    assert d["rm_inputs"] == {"feed_g": 0}
     tr = client.get(f"/api/parts/{pid}/rm-cost/trace").json()
-    assert tr["nodes"]["in:runner_pct"]["source"]["type"] == "user"
+    assert tr["nodes"]["in:feed_g"]["source"]["type"] == "user"
     assert d["rm"]["latest"]["net_rm_cost"] < base
     assert client.post(f"/api/parts/{pid}/rm-cost", json={"rm_inputs": {"not_an_input": 1}}).status_code == 400
 
@@ -176,11 +178,12 @@ def test_formula_change_in_master_data_marks_the_cost_outdated_and_is_used():
     setup = costing_setup.tables()
     for r in setup["cost_formulas"]:
         if r["scope"] == "rm_plastic" and r["name"] == "gross_g":
-            r["formula"] = "net_weight_g * (1 + runner_pct / 100) * 2"
+            r["formula"] = "(net_weight_g + feed_g) * 2"
     costing_setup.write(setup)
     assert "formulas changed" in detail(pid)["rm"]["outdated"]
     client.post(f"/api/parts/{pid}/rm-cost", json={})
-    assert detail(pid)["rm"]["latest"]["gross_weight_g"] == pytest.approx(detail(pid)["rm"]["latest"]["net_weight_g"] * 2.3)
+    feed = client.get(f"/api/parts/{pid}/rm-cost/trace").json()["nodes"]["feed:feed_g"]["value"]
+    assert detail(pid)["rm"]["latest"]["gross_weight_g"] == pytest.approx((detail(pid)["rm"]["latest"]["net_weight_g"] + feed) * 2)
 
 
 # ---------- who gets an RM cost ----------
@@ -260,7 +263,8 @@ def test_project_recalculation_uses_the_latest_rates():
 # ---------- the Estimate page API and master data ----------
 
 def test_estimate_api_takes_the_rate_from_the_library_and_marks_typed_rates():
-    body = {"part_type": "die_casting", "net_weight_g": 300, "density_g_cm3": 2.74, "material": "Aluminium ADC12 / A383"}
+    body = {"part_type": "die_casting", "net_weight_g": 300, "density_g_cm3": 2.74, "material": "Aluminium ADC12 / A383",
+            "feed_g": 200}
     r = client.post("/api/gross-weight", json=body).json()
     assert r["gross_weight_g"] == pytest.approx(500) and r["material_input_g"] == pytest.approx(515)
     assert r["rm_cost"] == pytest.approx(0.515 * 260) and r["scrap_credit"] == pytest.approx(0.2 * 180)

@@ -10,10 +10,11 @@ SAMPLES = Path(__file__).resolve().parents[1] / "samples"
 client = TestClient(app)
 
 
-def test_plastic_runner_and_cost():
+def test_plastic_feed_system_and_cost():
     r = calculate(GrossWeightInput(
         part_type="plastic", net_weight_g=100, density_g_cm3=1.04,
-        runner_pct=15, process_loss_pct=2, material_rate_per_kg=150, scrap_rate_per_kg=20,
+        feed_g=15, process_loss_pct=2,          # stage 69: feed system typed (no tool design here)
+        material_rate_per_kg=150, scrap_rate_per_kg=20,
     ))
     assert r["gross_weight_g"] == pytest.approx(115)
     assert r["returns_scrap_g"] == pytest.approx(15)
@@ -24,9 +25,11 @@ def test_plastic_runner_and_cost():
     assert r["material_yield_pct"] == pytest.approx(100 / 117.3 * 100, abs=0.01)
 
 
-def test_die_casting_yield_defaults():
+def test_die_casting_without_a_tool_design_gross_is_net_plus_the_typed_feed():
     r = calculate(GrossWeightInput(part_type="die_casting", net_weight_g=300, density_g_cm3=2.74))
-    # Defaults: 60 % casting yield, 3 % melt loss.
+    # stage 69: no yield %; nothing typed = no feed system (a note says so); 3 % melt loss on top
+    assert r["gross_weight_g"] == pytest.approx(300) and r["notes"]
+    r = calculate(GrossWeightInput(part_type="die_casting", net_weight_g=300, density_g_cm3=2.74, feed_g=200))
     assert r["gross_weight_g"] == pytest.approx(500)
     assert r["returns_scrap_g"] == pytest.approx(200)
     assert r["material_input_g"] == pytest.approx(515)
@@ -43,8 +46,8 @@ def test_sheet_metal_nesting():
     # gives 45 × 10 = 450 blanks, better than 20 × 22 = 440 the other way.
     assert r["nesting"] == {"along": 45, "across": 10, "per_sheet": 450, "rotated": True}
     sheet_g = 2500 * 1250 * 2 / 1000 * 7.85
-    # gross weight = the calculated blank plus the 5 mm gap (pitch × width), not a share of the standard sheet
-    assert r["gross_weight_g"] == pytest.approx((118 + 5) * (50 + 5) * 2 / 1000 * 7.85, abs=1e-3)
+    # stage 69: gross = one pitch of the blank strip of the stage dies: (50 + bridge 2.4) × (118 + 2 × edge 3) × t × density
+    assert r["gross_weight_g"] == pytest.approx(52.4 * 124 * 2 / 1000 * 7.85, abs=1e-3)
     assert r["sheet_utilisation_pct"] == pytest.approx(100 * net_g * 450 / sheet_g, abs=0.01)
 
 
@@ -57,7 +60,7 @@ def test_sheet_metal_blank_too_big():
 
 
 def test_api_gross_weight_and_validation():
-    ok = client.post("/api/gross-weight", json={"part_type": "foundry", "net_weight_g": 650, "density_g_cm3": 7.2})
+    ok = client.post("/api/gross-weight", json={"part_type": "foundry", "net_weight_g": 650, "density_g_cm3": 7.2, "feed_g": 350})
     assert ok.status_code == 200
     assert ok.json()["gross_weight_g"] == pytest.approx(1000)
     assert client.post("/api/gross-weight", json={
