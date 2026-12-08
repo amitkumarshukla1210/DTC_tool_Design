@@ -56,6 +56,7 @@ PARTS = ("master_data", "data", "storage")
 KIT_FILES = ("dtc_manager.py", "DTC_Start.bat", "DTC_Update.bat", "DTC_Backup.bat", "DTC_Restore.bat", "DTC_Rollback.bat",
              "DTC_ResetPassword.bat", "DTC_Install_FEA.bat")
 
+OLD_REPO, NEW_REPO = "amitkumarshukla1210/Tool_part_cost_estimator", "amitkumarshukla1210/DTC_tool_Design"
 DEFAULT_SETTINGS = """\
 ; Design to Cost: settings of the Windows kit (dtc_manager.py). Lines starting with ; are notes.
 [dtc]
@@ -64,7 +65,7 @@ app_folder = Tool_part_cost_estimator
 ; the app runs on http://127.0.0.1:<port>
 port = 8100
 ; where new versions come from
-github_repo = amitkumarshukla1210/Tool_part_cost_estimator
+github_repo = amitkumarshukla1210/DTC_tool_Design
 branch = main
 ; only for a PRIVATE repository: a read-only GitHub token (Settings > Developer settings > Fine-grained tokens,
 ; this repository only, permission Contents: Read-only). Leave empty when the repository is public.
@@ -117,6 +118,8 @@ def cfg() -> configparser.SectionProxy:
     c = configparser.ConfigParser(inline_comment_prefixes=None)
     c.read_string(DEFAULT_SETTINGS)
     c.read(SETTINGS, encoding="utf-8")
+    if c["dtc"].get("github_repo", "").strip().lower() == OLD_REPO.lower():     # the repository was renamed (Dec 2026)
+        c["dtc"]["github_repo"] = NEW_REPO
     return c["dtc"]
 
 

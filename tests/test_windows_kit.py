@@ -189,3 +189,11 @@ def _real_run_except_pip(run):
             return subprocess.CompletedProcess(cmd, 0)
         return run(cmd, *a, **k)
     return fake
+
+
+def test_old_repository_name_in_the_settings_is_read_as_the_new_one(kit):
+    assert kit.cfg()["github_repo"] == kit.NEW_REPO                          # default of a new install
+    kit.SETTINGS.write_text(kit.DEFAULT_SETTINGS.replace(kit.NEW_REPO, kit.OLD_REPO), encoding="utf-8")
+    assert kit.cfg()["github_repo"] == kit.NEW_REPO                          # a PC set up before the rename
+    kit.SETTINGS.write_text(kit.DEFAULT_SETTINGS.replace(kit.NEW_REPO, "someone/fork"), encoding="utf-8")
+    assert kit.cfg()["github_repo"] == "someone/fork"                        # any other repository stays
