@@ -1980,6 +1980,9 @@ Columns *Revision* (Rev.00, Rev.01 …, date, who, what changed), *Stage* (the p
 column, `00 Index.txt` lists every output and why one is missing). Each file can also be downloaded on its own. An output that
 does not apply to the part shows *n/a* (hover for the reason); one that fails never stops the pack.
 
+**Page (stage 70):** part picture in the *Part* column; the table no longer jumps or scrolls back every 5 s while a pack runs;
+when a new revision waits or runs (e.g. auto after an update), the **last finished revision stays shown under it** with its files.
+
 **Revisions:** after your first click, *Auto* is on for the part: every saved change (new STEP revision, material, cavities,
 press, inputs, rates or master data) makes the next revision by itself once the part has not changed for 2 minutes. The pack's
 own simulation and FEA runs do not count as a change. Switch *Auto* off per part; *Make a new revision now* always works. Every
@@ -2046,7 +2049,8 @@ A part is in one family at most; deleting the family gives every part its own to
 **Versions:** *Calculate & store version* stores a numbered version (unchanged inputs → no new version); a changed part, rate, tick,
 share or master data shows "changed since version n". **Outputs:** Layout & split PDF (cavity blocks / work areas on the base, the split
 table, saving), tool cost PDF and Excel (sheet *Family split* + the usual tool cost sheets), family pack ZIP (both PDFs, Excel, BOM CSV,
-read-me). Header and copyright footer as on every file. API: `/api/families…`. Files: `family_tool.py` (engine), `families.py`
+read-me, and **Parts tool design/<part>/**: the tool / mould design pack, 2D drawings, 3D and strip layout of every part, from
+its latest finished output pack; the read-me names a part with no finished pack yet). Header and copyright footer as on every file. API: `/api/families…`. Files: `family_tool.py` (engine), `families.py`
 (storage, switch, outputs), `frontend/family-tools.*`.
 
 ## Gross weight from the actual tool design (stage 69)

@@ -128,7 +128,7 @@
       <a class="btn btn-outline small" href="/api/families/${f.id}/layout.pdf">Layout &amp; split (PDF)</a>
       <a class="btn btn-outline small" href="/api/families/${f.id}/export.pdf">Tool cost (PDF)</a>
       <a class="btn btn-outline small" href="/api/families/${f.id}/export.xlsx">Tool cost (Excel)</a>
-      <a class="btn btn-outline small" href="/api/families/${f.id}/pack.zip">Family pack (ZIP)</a>
+      <a class="btn btn-outline small" href="/api/families/${f.id}/pack.zip" title="Layout, split, tool cost, BOM and the tool / mould design of every part (from its latest finished output pack)">Family pack (ZIP)</a>
       <span class="spacer"></span><button type="button" class="btn btn-outline small" id="famDelete">Delete family tool</button>
       <span class="status" id="calcStatus"></span></div>
       <p class="note">Downloads use the latest stored version (or the live preview before the first one).</p>`;
