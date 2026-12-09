@@ -31,7 +31,7 @@ from openpyxl.utils import get_column_letter
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "master_data" / "master_data.xlsx"
 
-PART_TYPES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow", "machined", "fin")   # fin: stage 57
+PART_TYPES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow", "machined", "fin", "forging")   # fin: stage 57
 
 # Sheet name -> columns, and which columns must be numbers.
 SHEETS = {

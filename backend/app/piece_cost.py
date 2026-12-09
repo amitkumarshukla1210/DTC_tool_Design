@@ -292,6 +292,8 @@ def run(part_id: int, country: str | None = None) -> dict:
         "tools_for_capacity": (tools_cap, "tools", reg(cap_note), False),
         "lifetime_volume": ((volume or 0) * (years or 0), "pcs", reg(f"{vnote} × {years} programme years"), False),
         "total_weight_kg": (weight_g / 1000, "kg", reg("Body + inserts weight from the 3D model"), False),
+        "process_extra_cost": (graft(t, tool_tr, "mc:") and "mc:" + tool_tr["extra_node"]) if tool_tr.get("extra_node") else
+                              (0.0, cur, reg("No heating / heat treatment / shot blasting line (forged parts only)"), True),
     }
     items |= {k: (r["value"], r["unit"], {"type": "master", "sheet": "Insert moulding rules", "row": k,
                                           "is_example": r.get("is_example")}, False) for k, r in rules.items()}
@@ -313,6 +315,9 @@ def run(part_id: int, country: str | None = None) -> dict:
                 t.add_input(nid, label, float(v[0]), v[1], v[2], money=v[3])
         elif inp["source"] == "parameter" and inp["item"] == "tool_life_shots" and d.get("tool_life_shots"):
             t.add_input(nid, label, float(d["tool_life_shots"]), inp["unit"], you)      # stage 50: typed on the part
+        elif inp["source"] == "parameter" and inp["item"] == "tool_life_shots" and tool_tr.get("life_node"):
+            graft(t, tool_tr, "mc:")                                                     # stage 71a: forging die life × resinks
+            nid = "mc:" + tool_tr["life_node"]
         elif inp["source"] == "parameter":
             if not isinstance(params.get(inp["item"]), (int, float)):
                 raise PieceError(f"{label}: Master data → Parameters has no number '{inp['item']}' for {part_type}.")

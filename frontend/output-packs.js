@@ -5,7 +5,7 @@
   const form = $("filters");
   let timer = null;
   const TYPES = { plastic: "Plastic mould", die_casting: "Die casting", foundry: "Foundry", sheet_metal: "Press parts", fin: "Fin press die",
-    eps: "EPS", blow: "Blow moulding", machined: "Machined" };
+    eps: "EPS", blow: "Blow moulding", machined: "Machined", forging: "Forging" };
 
   async function projects() {
     const list = await api("/api/projects").catch(() => []);

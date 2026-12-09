@@ -47,6 +47,8 @@ CASES = [
     ("blow", "pet_bottle.step", "PET bottle grade (IV 0.80)", "stretch_blow_moulding", 5000000, "blow"),
     ("machined_shaft", "machined_shaft.step", "Carbon steel EN8 (C45) bar", "machined", 20000, "machined"),
     ("machined_block", "machined_block.step", "Aluminium 6061-T6 bar", "machined", 5000, "machined"),
+    ("forging_hot_flange", "forged_flange.step", "C45 (EN8) forging steel", "forging_hot_closed", 50000, "forging"),
+    ("forging_cold_shaft", "machined_shaft.step", "SAE 1010 cold heading wire", "forging_cold", 500000, "forging"),
 ]
 TOOL_TYPES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow")      # moulds and dies (detailed tool design)
 MOULD_TYPES = ("plastic", "die_casting", "eps", "blow", "foundry")
@@ -202,7 +204,7 @@ def run_case(a: Audit, name, file, material, process, volume, ptype) -> dict:
     a.call(name, "get", f"{P}/rm-cost/export.pdf", expect=rx, file_kind="pdf")
     a.call(name, "get", f"{P}/concept", expect="ok" if mould else "any")
     a.call(name, "get", f"{P}/design-loop")
-    costed_tool = tool or ptype == "machined"           # machined: machining & fixture is stored as the tool cost (stage 37)
+    costed_tool = tool or ptype in ("machined", "forging")   # machining & fixture (stage 37) / forging & die (stage 71a) stored as the tool cost
     tc = a.call(name, "post", f"{P}/tool-cost", json={}, expect="ok" if costed_tool else "any")
     a.call(name, "get", f"{P}/tool-cost/trace", expect="ok" if costed_tool else "any")
     a.call(name, "get", f"{P}/tool-cost/export.xlsx", expect="ok" if costed_tool else "any", file_kind="xlsx")
