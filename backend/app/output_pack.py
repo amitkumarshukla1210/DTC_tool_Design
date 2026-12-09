@@ -103,6 +103,8 @@ CATALOGUE = {
     "machined": [*PART_2D, _get("design", "tool-design.zip", "Fixture release pack (ZIP)", 2),
                  _get("3d", "tool-design.step", "3D fixture (STEP)", 2), *COSTS,
                  _get("po", "production-data.xlsx", "Production data (Excel)"), _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],
+    "forging": [*PART_2D, *COSTS, _get("po", "production-data.xlsx", "Production data (Excel)"),
+                _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],   # stage 71a; the forging die design follows in 71b
 }
 
 _LOCK = threading.Lock()

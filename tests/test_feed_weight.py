@@ -22,7 +22,7 @@ def test_seed_is_shipped_and_the_gross_formulas_are_design_based():
     assert not any(feed_weight.seed().values())
     s = costing_setup.tables()
     gross = {r["scope"]: r["formula"] for r in s["cost_formulas"] if r["name"] == "gross_g"}
-    assert gross == {k: feed_weight.NEW_GROSS[k] for k in feed_weight.OLD_GROSS} | {"rm_machined": gross["rm_machined"]}
+    assert gross == {k: feed_weight.NEW_GROSS[k] for k in feed_weight.OLD_GROSS} | {k: gross[k] for k in ("rm_machined", "rm_forging")}
     variables = {(r["scope"], r["variable"]) for r in s["formula_inputs"]}
     assert ("rm_plastic", "runner_pct") not in variables and ("rm_die_casting", "yield_pct") not in variables
     assert ("rm_plastic", "process_loss_pct") in variables            # the loss stays a separate line

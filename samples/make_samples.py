@@ -143,6 +143,15 @@ def machined_block():
             .faces(">Z").workplane().pushPoints(pts).hole(8))
 
 
+def forged_flange():
+    """Machined forged flange (stage 71a): Ø120 x 20 disc, Ø60 hub 30 high, Ø30 bore through, 4 bolt holes Ø12 on Ø90."""
+    pts = [(45, 0), (-45, 0), (0, 45), (0, -45)]
+    return (cq.Workplane("XY").circle(60).extrude(20)
+            .faces(">Z").workplane().circle(30).extrude(30)
+            .faces(">Z").workplane().hole(30)
+            .faces("<Z").workplane().pushPoints(pts).hole(12))
+
+
 if __name__ == "__main__":
     demo_assembly().export(str(OUT / "demo_assembly.step"))
     print("wrote", OUT / "demo_assembly.step")
@@ -160,6 +169,7 @@ if __name__ == "__main__":
         ("pet_bottle", pet_bottle),
         ("machined_shaft", machined_shaft),
         ("machined_block", machined_block),
+        ("forged_flange", forged_flange),
     ]:
         path = OUT / f"{name}.step"
         cq.exporters.export(fn(), str(path))

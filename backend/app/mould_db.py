@@ -30,7 +30,7 @@ from . import costing_db, formula
 from .table_set import TableSet, col
 
 DEFAULT_PATH = costing_db.DEFAULT_PATH
-PART_TYPES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow", "machined", "fin")   # fin: heat-exchanger fin dies (stage 57)
+PART_TYPES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow", "machined", "fin", "forging")   # fin: heat-exchanger fin dies (stage 57)
 CATEGORIES = ("made", "bought_out", "process")
 # What a process rate is charged per (the unit of the rate in the library is "<currency>/<basis>").
 BASES = ("kg", "cm²", "mm", "m²", "unit")
@@ -332,6 +332,44 @@ TABLES = {
         col("mill_rough_cm3_min", "Rough milling removal (cm³/min)", "number"),
         col("finish_cm2_min", "Finish machining (cm² of surface / min)", "number"),
         col("drill_mm_min", "Drilling feed (mm / min)", "number"),
+        col("is_example", "Example", "bool"),
+        col("notes", "Notes", required=False),
+    ]},
+    # forged parts (roadmap stage 71a)
+    "forging_processes": {"title": "Forging processes", "unique": ("process",), "columns": [
+        col("process", "Process code (Part register setup → Processes, part type forging)"),
+        col("name", "Name"),
+        col("heated", "Billet heated (1) or cold (0)", "number"),
+        col("flash", "Die makes flash (1) or not (0)", "number"),
+        col("shape_factor", "Shape factor of the forging force (closed die 6-10, cold 2.5-3.5, open die 1.2-2)", "number"),
+        col("sequence", "Press stations in order, comma separated (blocker, fullering and piercing are added by the rules)"),
+        col("pierce_station", "Holes through along the stroke are pierced (1) or not (0)", "number"),
+        col("blocker_fill_max", "Blocker die when the fill ratio is below this (0 = never)", "number"),
+        col("fuller_ld_min", "Fullering / rolling when L/D is at least this (0 = never)", "number"),
+        col("stroke_s", "Time per press station (s)", "number"),
+        col("handling_s", "Handling per part (s): transfer, lubrication, inspection", "number"),
+        col("machine_process", "Machines process of the presses (Master data → Machines)"),
+        col("die_life_factor", "Die life × this (the Forging data die life is for hot closed dies)", "number"),
+        col("impression_dies", "Impression dies (1) or flat dies (0)", "number"),
+        col("machining_allowance_mm", "Machining stock on machined faces (mm)", "number"),
+        col("draft_allowance_pct", "Draft and radius allowance (% of the machined part volume)", "number"),
+        col("flash_overfill_pct", "Flash gutter overfill (% of the forging weight)", "number"),
+        col("oee_pct", "OEE of the forging line (%)", "number"),
+        col("min_web_mm", "Thinnest wall / web the process forges (mm)", "number"),
+        col("stroke_axis", "Press stroke: largest_area (across the largest projected area, parting plane) or length (along the part)",
+            "text", ("largest_area", "length")),
+        col("is_example", "Example", "bool"),
+        col("notes", "Notes", required=False),
+    ]},
+    "forging_data": {"title": "Forging data", "unique": ("material",), "columns": [
+        col("material", "Material (Master data → Materials, forging)"),
+        col("hot_flow_mpa", "Flow stress at forging temperature (MPa)", "number"),
+        col("cold_flow_mpa", "Flow stress cold (MPa)", "number"),
+        col("forging_temp_c", "Forging temperature (°C)", "number"),
+        col("scale_loss_pct", "Scale loss when heated (% of the billet)", "number"),
+        col("heating_kwh_kg", "Heating energy (kWh per kg of billet, induction)", "number"),
+        col("die_life_parts", "Die life of a hot closed die (parts per die, before resinking)", "number"),
+        col("forgeability", "Forgeability 1 (easy) - 5 (hard)", "number"),
         col("is_example", "Example", "bool"),
         col("notes", "Notes", required=False),
     ]},

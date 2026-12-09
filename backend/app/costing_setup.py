@@ -23,20 +23,23 @@ from __future__ import annotations
 from . import formula
 from .table_set import TableSet, col
 
-RM_FAMILIES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow", "machined")
+RM_FAMILIES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow", "machined", "forging")
 TOOL_SCOPES = ("tool_clamp", "tool")
 COMPARE_SCOPE = "sheet_compare"                # progressive vs stage tools (stage 41), sheet_compare.py
 FIN_SCOPES = ("fin_part", "fin_force")         # heat-exchanger fins (stage 57), fin_die.py
 PIECE_SCOPES = ("piece", "harness", "pcb", COMPARE_SCOPE) + FIN_SCOPES  # costed by piece_cost.py / electro_cost.py / sheet_compare.py; source "piece" = a value the engine works out
 MACHINING_SCOPE = "machining"                  # machined parts (stage 37): machining time and fixture, machining.py
-SCOPES = ("mhr", "labour") + tuple(f"rm_{f}" for f in RM_FAMILIES) + TOOL_SCOPES + PIECE_SCOPES + (MACHINING_SCOPE,)
-SOURCES = ("rate", "machine", "parameter", "part", "tool", "piece", "machining")
+FORGING_SCOPE = "forging"                      # forged parts (stage 71a): press, heating and forging die, forging.py
+PROCESS_SCOPES = (MACHINING_SCOPE, FORGING_SCOPE)   # scopes worked out by a process engine; source = the scope's own name
+SCOPES = ("mhr", "labour") + tuple(f"rm_{f}" for f in RM_FAMILIES) + TOOL_SCOPES + PIECE_SCOPES + PROCESS_SCOPES
+SOURCES = ("rate", "machine", "parameter", "part", "tool", "piece", "machining", "forging")
 MACHINE_FIELDS = ("power_kw", "load_factor_pct", "floor_area_m2", "life_years", "residual_pct",
                   "maintenance_pct", "tonnage_t", "length_mm", "width_mm")
 RESULT_OF = ({"mhr": "Machine hour rate", "labour": "Labour rate"} | {f"rm_{f}": "Net RM cost per part" for f in RM_FAMILIES}
              | {"tool_clamp": "Clamp force for the try-out machine", "tool": "Tool cost per tool", "piece": "Part cost per piece",
                                                                     "harness": "Harness cost", "pcb": "PCB assembly cost",
                                                                     "machining": "Fixture cost per set (machined parts)",
+                                                                    "forging": "Forging die set (forged parts)",
                                                                     COMPARE_SCOPE: "Part cost per piece for one die type",
                                                                     "fin_part": "Fin pack cost", "fin_force": "Fin press force needed"})
 # Values worked out by the part cost engine (piece_cost.py) that the piece formulas can use (source = piece);
@@ -55,6 +58,7 @@ PIECE_ITEMS = {
     "tools_for_capacity": "Tools running side by side for the annual volume (Stage C; machined: machines and fixture sets)",
     "lifetime_volume": "Annual volume × programme years (parts over the tool's programme)",
     "total_weight_kg": "Part weight body + inserts (kg)",
+    "process_extra_cost": "Forged parts (stage 71a): heating + heat treatment + shot blasting per part of the forging calculation; 0 otherwise",
 }
 # Values worked out by sheet_compare.py for each die type (progressive / multi-stage) that the sheet_compare formulas can use
 # (source = piece).
@@ -114,6 +118,11 @@ MACHINING_ITEMS = {
     "drill_mm_min": "Drilling feed of the material (Machining data)",
     "annual_volume": "Annual volume of the part (part, else Σ variants, else Parameters)",
 }
+# Values worked out for a forged part (stage 71a) that the forging formulas can use (source = forging), and its RM part values.
+from .forging_items import FORGING_ITEMS, FORGING_PART_ITEMS  # noqa: E402
+
+PART_ITEMS |= FORGING_PART_ITEMS
+PROCESS_ITEMS = {MACHINING_SCOPE: MACHINING_ITEMS, FORGING_SCOPE: FORGING_ITEMS}
 # Part values you may type over per part (the others are measured or worked out).
 OVERRIDABLE_PART_ITEMS = ("thickness_mm", "blank_length_mm", "blank_width_mm", "feed_g", "strip_pitch_mm", "strip_width_mm")
 # Variables the nesting search needs when a scope uses blanks_per_sheet.
@@ -239,14 +248,15 @@ def _check(clean: dict) -> None:
             raise SetupError(f"Formula inputs row {i}: source 'piece' is only for the scopes {', '.join(PIECE_SCOPES)}.")
         if r["source"] == "part" and not r["scope"].startswith("rm_"):
             raise SetupError(f"Formula inputs row {i}: source 'part' is only for the RM scopes (rm_...).")
-        if r["source"] == "parameter" and not (r["scope"].startswith("rm_") or r["scope"] in TOOL_SCOPES + PIECE_SCOPES + (MACHINING_SCOPE,)):
+        if r["source"] == "parameter" and not (r["scope"].startswith("rm_") or r["scope"] in TOOL_SCOPES + PIECE_SCOPES + PROCESS_SCOPES):
             raise SetupError(f"Formula inputs row {i}: source 'parameter' is only for the RM and tool scopes.")
-        if r["source"] == "machining" and r["scope"] != MACHINING_SCOPE:
-            raise SetupError(f"Formula inputs row {i}: source 'machining' is only for the scope {MACHINING_SCOPE}.")
-        if r["source"] == "machining" and r["item"] not in MACHINING_ITEMS:
-            raise SetupError(f"Formula inputs row {i}: machining value must be one of {', '.join(MACHINING_ITEMS)}.")
-        if r["scope"] == MACHINING_SCOPE and r["source"] not in ("machining", "parameter", "rate"):
-            raise SetupError(f"Formula inputs row {i}: scope {MACHINING_SCOPE} takes sources machining, parameter and rate.")
+        for ps, items in PROCESS_ITEMS.items():
+            if r["source"] == ps and r["scope"] != ps:
+                raise SetupError(f"Formula inputs row {i}: source '{ps}' is only for the scope {ps}.")
+            if r["source"] == ps and r["item"] not in items:
+                raise SetupError(f"Formula inputs row {i}: {ps} value must be one of {', '.join(items)}.")
+            if r["scope"] == ps and r["source"] not in (ps, "parameter", "rate"):
+                raise SetupError(f"Formula inputs row {i}: scope {ps} takes sources {ps}, parameter and rate.")
         if r["source"] == "tool" and r["scope"] not in TOOL_SCOPES:
             raise SetupError(f"Formula inputs row {i}: source 'tool' is only for the tool scopes ({', '.join(TOOL_SCOPES)}).")
         if r["source"] == "tool" and r["item"] not in TOOL_ITEMS:

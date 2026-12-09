@@ -61,7 +61,7 @@ def test_bad_value_is_rejected_and_file_unchanged(master_data_copy):
     assert "density" in client.put("/api/master-data", json=data).json()["detail"]
 
     data = client.get("/api/master-data").json()
-    data["Materials"][0]["part_type"] = "forging"
+    data["Materials"][0]["part_type"] = "no_such_type"
     assert "part_type" in client.put("/api/master-data", json=data).json()["detail"]
 
 

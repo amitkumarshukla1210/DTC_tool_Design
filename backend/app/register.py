@@ -1222,6 +1222,14 @@ def _rm_compute(part_id: int, country: str | None = None) -> dict:
         part["blank_width_mm"] = {"value": blank["width"], "unit": "mm", "source": cad | {
             "note": f"Developed blank from the 3D model: {how}"}}
     stock = None
+    forged = None
+    if family == "forging":    # forged part (stage 71a): the forging outline and the process / material rows
+        from . import forging
+        try:
+            items, forged = forging.rm_part_items(d, rev)
+        except forging.ForgingError as exc:
+            raise RMNotApplicable(str(exc)) from None
+        part |= items
     if family == "machined":   # bar stock (stage 37): the standard size that holds the part
         from . import machining
         try:
@@ -1240,7 +1248,8 @@ def _rm_compute(part_id: int, country: str | None = None) -> dict:
     r["feed"] = {k: v for k, v in feed.items() if k != "taken"}
     r["blank"] = blank if family == "sheet_metal" else None
     r["stock"] = stock
-    r["key"] = {"blank": [blank["length"], blank["width"]] if family == "sheet_metal" else None,
+    r["forging"] = forged
+    r["key"] = {**({"forging": [forged["process"], forged["model"], forged["outline"]]} if forged else {}),"blank": [blank["length"], blank["width"]] if family == "sheet_metal" else None,
                 **({"stock": [stock["shape"], stock["size_mm"], stock["width_mm"], stock["length_mm"]]} if stock else {}),
                 "overrides": t.overrides, "revision_id": rev["id"], "material": d["material"], "family": family, "country": country,
                 "as_of": as_of, "inputs": overrides, "net_weight_g": round(t.value("weight"), 6), "feed": feed["values"],
@@ -1550,10 +1559,12 @@ TOOL_COLUMNS = ("id", "part_id", "version", "revision_id", "rev", "part_type", "
 TOOL_INPUTS = {"cavities": "Cavities per tool", "hot_runner": "Hot runner", "slides_per_cavity": "Slides per cavity",
                "lifters_per_cavity": "Lifters per cavity", "inserts_per_cavity": "Small inserts per cavity",
                "warranty": "Warranty / spares included",
-               "route": "Machined: turned or milled", "stock_shape": "Machined: bar stock shape", "setups": "Machined: set-ups per part"}
-TOOL_FLAGS = ("hot_runner", "warranty")
-TOOL_CHOICES = {"route": ("turned", "milled"), "stock_shape": ("round", "hex", "square", "flat", "plate")}
-TOOLED = tool_cost.PART_TYPES + ("sheet_metal", "machined", "fin")   # part types with a tool / fixture cost (fin: stage 60)
+               "route": "Machined: turned or milled", "stock_shape": "Machined: bar stock shape", "setups": "Machined: set-ups per part",
+               "model": "Forged: 3D model is the machined part or the forging", "heat_treat_on": "Forged: heat treated",
+               "shot_blast_on": "Forged: shot blasted"}
+TOOL_FLAGS = ("hot_runner", "warranty", "heat_treat_on", "shot_blast_on")
+TOOL_CHOICES = {"route": ("turned", "milled"), "stock_shape": ("round", "hex", "square", "flat", "plate"), "model": ("machined", "forging")}
+TOOLED = tool_cost.PART_TYPES + ("sheet_metal", "machined", "fin", "forging")   # part types with a tool / fixture cost (fin: stage 60)
 
 
 def _sheet_inputs(v, where):
@@ -1998,6 +2009,8 @@ def _tool_compute(part_id: int, country: str | None = None, cavities: int | None
     part_type = register_setup.processes()[d["process"]]["part_type"]
     if part_type == "machined":
         return _machining_compute(part_id, d, country)
+    if part_type == "forging":
+        return _forging_compute(part_id, d, country)
     if part_type == "fin":                           # stage 60: the fin die of a fin pack
         from . import fin_die, fin_design, fin_part
         try:
@@ -2100,6 +2113,33 @@ def _machining_compute(part_id: int, d: dict, country: str | None) -> dict:
     r["revision"] = {"id": rev["id"], "rev": rev["rev"]}
     r["process"] = d["process"]
     r["stage_c"] = {"note": f"{r['tools_count']} machine{'s' if r['tools_count'] != 1 else ''} (and fixture sets) for the annual volume"}
+    return r
+
+
+def _forging_compute(part_id: int, d: dict, country: str | None) -> dict:
+    """Forged parts (stage 71a): press, heating and forging die, stored like a tool cost version."""
+    from . import forging
+    try:
+        r = forging.run(part_id, country)
+    except forging.ForgingError as exc:
+        raise ToolNotApplicable(str(exc)) from None
+    rev = d["revisions"][0]
+    setup = costing_setup.tables()
+    tables = mould_db.tables()
+    r["key"] = {"revision_id": rev["id"], "part_type": "forging", "material": d["material"], "country": r["country"],
+                "as_of": r["as_of"], "inputs": d["tool_inputs"] or {}, "process": r["process_code"], "press": r["press"]["machine_id"],
+                "cycle_s": round(r["named"]["cycle_s"], 6), "sets": r["tools_count"], "rates": sorted(x["id"] for x in r["rates_used"]),
+                "overrides": (d.get("trace_overrides") or {}).get("tool") or {},
+                "master": hashlib.sha1(json.dumps({"f": [x for k in ("cost_formulas", "formula_inputs") for x in setup[k]
+                                                         if x["scope"] in ("forging", "rm_forging")],
+                                                   "p": forging.params(), "fp": tables["forging_processes"],
+                                                   "fd": tables["forging_data"]},
+                                                  sort_keys=True, default=str).encode()).hexdigest()[:12]}
+    r["revision"] = {"id": rev["id"], "rev": rev["rev"]}
+    r["process"] = d["process"]
+    r["stage_c"] = {"tools_for_capacity": r["forging_lines"],
+                    "note": f"{r['forging_lines']} forging line{'s' if r['forging_lines'] != 1 else ''} on {r['press']['machine_id']} for the annual volume; "
+                            f"{r['tools_count']} die set{'s' if r['tools_count'] != 1 else ''} over the programme"}
     return r
 
 
@@ -2602,8 +2642,8 @@ def set_tool_inputs(part_id: int, tool_inputs: dict | None, tool_country: str | 
     if tool_country is not None:
         data["tool_country"] = tool_country
     update_part(part_id, data, refresh=False)
-    if (register_setup.processes().get(part_detail(part_id, with_rm=False)["process"]) or {}).get("part_type") == "machined":
-        refresh_rm([part_id], reason)   # route and stock shape decide the bar stock of the RM cost
+    if (register_setup.processes().get(part_detail(part_id, with_rm=False)["process"]) or {}).get("part_type") in ("machined", "forging"):
+        refresh_rm([part_id], reason)   # route and stock shape (forging: the 3D model kind) decide the RM cost
     try:
         res = compute_tool(part_id, reason)
     except RegisterError as exc:
@@ -2633,6 +2673,8 @@ def export_tool_excel(part_id: int, version: int | None = None, die: str | None 
     tr = tool_trace(part_id, version)
     if tr.get("part_type") == "machined":
         return machining_excel(tr, d)
+    if tr.get("part_type") == "forging":
+        return forging_excel(tr, d)
     return tool_cost_excel(tr, d, die)
 
 
@@ -2642,6 +2684,9 @@ def export_tool_pdf(part_id: int, version: int | None = None, die: str | None = 
     if tr.get("part_type") == "machined":
         sheet = _machining_sheet(tr)
         return piece_cost_pdf(sheet, d, *_trace_rows(sheet), kicker="MACHINING & FIXTURE SHEET", result_label="Fixture cost per set")
+    if tr.get("part_type") == "forging":
+        sheet = _machining_sheet(tr)
+        return piece_cost_pdf(sheet, d, *_trace_rows(sheet), kicker="FORGING & DIE SHEET", result_label="Forging die set")
     return tool_cost_pdf(tr, d, die)
 
 
@@ -2665,6 +2710,43 @@ def machining_excel(tr: dict, d: dict) -> bytes:
                ["Version", tr.get("version") or "live, not stored"],
                ["Example values", EXAMPLE_WARNING if sheet["is_example"] else "no"]]
     for i, (name, head, rows) in enumerate((("Summary", ["Item", "Value"], summary), ("Steps", ["Step", "Formula", "Value", "Unit"], steps),
+                                            ("Inputs", ["Input", "Value", "Unit", "Source"], inputs),
+                                            ("Rates used", ["Rate #", "Category", "Item", "Country", "Month", "Value", "Unit", "Status", "Example"], rts))):
+        ws = wb.active if i == 0 else wb.create_sheet()
+        ws.title = name
+        ws.append(head)
+        for c in ws[1]:
+            c.font = Font(bold=True, color="FFFFFF")
+            c.fill = HEADER_FILL
+        for r in rows:
+            ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def forging_excel(tr: dict, d: dict) -> bytes:
+    """Forging & die sheet (stage 71a): Summary, Sequence & checks, Steps, Inputs (with sources), Rates used."""
+    sheet = _machining_sheet(tr)
+    steps, inputs, rts = _trace_rows(sheet)
+    n, seq = tr["nodes"], tr["sequence"]
+    val = lambda k: n.get(f"calc:{k}", {}).get("value")  # noqa: E731
+    summary = [["Part", f"{d['part_code']} · {d['name']}"], ["Revision", tr["revision"]["rev"]], ["Material", tr["material"]],
+               ["Process", tr["process_name"]], ["3D model", tr["model"]], ["Press", f"{tr['press']['machine_id']} {tr['press']['name']}"],
+               ["Forging force (t)", val("forging_force_t")], ["Press tonnage needed (t)", val("press_t_needed")],
+               ["Forging time per part (s)", val("cycle_s")], ["Forging lines needed", tr["forging_lines"]],
+               [f"Heating + heat treatment + shot blasting per part ({tr['currency']})", val("process_extra_cost")],
+               [f"Forging die set ({tr['currency']})", tr["value"]], ["Forging die set (INR)", tr["value_inr"]],
+               ["Parts per die set", val("die_life_set")], ["Die sets over the programme", tr["tools_count"]],
+               ["Forging die CAPEX (INR)", tr["capex_inr"]], ["Country", tr["country"]], ["Costing month", tr["as_of"]],
+               ["Version", tr.get("version") or "live, not stored"], ["Example values", EXAMPLE_WARNING if sheet["is_example"] else "no"]]
+    order = ([["Before the press", s] for s in seq["before"]] + [["Press station", s] for s in seq["press"]]
+             + [["After forging", s] for s in seq["after"]] + [["Check: " + ("ok" if c["ok"] else "WARNING"), f"{c['check']}: {c['detail']}"]
+                                                               for c in tr["checks"]])
+    wb = Workbook()
+    wb.properties.title = f"Design to Cost — Forging & die {d['part_code']}"
+    for i, (name, head, rows) in enumerate((("Summary", ["Item", "Value"], summary), ("Sequence & checks", ["Step", "What"], order),
+                                            ("Steps", ["Step", "Formula", "Value", "Unit"], steps),
                                             ("Inputs", ["Input", "Value", "Unit", "Source"], inputs),
                                             ("Rates used", ["Rate #", "Category", "Item", "Country", "Month", "Value", "Unit", "Status", "Example"], rts))):
         ws = wb.active if i == 0 else wb.create_sheet()

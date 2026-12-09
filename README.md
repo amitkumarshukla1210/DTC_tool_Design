@@ -2085,6 +2085,41 @@ Stored RM versions show "changed since version n" until recalculated. Shipped Co
 only where they were still the shipped formula (your own formulas stay); `runner_pct` / `yield_pct` are no longer used.
 Files: `feed_weight.py`, `register._rm_feed`, `gross_weight.py` (Estimate page).
 
+## Forged parts: forging weight, press, sequence, heating and die set (stage 71a)
+
+New part type **Forging** with 4 processes (Master data → *Mould & die database → Forging processes*): hot closed-die steel,
+hot closed-die aluminium / brass, cold / warm forming, open-die / ring rolling. 8 forging materials (C45, 42CrMo4, 20MnCr5, 16MnCr5,
+SAE 1010 wire, SS304, Al 6082, brass CW617N) with flow stress, forging temperature, scale loss, heating kWh/kg, die life and
+forgeability in *Forging data*. 11 machines: hot presses FP-400 … FP-4000, cold formers CF-100 / 250 / 400, open-die presses
+OD-1000 / 2500. All new rows are **EXAMPLE** until you replace them.
+
+| Step | How it is calculated (every value is a formula row of *Cost formulas*, scope `rm_forging` / `forging`) |
+|---|---|
+| Forging weight | 3D volume; if the 3D is the **machined part** (default, Parameters `forging_model_default`) + machining allowance on the surface + draft % |
+| Gross weight | forging + flash (land thickness = `flash_t_factor` × √projected area, width ratio) + pierced webs + scale loss %, + bar end loss % |
+| RM cost | gross × forging material rate − flash / web / scale returns × scrap rate (`flash_recovery_pct`) |
+| Forging force → press | flow stress × projected area (along the stroke; cold forming along the length) × shape factor + `press_reserve_pct` → smallest press of the process that fits |
+| Sequence | heat → bust / blocker (fill ratio) / fuller (L/D) → finisher → trim → pierce (if holes) → heat treatment → shot blasting |
+| Cycle, lines | stations × stroke time + handling ÷ OEE → presses needed for the annual volume |
+| Process extra per part | induction heating (kWh × power rate) + heat treatment + shot blasting per kg → added to the part cost **utilities** |
+| Die set | die block (die steel ₹/kg × block weight) + sinking (CNC h) + EDM + heat treatment + design + trim / pierce dies + margin |
+| Die life, CAPEX | parts per die set (material die life × process factor × resinks) → die sets over the programme → CAPEX; part cost amortises over the die life |
+
+The part panel shows **Forging & die** (process, sequence, force, press, checks, cycle, extras, die set, CAPEX); inputs: 3D model is
+machined / forging, heat treatment yes / no, shot blasting yes / no, country. Checks warn on a too-thin web, poor forgeability,
+low fill ratio, slenderness and holes the process cannot pierce. Exports: tool Excel / PDF *Forging & die sheet*, part cost PDF,
+PO pack. A piece-cost formula `utility_cost` was extended by `+ process_extra_cost` only where it was still the shipped text
+(other parts: ₹0, unchanged).
+
+| Sample (EXAMPLE rates) | Weights | Press | Die | Part cost |
+|---|---|---|---|---|
+| C45 flange Ø120, hot closed-die, 50,000 / yr | forged 2.63 kg, gross 3.03 kg (yield 69 %) | 847 t → FP-1600, 30 s, 5 stations | set ₹2.55 lakh, 30,000 parts / set, CAPEX ₹36.75 lakh | **₹414** (heating + HT + blast ₹89) |
+| Same in Al 6082 | forged 0.86 kg | 318 t → FP-400 | | ₹390 |
+| Shaft SAE 1010, cold formed | 0.58 kg | 173 t → CF-250, 2.4 s | | ₹71 |
+
+Files: `forging.py`, `forging_items.py`, `register._forging_compute`, `piece_cost` (process_extra_cost, die life), sample
+`samples/forged_flange.step`. Next (71b): forging die 3D, drawings, sequence drawing, fill simulation.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

@@ -393,9 +393,78 @@ function machiningBlock(p) {
   return html;
 }
 
+// ---------- forged parts: forging line & die (stage 71a) ----------
+function forgingBlock(p) {
+  const t = p.tool, v = t.latest, tr = p.toolTrace;
+  const stored = v && tr?.stored;
+  const tv = (id, text) => (tr?.nodes[id] ? `<button type="button" class="tv" data-tooltrace="${id}">${text}</button>` : text);
+  const val = (id, unit, d = 1) => (tr?.nodes[id] ? tv(id, `${fmt(tr.nodes[id].value, d)} ${esc(unit)}`) : "—");
+  const inrNote = (x) => (tr && tr.currency !== "INR" && x != null ? `<div class="note">${fmt(x, 0)} INR</div>` : "");
+  let html = `<h3 class="block-title">Forging &amp; die</h3>`;
+  if (tr?.example?.any) html += window.exampleBanner(esc(tr.example.detail));
+  if (t.problem) html += `<p class="warn">${esc(t.problem)}</p>`;
+  if (t.outdated) {
+    html += `<p class="warn">${esc(t.outdated)}
+      ${t.rate_changes.map((c) => `<br/>${esc(c.rate)}: ${fmt(c.old_value, 2)} (${esc(c.old_month)}) → <b>${fmt(c.new_value, 2)}</b> (${esc(c.new_month)})`).join("")}
+      <br/><button type="button" class="btn btn-primary small" id="toolRecalc">${v ? "Recalculate with latest rates" : "Calculate forging &amp; die"}</button></p>`;
+  }
+  if (tr) {
+    const cur = tr.currency, m = tr.press || tr.trial.machine, sq = tr.sequence || {};
+    const steps = [...(sq.before || []), ...(sq.press || []).map((s) => `<b>${esc(s)}</b>`), ...(sq.after || [])];
+    for (const w of tr.warnings || []) html += `<p class="warn">${esc(w)}</p>`;
+    html += `<div class="table-wrap"><table class="cost-table"><tbody>
+      <tr><td>Process · 3D model</td><td class="calc">${esc(tr.process_name)} · ${tr.model === "forging" ? "forging model" : "machined part (allowances added)"}</td></tr>
+      <tr><td>Sequence (press stations in bold)</td><td class="calc">${steps.map((s) => (s.startsWith("<b>") ? s : esc(s))).join(" → ")}</td></tr>
+      <tr><td>Forging force · press needed</td><td class="calc num">${val("calc:forging_force_t", "t", 0)} · ${val("calc:press_t_needed", "t", 0)}</td></tr>
+      <tr><td>Press (smallest that fits, Machines)</td><td class="calc num">${tv("press", `${esc(m.machine_id)} (${esc(m.name)})`)}</td></tr>
+      <tr><td>Checks</td><td class="calc">${(tr.checks || []).map((c) => `${c.ok ? "✓" : "⚠"} ${esc(c.check)}: ${esc(c.detail)}`).join("<br/>")}</td></tr>
+      <tr class="total"><td>Cycle per part (cycle of the part cost)</td><td class="calc num">${val("calc:cycle_s", "s", 1)}</td></tr>
+      <tr><td>Presses needed for the annual volume</td><td class="calc num">${val("calc:presses_needed", "", 0)} (${val("calc:hours_per_year", "h/yr", 0)})</td></tr>
+      <tr><td>Heating · heat treatment · shot blasting per part</td><td class="calc num">${val("calc:heating_cost", cur, 2)} · ${val("calc:ht_cost", cur, 2)} · ${val("calc:blast_cost", cur, 2)}</td></tr>
+      <tr class="total"><td>Process extra per part (goes to the part cost utilities)</td><td class="calc num">${val("calc:process_extra_cost", cur, 2)}</td></tr>
+      <tr><td>Die steel · sinking · EDM</td><td class="calc num">${val("calc:die_steel_kg", "kg", 1)} · ${val("calc:sinking_h", "h", 1)} · ${val("calc:edm_h", "h", 1)}</td></tr>
+      <tr class="total"><td>${esc(tr.nodes[tr.root].label)}${stored ? ` · version ${v.version}` : ""}${tr.example?.any ? ' <span class="badge badge-example">EXAMPLE values</span>' : ""}</td>
+        <td class="calc num">${tv(tr.root, `${fmt(tr.value, 0)} ${esc(cur)}`)}${inrNote(tr.value_inr)}</td></tr>
+      <tr><td>Parts per die set · die sets over the programme</td><td class="calc num">${val("calc:die_life_set", "", 0)} · ${val("calc:die_sets", "", 0)}</td></tr>
+      ${tr.capex_node ? `<tr class="total"><td>Die CAPEX (all sets)</td><td class="calc num">${val(tr.capex_node, cur, 0)}${inrNote(tr.capex_inr)}</td></tr>` : ""}
+    </tbody></table></div>
+    <p class="note">${stored ? "" : "<b>Live preview, not stored yet.</b> "}Country ${esc(tr.country)} · rates of ${esc(tr.as_of)}. Click any value for its formula,
+      inputs, sources and rate versions. The part cost uses this cycle, the MHR of ${esc(m.machine_id)}, the process extra and the die life.
+      ${stored ? `Stored ${esc(v.created_at.slice(0, 16).replace("T", " "))} by ${esc(v.created_by)} · ${esc(v.reason)}.
+      <a class="link" href="/api/parts/${p.id}/tool-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/tool-cost/export.pdf">PDF</a>` : ""}</p>`;
+  }
+  const typed = p.tool_inputs || {};
+  const onoff = (name, label) => `<label>${label} <select name="${name}"><option value="">Parameters</option>
+    ${[["true", "Yes"], ["false", "No"]].map(([x, l]) => `<option value="${x}" ${String(typed[name]) === x ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
+  html += `<details class="card add-insert" ${Object.keys(typed).length || p.tool_country ? "open" : ""}>
+    <summary class="btn btn-outline small">Forging inputs and country</summary>
+    <form id="toolForm" class="grid2">
+      <label>Country <select name="tool_country"><option value="">Same as producing country (${esc(p.effective_country)})</option>
+        ${rmMeta.countries.map((c) => `<option value="${esc(c.code)}" ${c.code === p.tool_country ? "selected" : ""}>${esc(c.name)} (${esc(c.currency)})</option>`).join("")}</select></label>
+      <label>3D model is <select name="model"><option value="">Parameters (${esc(tr?.model || "machined")})</option>
+        ${[["machined", "the machined part (add allowances)"], ["forging", "the forging itself"]].map(([x, l]) => `<option value="${x}" ${typed.model === x ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${onoff("heat_treat_on", "Heat treatment")}
+      ${onoff("shot_blast_on", "Shot blasting")}
+      <p class="note span2">Leave a box empty to follow Master data. The 3D model choice also changes the RM cost (forged weight).</p>
+      <div class="span2 dialog-actions"><button type="submit" class="btn btn-primary">Save and calculate</button></div>
+      <p class="status span2" id="toolStatus"></p>
+    </form></details>`;
+  if (t.versions) {
+    html += `<details class="card add-insert"><summary class="btn btn-outline small">Forging &amp; die versions (${t.versions})</summary>
+      <div class="table-wrap"><table class="cost-table"><thead><tr><th>Ver</th><th>Rev</th><th>Country</th><th>Month</th>
+        <th class="num">Die set</th><th class="num">INR</th><th class="num">CAPEX (INR)</th><th>Why</th><th>By / when</th></tr></thead><tbody>
+        ${p.toolVersions.map((x) => `<tr class="clickable" data-toolversion="${x.version}"><td><b>${x.version}</b></td><td>${esc(x.rev)}</td>
+          <td>${esc(x.country)}</td><td>${esc(x.as_of)}</td><td class="calc num">${fmt(x.tool_cost, 0)} ${esc(x.currency)}</td>
+          <td class="calc num">${fmt(x.tool_cost_inr, 0)}</td><td class="calc num">${x.tool_capex_inr != null ? fmt(x.tool_capex_inr, 0) : "—"}</td>
+          <td>${esc(x.reason)}</td><td>${esc(x.created_by)} · ${esc(x.created_at.slice(0, 16).replace("T", " "))}</td></tr>`).join("")}</tbody></table></div></details>`;
+  }
+  return html;
+}
+
 function toolBlock(p) {
   if (p.is_assembly || !p.tool) return "";
   if (p.tool.live?.part_type === "machined" || p.toolTrace?.part_type === "machined") return machiningBlock(p);
+  if (p.tool.live?.part_type === "forging" || p.toolTrace?.part_type === "forging") return forgingBlock(p);
   const t = p.tool, v = t.latest, tr = p.toolTrace;
   const stored = v && tr?.stored;
   const tv = (id, text) => (tr?.nodes[id] ? `<button type="button" class="tv" data-tooltrace="${id}">${text}</button>` : text);
@@ -830,8 +899,9 @@ $("panelBody").addEventListener("submit", async (e) => {
     const f = new FormData(e.target);
     const inputs = { warranty: f.has("warranty"), hot_runner: f.has("hot_runner") };
     for (const k of ["cavities", "slides_per_cavity", "lifters_per_cavity", "inserts_per_cavity", "setups"]) if (f.get(k)) inputs[k] = Number(f.get(k));
-    for (const k of ["route", "stock_shape"]) if (f.get(k)) inputs[k] = f.get(k);
-    if (inputs.warranty) delete inputs.warranty; // the default
+    for (const k of ["route", "stock_shape", "model"]) if (f.get(k)) inputs[k] = f.get(k);
+    for (const k of ["heat_treat_on", "shot_blast_on"]) if (f.get(k)) inputs[k] = f.get(k) === "true";
+    if (inputs.warranty || !e.target.elements.warranty) delete inputs.warranty; // the default; machined / forged parts have no warranty box
     if (!inputs.hot_runner) delete inputs.hot_runner;
     status($("toolStatus"), "Calculating…");
     try {
