@@ -2317,6 +2317,19 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
   L part) is shown as **not possible** with the reason, never as a yield above 100 %. The chosen blank was already a valid one,
   so no cost changes.
 
+## Blank on the strip for stage and progressive tools, FEA on big dies, faster backup (stage 74b)
+
+- **Material per part** table (Strip layout tab, under the Blank table, and in the strip layout): one row for the **stage tool**
+  (blank strip, no carrier) and one for the **progressive die** (strip with carrier), each with pitch × strip width, bridge /
+  edge / carrier, strip area per part and **material yield = part net area ÷ (pitch × strip width)**. One rule for both: the
+  Strip rules of the RM cost. The row of the part's process is marked ✔ and shows the yield of the stored RM cost version;
+  a difference means typed RM inputs or an older cost (recalculate). The carrier comes from Parameters → sheet_metal →
+  `carrier_mm` (EXAMPLE value 0: the screen says so). Display only: no ₹ change.
+- **FEA on large dies**: when the mesh would pass `fea_max_elements`, the mesh is made coarser by itself (up to 5 times) and the
+  result says which mesh size was used, instead of stopping. The output pack of a large progressive die now finishes.
+- **Update kit**: the backup prints what it does and a file count, and leaves out `storage\kept\` (the re-buildable 3D / FEA
+  / drawing cache), so an update no longer looks frozen at the start.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
