@@ -2,10 +2,17 @@
 // part panel (same forms, buttons, traces, downloads); each block carries data-tab and is moved here into its tab, so no
 // output or feature is lost: a block without a tab lands in Input. Tabs with nothing for the part's process are hidden.
 window.PartTabs = (function () {
-  const TABS = [
-    ["input", "Input"], ["joints", "Joints"], ["line", "Line balancing"], ["fixture", "Fixtures"], ["sim", "Simulation"], ["strip", "Strip layout"], ["design", "Tool design"], ["fea", "FEA analysis"],
-    ["tool", "Tool / mould cost"], ["gross", "Gross weight"], ["costing", "Part costing"], ["pack", "Output pack"],
-  ];
+  // stage 73: five main tabs; Tool & mould parts and Output have a second row (each block keeps its own data-tab key)
+  const SUB = {
+    input: "Input data", joints: "Joints", line: "Line balancing", fixture: "Fixtures", design: "Tool design", strip: "Strip layout",
+    sim: "Simulation", fea: "FEA analysis", tool: "Tool / mould cost", gross: "Gross weight", bom: "Tool BOM", files: "Files",
+    costing: "Part costing", pack: "Output pack", history: "History",
+  };
+  const GROUPS = [["input", "Input data", ["input"]], ["tool", "Tool & mould parts", ["design", "strip", "sim", "fea", "tool", "gross", "joints", "line", "fixture"]],
+    ["bom", "Tool BOM", ["bom"]], ["output", "Output", ["files", "costing", "pack"]], ["history", "History", ["history"]]];
+  const TABS = Object.entries(SUB);
+  const groupOf = (k) => (GROUPS.find((g) => g[2].includes(k)) || GROUPS[0]);
+  const lastSub = {};
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const inr = (v, d = 2) => (v == null ? "—" : `₹ ${Number(v).toLocaleString("en-IN", { maximumFractionDigits: d, minimumFractionDigits: d })}`);
@@ -32,7 +39,8 @@ window.PartTabs = (function () {
       if (el.closest(".pp-pane")?.dataset.pane !== want || el.parentElement === body) ps[want].appendChild(el);
     }
     for (const el of [...body.children]) ps.input.appendChild(el);       // anything without a tab: kept, in Input
-    for (const el of document.querySelectorAll("#ppPanes details#tdBox")) el.open = true;
+    for (const el of document.querySelectorAll("#ppPanes details#tdBox, #ppPanes details.tool-bom-table")) el.open = true;
+    window.PartExtra?.blocks(ps, part);
     extras(ps);
     tabs();
     header();
@@ -53,11 +61,25 @@ window.PartTabs = (function () {
   const has = (pane) => [...pane.children].some((c) => !c.classList.contains("pp-wait") && (c.textContent.trim() || c.querySelector("img,table,form,button")));
   function tabs() {
     const ps = panes();
-    const shown = TABS.filter(([k]) => k === "input" || has(ps[k]) || (k === "fea" && ps.fea.children.length));
-    if (!shown.some(([k]) => k === active)) active = "input";
-    $("ppTabs").innerHTML = shown.map(([k, label]) => `<button type="button" role="tab" class="pp-tab${k === active ? " on" : ""}"
-      aria-selected="${k === active}" aria-controls="pane-${k}" data-ptab="${k}">${esc(label)}${k === "input" && part ? ` · rev ${esc(revName())}` : ""}</button>`).join("");
+    const ok = (k) => ["input", "bom", "files", "history"].includes(k) || has(ps[k]) || (k === "fea" && ps.fea.children.length);
+    const shown = TABS.filter(([k]) => ok(k)).map(([k]) => k);
+    if (!shown.includes(active)) active = "input";
+    const g = groupOf(active);
+    lastSub[g[0]] = active;
+    const groups = GROUPS.filter(([, , subs]) => subs.some((k) => shown.includes(k)));
+    $("ppTabs").innerHTML = groups.map(([gk, label, subs]) => {
+      const to = lastSub[gk] && shown.includes(lastSub[gk]) ? lastSub[gk] : subs.find((k) => shown.includes(k));
+      return `<button type="button" role="tab" class="pp-tab${gk === g[0] ? " on" : ""}" aria-selected="${gk === g[0]}" aria-controls="pane-${to}"
+        data-ptab="${to}">${esc(label)}${gk === "input" && part ? ` · rev ${esc(revName())}` : ""}</button>`;
+    }).join("");
+    let sub = $("ppSub");
+    if (!sub) { $("ppTabs").insertAdjacentHTML("afterend", '<nav class="pp-sub" id="ppSub" aria-label="Section"></nav>'); sub = $("ppSub"); }
+    const subs = g[2].filter((k) => shown.includes(k));
+    sub.hidden = subs.length < 2;
+    sub.innerHTML = subs.length < 2 ? "" : subs.map((k) => `<button type="button" class="pp-subtab${k === active ? " on" : ""}" aria-pressed="${k === active}"
+      data-ptab="${k}">${esc(SUB[k])}</button>`).join("");
     Object.entries(ps).forEach(([k, el]) => { el.hidden = k !== active; });
+    window.PartExtra?.show(active, part);
   }
 
   function open(k) {
