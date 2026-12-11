@@ -2353,6 +2353,39 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
   goes up (e.g. 60 × 60 × 1.2 mm part: strip 64 → 69 mm wide, about +₹0.10 per piece); stored versions stay as they are.
 - **Coil**: the progressive row says "coil slit to X mm" (the strip is the coil; no extra coil losses are added).
 
+## A die for every operation: notch, carrier tab, wipe forming with a pad, cut-off (stage 75)
+
+- **Station plan** (`station_plan.py`): from the flat pattern (outline, holes, bend lines) the die designer finds each bend's
+  flange and the flat web, groups the bends (parallel bends in one station; a bend that lies on another bend's flange is
+  formed first) and lays out the stations:
+
+  | Progressive die | Stage tools |
+  |---|---|
+  | 1 pierce: part holes + **pilot holes in the carrier** (Ø = Strip rules → `pilot_dia_mm`) | one die per operation |
+  | 2 **notch** (bent part): the scrap round the part is cut, the part rides on a **tab** to the carrier | bending: **one die per bend group** |
+  | idle stations (Parameters → `idle_stations`) | |
+  | one **wipe-forming station per bend group**: forming die steel, **pressure pad on die springs**, wiping punch, flange relief / channel | wipe + pad, blank in a nest plate |
+  | last: **cut-off** of the tab (bent part) or blank-through (flat part) | |
+- **Pilots**: a flat part is piloted in its own round holes (as before); a bent part (it hangs on the tab after the notch) or a
+  part without a round hole is piloted in the carrier pilot holes. The design notes say when the carrier is too narrow for the
+  pilot hole (`pilot_ligament_t_factor`) or a notching-punch wall too thin (`notch_wall_t_factor`).
+- **Design review** now also checks: outline cut by notch + cut-off, every bend clamped by a pad. All example dies pass
+  (bracket, small bracket, large channel, flat plate; stage dies).
+- **Design drives the cost**: the strip layout uses the designed station count (`stations = designed operations + idle`), so the
+  tool cost follows the die that is drawn. Effect on the example parts (Galvanised steel GI, recalculated):
+
+  | Part, progressive die | Before | Now |
+  |---|---|---|
+  | example bracket (1 bend, 6 holes) | 4 stations, ₹2.32 lakh | 5 stations, ₹2.41 lakh (+₹9,361) |
+  | small bracket (1 bend, no holes) | 3 stations, ₹1.47 lakh | 5 stations, ₹1.90 lakh (+₹42,066) |
+  | large channel (2 bends) | 4 stations, ₹65.3 lakh | 5 stations, ₹70.2 lakh (+₹4.87 lakh) |
+  | flat plate with hole / every stage die set | - | no change |
+
+  Stored tool costs stay as they are until you recalculate.
+- New Design rules (EXAMPLE): `tab_w_min_mm` 4, `tab_w_t_factor` 2, `pilot_ligament_t_factor` 0.75, `notch_wall_t_factor` 1,
+  `wipe_clearance_pct` 10, `wiper_w_mm` 20, `wiper_w_min_mm` 6, `forming_steel_w_mm` 25, `pad_w_mm` 40, `pad_h_min_mm` 12,
+  `spring_closed_factor` 0.75.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

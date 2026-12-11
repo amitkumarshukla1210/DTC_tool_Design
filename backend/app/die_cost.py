@@ -51,8 +51,19 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
                  "work_l": pitch * stations, "work_w": width, "stations": stations, "pitch": pitch, "strip_w": width,
                  "progressive": 1,
                  "work_note": f"strip: pitch {pitch:.1f} mm × {stations:g} stations, strip width {width:.1f} mm (stage 10)"}]
+    # stage 75: the bending operation is made in one die per bend group (station_plan: parallel bends together, a bend on
+    # another bend's flange first), so a part with bends both ways has two bending dies
+    groups = ((layout or {}).get("strip") or {}).get("bend_groups") or []
+    rows = []
+    for o in ops:
+        if o["code"] == "bend" and len(groups) > 1:
+            n_b = sum(len(g) for g in groups)
+            rows += [o | {"name": f"{o['name']} (bend{'s' if len(g) > 1 else ''} {', '.join(str(b + 1) for b in g)})",
+                          "force_t": o["force_t"] * len(g) / n_b, "bends": g} for g in groups]
+        else:
+            rows.append(o)
     dies, seen = [], {}
-    for i, o in enumerate(ops, start=1):
+    for i, o in enumerate(rows, start=1):
         seen[o["code"]] = seen.get(o["code"], 0) + 1
         key = o["code"] + (str(seen[o["code"]]) if seen[o["code"]] > 1 else "")
         # blank and formed part compared long side with long side (they may lie either way round)
@@ -62,7 +73,8 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
         dies.append({"key": key, "name": f"Die {i}: {o['name']}", "ops": [o["code"]], "op_names": [o["name"]],
                      "force_t": o["force_t"], "work_l": work_l, "work_w": work_w, "stations": 1,
                      "pitch": feat["blank_l"], "strip_w": feat["blank_w"], "progressive": 0,
-                     "work_note": f"blank / part envelope {work_l:.1f} × {work_w:.1f} mm"})
+                     "work_note": f"blank / part envelope {work_l:.1f} × {work_w:.1f} mm"}
+                    | ({"bends": o["bends"]} if o.get("bends") is not None else {}))
     return dies
 
 
