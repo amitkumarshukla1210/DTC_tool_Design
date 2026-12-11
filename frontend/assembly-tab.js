@@ -109,7 +109,7 @@ window.AssyTab = (function () {
     if (!box) return;
     const title = '<h3 class="block-title" style="margin-top:0">Weld / assembly fixtures <span class="note">(one per station)</span></h3>';
     if (!a) { box.innerHTML = `${title}<p class="note">${esc(p.piece?.problem || "Calculate the assembly cost first.")}</p>`; return; }
-    const fx = a.fixtures || [], cur = t.currency, lat = p.piece?.latest, stored = !!lat?.trace?.assembly?.fixtures;
+    const fx = a.fixtures || [], cur = t.currency, lat = p.piece?.latest, stored = !!lat;
     const base = `/api/parts/${p.id}/fixtures`;
     const dl = (f) => stored ? `<a class="link" href="${base}/${f.no}/step">STEP</a> · <a class="link" href="${base}/${f.no}/pdf">PDF</a> · <a class="link" href="${base}/${f.no}/dxf">DXF</a>` : "store first";
     const used = t.nodes["fixtures_cost"] || t.nodes["in:fixture_cost"];
