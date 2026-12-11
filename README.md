@@ -2395,6 +2395,29 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
   `wipe_clearance_pct` 10, `wiper_w_mm` 20, `wiper_w_min_mm` 6, `forming_steel_w_mm` 25, `pad_w_mm` 40, `pad_h_min_mm` 12,
   `spring_closed_factor` 0.75.
 
+## Crack checks per feature: bend, draw wall, box corner, flange, hole edge (stage 76)
+
+- **Where**: part page → Forming simulation → **Crack check per feature → Check**; the forming simulation PDF has the same
+  table, the bend zones coloured on the part after every stage and the bend lines / holes coloured on the flat pattern.
+  API: `GET /api/parts/{id}/crack-check`.
+- **What is checked** (Mould & die database → **Crack rules**, one row per feature, value and limit are formulas):
+
+  | Feature | Value | Limit |
+  |---|---|---|
+  | Bend | outer-fibre strain `100 × t / (2R + t)` % | larger of the strain at the datasheet minimum bend radius and FLC0 (Keeler, from n-value and t) |
+  | Draw wall | `100 × ln(draw ratio)` % | `100 × ln(LDR)` |
+  | Box corner | `100 × ln(√(1 + 2h / r_corner))` % (corner radii read from the 3D model) | cup limit × `corner_relief` |
+  | Flange | length needed `flange_min_t_factor × t + R` (mm) | the flange length |
+  | Hole edge | bend strain × `hole_kt` when the hole is inside the bend zone (`hole_zone_t_factor × t + R`) | hole expansion λ |
+- **Red / amber / green**: utilisation = value ÷ limit; red above 100 %, amber from Parameters → `crack_amber_pct` (80 %).
+  A red feature is also listed under "corrections required" in the simulation PDF.
+- **Material limits** (new table **Sheet formability**: n-value, r-value, elongation A80, hole expansion λ) for all 38 sheet
+  materials, EXAMPLE typical values - put in your mill-certificate values. New Parameters (EXAMPLE): `crack_amber_pct` 80,
+  `corner_relief` 1.25, `flange_min_t_factor` 2.5, `hole_kt` 2, `hole_zone_t_factor` 2.
+- Example results: bracket R0.5 on 2 mm GI bend = 66.7 % vs limit 49.1 % → **red** (R ≥ 1.1 mm makes it amber, R ≥ 1.6 mm green);
+  channel R6 on 3 mm = 20 % → green; deep-drawn tray corners ≈ 80 % of the limit → amber.
+- No ₹ change: the checks do not change any cost. Analytical estimate, not a finite-element forming simulation.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

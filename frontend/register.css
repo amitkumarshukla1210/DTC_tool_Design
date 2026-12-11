@@ -247,3 +247,9 @@ body.rev-old .pp-pane form, body.rev-old .pp-pane .btn-primary { opacity: .55; p
 .assy-takt { position: absolute; left: 0; right: 0; border-top: 2px dashed #b91c1c; }
 #assyJointForm input, #assyJointForm select { padding: 3px 5px; font-size: 13px; }
 @media (max-width: 640px) { .pp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* stage 76: crack check per feature, red / amber / green */
+.crack-check { margin: 0.6rem 0; }
+.rag-red { color: #b91c1c; }
+.rag-amber { color: #b45309; }
+.rag-green { color: #15803d; }
