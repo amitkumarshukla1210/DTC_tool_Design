@@ -52,9 +52,11 @@ def test_strip_layout_by_hand_and_best_direction():
     v = sl["best"]["values"]
     bridge, edge = max(1.5, 1.2 * 2), max(2, 1.5 * 2)                       # 2.4, 3
     assert v["bridge_mm"] == pytest.approx(bridge) and v["edge_mm"] == pytest.approx(edge)
+    carrier = max(5, 3.5 * 2)                                                # stage 74c carrier rule (EXAMPLE values)
+    assert v["carrier_mm"] == pytest.approx(carrier)
     util = {}
     for feed, across in ((80, 60), (60, 80)):
-        util[feed] = 100 * 4800 / ((feed + bridge) * (across + 2 * edge))
+        util[feed] = 100 * 4800 / ((feed + bridge) * (across + 2 * edge + carrier))
     assert v["utilisation_pct"] == pytest.approx(max(util.values()))
     assert v["stations"] == 3 and v["pilots"] == 2 and v["pilot_dia_mm"] == pytest.approx(4.0)
     assert sl["best"]["values"]["utilisation_pct"] >= sl["other"]["values"]["utilisation_pct"]

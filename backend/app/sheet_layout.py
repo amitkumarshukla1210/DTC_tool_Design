@@ -75,7 +75,7 @@ def strip_variant(fp: dict, feed_len: float, across: float, ops: int, t: float, 
     env = {k: float(v) for k, v in params.items() if isinstance(v, (int, float))}
     # stage 74: utilisation = part net area (3D volume ÷ thickness) ÷ strip area per part, as the RM cost's material yield
     env |= {"t": t, "feed_len": feed_len, "across_w": across, "part_area": net_area or fp["area_mm2"], "operation_count": ops,
-            "blank_l": fp["length_mm"], "blank_w": fp["width_mm"]}
+            "blank_l": fp["length_mm"], "blank_w": fp["width_mm"], "progressive": 1.0}   # the strip layout is the progressive strip
     steps = []
     for r in sorted(mould_db.tables()["strip_rules"], key=lambda r: r["step"]):
         env[r["name"]] = float(formula.evaluate(r["formula"], env))
