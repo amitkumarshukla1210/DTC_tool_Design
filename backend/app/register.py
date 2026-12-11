@@ -1762,6 +1762,15 @@ def _piece_inputs(v, where):
         if k == "post_processes":                 # stage 71c: [{code, cycle_s?, qty?}] chosen on the Part costing tab
             out[k] = _post_picks(val, where)
             continue
+        if k == "joints":                         # stage 72a: the joint list of an assembly (Joints tab / Excel)
+            out[k] = _joint_rows(val, where)
+            continue
+        if k == "fixture_cost":                   # stage 72a: weld / assembly fixtures typed on the assembly
+            n = _num(val, f"{where}: fixture cost", required=True)
+            if n < 0:
+                raise RegisterError(f"{where}: fixture cost must be 0 or more.")
+            out[k] = n
+            continue
         if k not in PIECE_TYPED:
             raise RegisterError(f"{where}: '{k}' is not a part-cost input ({', '.join(PIECE_TYPED)}).")
         n = _num(val, f"{where}: {PIECE_TYPED[k].lower()}", required=True)
@@ -1769,6 +1778,32 @@ def _piece_inputs(v, where):
             raise RegisterError(f"{where}: {PIECE_TYPED[k].lower()} must be more than 0.")
         out[k] = n
     return out or None
+
+
+def _joint_rows(val, where) -> list[dict]:
+    from . import assembly
+    procs = assembly.processes()
+    if not isinstance(val, list):
+        raise RegisterError(f"{where}: joints must be a list.")
+    out = []
+    for i, x in enumerate(val, start=1):
+        if not isinstance(x, dict):
+            raise RegisterError(f"{where}: joint {i} must be a set of values.")
+        if x.get("process") not in procs:
+            raise RegisterError(f"{where}: joint {i}: process '{x.get('process')}' is not in Mould & die database → Joining processes.")
+        row = {"id": str(x.get("id") or f"J{i}")[:20], "a": str(x.get("a") or "")[:120], "b": str(x.get("b") or "")[:120],
+               "contact": str(x.get("contact") or "")[:20], "process": x["process"],
+               "source": x.get("source") if x.get("source") in ("typed", "excel", "3d") else "typed"}
+        for k, dflt in (("length_mm", 0.0), ("count", 0.0), ("sides", 1.0)):
+            n = _num(x.get(k, dflt) if x.get(k) not in (None, "") else dflt, f"{where}: joint {i} {k}", required=True)
+            if n < 0 or (k == "sides" and n <= 0):
+                raise RegisterError(f"{where}: joint {i}: {k} must be {'more than 0' if k == 'sides' else '0 or more'}.")
+            row[k] = n
+        for k in ("file", "rule", "fastener", "instances", "area_mm2", "perimeter_mm"):
+            if x.get(k) not in (None, ""):
+                row[k] = x[k]
+        out.append(row)
+    return out
 
 
 def _post_picks(val, where) -> list[dict]:
