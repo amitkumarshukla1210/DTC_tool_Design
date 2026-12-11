@@ -2154,7 +2154,7 @@ async function feaLoad() {
     ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa</p>
       <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Picture</th></tr></thead><tbody>
       ${t.parts.map((p) => { const x = p.run; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
-        ${x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}</td>
+        ${x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}${x.mesh_note ? `<br/><span class="note">${esc(x.mesh_note)}</span>` : ""}</td>
           <td class="num">${fmt(x.max_deflection_mm, 4)}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
           <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}<br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td>
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`

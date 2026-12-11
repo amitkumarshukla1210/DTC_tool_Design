@@ -196,7 +196,7 @@ gmsh.finalize()
 ATTEMPTS = ((1.0, 6), (1.0, 1), (0.5, 6), (0.5, 1), (0.25, 6))
 
 
-def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: float = 250000, curv: float = 12):
+def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: float = 250000, curv: float = 12, coarsen: int = 0):
     """Second-order tetrahedra of a CadQuery shape: (nodes {id: (x, y, z)}, elements [(id, [10 node ids])], element size used).
     Gmsh runs in its own Python process: it needs the main thread (signals) and keeps one global model.
     start: the first of ATTEMPTS to try; used (a list) gets the number of the attempt that meshed. most: the largest number of
@@ -220,6 +220,12 @@ def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: fl
                 raise FeaError("Gmsh took more than 10 minutes: make fea_mesh_mm larger.") from None
             if r.returncode == 3 and "TOO_MANY" in (r.stdout or ""):
                 n = int(r.stdout.split("TOO_MANY")[1].split()[0])
+                # stage 74: a large die is meshed coarser by itself (elements grow with 1 / size³) instead of failing;
+                # the size used is in the result and the report. Only when even that is too big does the check stop.
+                # small round features keep their fine elements, so the curvature setting is halved on each try too
+                if coarsen < 5:
+                    coarser = size * factor * max(1.3, (n / most) ** (1 / 2) * 1.2)
+                    return _mesh(shape, coarser / ATTEMPTS[0][0], 0, used, most, max(4.0, curv / 2) if curv else 0, coarsen + 1)
                 raise FeaError(f"The mesh at {size * factor:g} mm would have {n:,} elements, more than fea_max_elements ({most:,.0f}, "
                                "Mould & die database → Design rules): the solver would need more memory than allowed. Make fea_mesh_mm "
                                "larger, or raise fea_max_elements if this PC has the memory (about 1 GB per 130,000 elements).")
@@ -467,7 +473,8 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
             "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
             "support": "two edge strips" if strip else ("full back face (top)" if back_top else "full back face (bottom)"),
-            "strip_mm": strip, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "is_example": R["is_example"],
+            "strip_mm": strip, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
+                                     f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else ""), "is_example": R["is_example"],
             "png": _picture(nodes, disp, face_nodes, title or "FEA")}
 
 
