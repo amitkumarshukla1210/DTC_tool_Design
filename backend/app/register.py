@@ -1757,7 +1757,10 @@ def _piece_inputs(v, where):
         return None
     out = {}
     for k, val in v.items():
-        if val in (None, ""):
+        if val in (None, "", []):
+            continue
+        if k == "post_processes":                 # stage 71c: [{code, cycle_s?, qty?}] chosen on the Part costing tab
+            out[k] = _post_picks(val, where)
             continue
         if k not in PIECE_TYPED:
             raise RegisterError(f"{where}: '{k}' is not a part-cost input ({', '.join(PIECE_TYPED)}).")
@@ -1766,6 +1769,30 @@ def _piece_inputs(v, where):
             raise RegisterError(f"{where}: {PIECE_TYPED[k].lower()} must be more than 0.")
         out[k] = n
     return out or None
+
+
+def _post_picks(val, where) -> list[dict]:
+    from . import post_process
+    codes = {r["code"] for r in post_process.table()}
+    if not isinstance(val, list):
+        raise RegisterError(f"{where}: post processes must be a list.")
+    out, seen = [], set()
+    for x in val:
+        code = (x or {}).get("code")
+        if code not in codes:
+            raise RegisterError(f"{where}: post process '{code}' is not in Mould & die database → Post processes.")
+        if code in seen:
+            continue
+        seen.add(code)
+        pick = {"code": code}
+        for k in ("cycle_s", "qty"):
+            if x.get(k) not in (None, ""):
+                n = _num(x[k], f"{where}: {code} {k}", required=True)
+                if n <= 0:
+                    raise RegisterError(f"{where}: {code} {k} must be more than 0.")
+                pick[k] = n
+        out.append(pick)
+    return out
 
 
 def piece_versions(part_id: int) -> list[dict]:
@@ -1826,7 +1853,12 @@ def compute_piece(part_id: int, reason: str = "calculated") -> dict:
 
 
 def set_piece_inputs(part_id: int, inputs: dict | None, reason: str = "part-cost inputs saved") -> dict:
-    update_part(part_id, {"piece_inputs": inputs or {}}, refresh=False)
+    inputs = dict(inputs or {})
+    if "post_processes" not in inputs:          # stage 71c: the typed-values form keeps the chosen post processes, and back
+        keep = (part_detail(part_id, with_rm=False).get("piece_inputs") or {}).get("post_processes")
+        if keep:
+            inputs["post_processes"] = keep
+    update_part(part_id, {"piece_inputs": inputs}, refresh=False)
     return compute_piece(part_id, reason)
 
 
@@ -3053,7 +3085,8 @@ def import_commit(token: str, project_id: int, variant_id: int | None, items: di
     shutil.rmtree(folder, ignore_errors=True)
     refresh_costs([i for i in ids.values() if i], "imported from a 3D file")
     return {"created": len(created), "new_revisions": len(revised), "unchanged": len(set(unchanged)),
-            "inserts_linked": linked, "part_ids": [i for i in ids.values() if i]}
+            "inserts_linked": linked, "part_ids": [i for i in ids.values() if i],
+            "part_ids_by_key": {k: i for k, i in ids.items() if i}}
 
 
 def _same_as_current(conn, part_id, metrics, step) -> bool:
@@ -4087,3 +4120,20 @@ def delete_sim_run(part_id: int, run_id: int) -> None:
     with db.engine().begin() as conn:
         conn.execute(db.sim_runs.delete().where(db.sim_runs.c.id == run_id))
         _log(conn, "part", part_id, "simulation_deleted", {"run": run_id})
+
+
+def part_costing_pdf(part_id: int, version: int | None = None) -> bytes:
+    """Should-cost report (stage 71c) of a part cost version, built on the RM and tool cost versions it used."""
+    from . import master_data, part_costing_pdf as pcp
+    tr, d = piece_trace(part_id, version), part_detail(part_id, with_rm=False)
+    rm_tr = tool_tr = None
+    try:
+        rm_tr = rm_trace(part_id, tr.get("rm_version"))
+    except RegisterError:
+        pass
+    try:
+        tool_tr = tool_trace(part_id, tr.get("tool_version"))
+    except RegisterError:
+        pass
+    params = master_data.parameters(tr.get("part_type") or "") if tr.get("part_type") else {}
+    return pcp.build(tr, d, rm_tr, tool_tr, params)

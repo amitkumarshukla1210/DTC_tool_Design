@@ -1341,6 +1341,26 @@ def parts_piece_cost(part_id: int):
     return register.piece_summary(part_id)
 
 
+@app.get("/api/parts/{part_id}/post-processes")
+def part_post_processes(part_id: int):
+    """Stage 71c: the post processes offered for the part's type (Mould & die database → Post processes) and the chosen ones."""
+    from . import post_process
+    d = register.part_detail(part_id, with_rm=False)
+    pt = register_setup.processes().get(d.get("process") or "", {}).get("part_type", "")
+    return {"part_type": pt, "offered": post_process.offered(pt), "chosen": post_process.chosen(d)}
+
+
+@app.put("/api/parts/{part_id}/post-processes")
+def part_post_processes_set(part_id: int, data: dict):
+    """Choose the post processes of a part and store a new part cost version (the other typed part-cost inputs are kept)."""
+    d = register.part_detail(part_id, with_rm=False)
+    inputs = dict(d.get("piece_inputs") or {}) | {"post_processes": data.get("post_processes") or []}
+    try:
+        return register.set_piece_inputs(part_id, inputs, "post processes changed")
+    except register.RegisterError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.post("/api/parts/{part_id}/piece-cost")
 def parts_piece_compute(part_id: int, data: dict):
     """Store a new part cost version. With `piece_inputs` they are saved on the part first."""
@@ -1365,6 +1385,13 @@ def parts_piece_pdf(part_id: int, version: Optional[int] = None):
     return Response(register.piece_pdf(part_id, version), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="part_cost_{part_id}.pdf"'})
 
+
+
+@app.get("/api/parts/{part_id}/part-costing.pdf")
+def parts_part_costing_pdf(part_id: int, version: Optional[int] = None):
+    """Should-cost report in the user's format (stage 71c)."""
+    return Response(register.part_costing_pdf(part_id, version), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="part_costing_{part_id}.pdf"'})
 
 # ---------- drawings and PO pack (roadmap stage 26) ----------
 
@@ -2225,6 +2252,12 @@ def dashboard_page():
 @app.get("/parts")
 def parts_page():
     return FileResponse(FRONTEND_DIR / "parts.html")
+
+
+@app.get("/part")
+def part_page():
+    """Stage 71c: one part in its own browser tab, with its blocks in tabs (Input … Output pack)."""
+    return FileResponse(FRONTEND_DIR / "part.html")
 
 
 @app.get("/output-packs")

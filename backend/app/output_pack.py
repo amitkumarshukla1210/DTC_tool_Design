@@ -58,6 +58,7 @@ COSTS = [_get("tool_cost", "tool-cost/export.xlsx", "Tool cost (Excel)"), _get("
          _get("tool_cost", "country-comparison/export.pdf", "All countries: part and tool landed (PDF)"),
          _get("rm", "rm-cost/export.xlsx", "RM cost (Excel)"), _get("rm", "rm-cost/export.pdf", "RM cost (PDF)"),
          _get("part_cost", "piece-cost/export.xlsx", "Part cost (Excel)"), _get("part_cost", "piece-cost/export.pdf", "Part cost (PDF)"),
+         _get("part_cost", "part-costing.pdf", "Part costing report – should-cost (PDF)"),
          _get("part_cost", "vs-country/export.xlsx", "Part / tool / RM cost by country, line by line (Excel)"),
          _get("part_cost", "vs-country/export.pdf", "Part / tool / RM cost by country, line by line (PDF)")]
 PART_2D = [_get("2d", "drawing.pdf", "Part drawing (PDF)"), _get("2d", "drawing.dxf", "Part drawing (DXF)")]
@@ -218,7 +219,8 @@ def overview(part_id: int) -> dict:
     waiting = _PENDING.get(part_id)
     return {"part_id": part_id, "part_type": pt, "columns": columns(pt), "auto": auto_on(part_id), "out_of_date": out_of_date,
             "auto_in_s": max(0, round(AUTO_DELAY_S - (time.time() - waiting[1]))) if waiting and auto_on(part_id) else None,
-            "packs": [_public(p) for p in ps]}
+            "packs": [_public(p) for p in ps],
+            "catalogue": [{"group": x["group"], "label": x["label"], "kind": x["kind"]} for x in catalogue(pt)]}
 
 
 # ---------------------------------------------------------------- start / stop ----------

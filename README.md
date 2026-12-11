@@ -2153,6 +2153,38 @@ size + weight each), die drawings / STEP / STL / 3D viewer / release ZIP (holds 
 New master data, all **EXAMPLE**: 3 Parameters (`gutter_w_ratio`, `gutter_d_ratio`, `die_block_step_mm`), 7 new + 4 changed forging
 formulas, 4 inputs, 49 Design rules (part type forging) incl. die / trim / holder steels, fill-check and FEA limits.
 
+## Part page with tabs, family tool from Import, post processes and the should-cost report (stage 71c)
+
+**What changed for you**
+- **Parts → click a row:** the part opens in a **new browser tab** (`/part?id=…`). Tabs (only the ones that apply to the part):
+  Input (drawing rev, RM, cavities, machine, process, other inputs) → Simulation → Strip layout (press parts only) → Tool design →
+  FEA analysis → Tool / mould cost → Gross weight → Part costing → Output pack. A **revision selector** on top: an older revision is
+  read only and lists the RM / tool / part cost versions stored for it. Tiles on top: net RM, tool cost, CAPEX, part cost (click = tab).
+- **Family tool in Import:** choose the process, tick **Family tool**, add the 2nd (3rd, 4th) STEP or pick a registered part, cavities and
+  share % (blank = by weight × cavities, traced; typed = traced as typed). The family then shows in the part page **Tool / mould cost** tab
+  ("Save share % and calculate" stores a new family version at once). The separate *Family tools* menu item is gone (old links still work).
+- **Post processes (Part costing tab):** gate trimming, deflashing, deburring, drilling and tapping (per hole, holes counted from the 3D),
+  heat treatment and passivation (per kg net weight), zinc plating, powder coating, painting, anodising (per dm²), inspection. Machine
+  processes = (MHR + operators × labour rate) × cycle ÷ parts per cycle; bought-in treatments = rate-library price × kg / dm² / piece.
+  Master data: Mould & die database → **Post processes**, machines PP-TRIM / PP-GRIND / PP-VIBRO / PP-DRILL / PP-TAP / PP-BENCH, Cost
+  formulas scope `post_process`, Rates `process_unit / Post: …`. Every line has its own trace; the part cost adds `post_process_cost`.
+- **Should-cost report (PDF)** in your format, in the Output pack and Part costing tab: 1 Executive summary, 2 Assumptions & basis,
+  3 Cost breakdown, 4 Price levers what-if (RM, cycle, MHR, labour, tool, post processes ±5 / 10 %, re-run of the part cost formulas),
+  5 Raw material, 6 Process + post processes, 7 Tooling, 8 Packaging, 9 Logistics, 10 Mark-ups vs agreed norm, and a list of data the
+  software does not hold (marked MISSING, never guessed). Should-cost only, no supplier quote columns.
+- **Output pack tab:** one row per output (status, revision, made on, download, make again), Make all and ZIP.
+
+**₹ effect (examples, EXAMPLE rates)**
+
+| Part | Before | Post processes chosen | After | Change |
+|---|---|---|---|---|
+| Any part, none chosen | – | – | same | **₹0** (no output changes) |
+| Forged flange PP-1 | ₹419.05 | drilling 4 holes ₹2.05, tapping 4 ₹1.73, zinc ₹4.95, heat treatment ₹62.79 | ₹501.49 | +₹82.44 / pc (incl. profit + packing) |
+| Sheet bracket SB-2 | ₹19.34 | zinc plating ₹3.27 | ₹22.99 | +₹3.65 / pc |
+
+All new master-data rows are EXAMPLE (12 post processes, 6 machines, 4 formulas, 14 inputs, 162 rates) until you replace and approve them.
+The piece formula `before_profit` gets `+ post_process_cost` only if it is still the shipped text.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

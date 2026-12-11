@@ -72,6 +72,43 @@ window.OutputPacks = (function () {
         : '<p class="note">No output pack yet.</p>'}`;
   }
 
+  // stage 71c, part page: every output of the part in its own row (latest revision of the pack), with its status, revision,
+  // when it was made and its downloads; the earlier revisions stay in the table below it
+  function itemsHtml(o) {
+    const latest = o.packs[0];
+    const busy = latest && (latest.status === "running" || latest.status === "queued");
+    const label = Object.fromEntries((o.columns || []).map((c) => [c.key, c.label]));
+    const made = latest ? latest.items || [] : [];
+    const items = made.length ? made.map((it, n) => ({ ...it, n })) : (o.catalogue || []).map((it) => ({ ...it, status: "not made" }));
+    const word = (it) => {
+      const files = it.files || (it.file_id ? [it] : []);
+      if (files.length || (it.kind === "job" && it.status === "done") || it.reused) return '<span class="badge status">ready</span>';
+      if (it.status === "running" || (busy && it.status === "waiting")) return '<span class="note">making…</span>';
+      if (it.status === "not made") return '<span class="note">not made yet</span>';
+      return `<span class="badge missing" title="${esc(it.reason || "")}">${esc(it.status === "failed" ? "failed" : "not available")}</span>`;
+    };
+    const links = (it) => {
+      const files = it.files || (it.file_id ? [it] : []);
+      return files.map((f, k) => `<a class="btn btn-outline small" href="/api/parts/${o.part_id}/output-packs/${latest.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}"
+        title="${esc(f.filename)} · ${kb(f.size || 0)}">⬇ ${esc(kindOf(f.filename))}</a>`).join(" ") || (it.reason ? `<span class="note">${esc(it.reason)}</span>` : "");
+    };
+    let group = "";
+    return `<div class="toolbar" style="gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+        <button type="button" class="btn btn-primary small" id="pkStart" ${busy ? "disabled" : ""}>${latest ? "Make all outputs again (new revision)" : "Make all outputs (one click)"}</button>
+        ${latest?.zip_file_id ? `<a class="btn btn-outline small" href="/api/parts/${o.part_id}/output-packs/${latest.id}/pack.zip">⬇ All in one ZIP (${kb(latest.zip_size || 0)})</a>` : ""}
+        <span class="pk-auto"><input type="checkbox" id="pkAuto" ${o.auto ? "checked" : ""}/> <label for="pkAuto">Auto: a saved change makes the next revision</label></span>
+        ${o.out_of_date ? '<span class="badge missing">Out of date: the part changed</span>' : ""}
+        <span class="status" id="pkStatus"></span></div>
+      ${latest ? `<div class="pk-latest">${progress(latest)}</div>` : ""}
+      <div class="table-wrap"><table class="cost-table pk-rows"><thead><tr><th>Output</th><th>Status</th><th>Revision</th><th>Made</th><th>Download</th></tr></thead><tbody>
+      ${items.map((it) => { const g = it.group !== group ? (group = it.group, `<tr class="vs-head"><th colspan="5">${esc(label[it.group] || it.group)}</th></tr>`) : "";
+        return `${g}<tr><td>${esc(it.label)}</td><td>${word(it)}</td><td>${latest && it.status !== "not made" ? esc(latest.rev) : "—"}</td>
+          <td class="note">${latest && it.status !== "not made" ? esc(when(latest.finished_at || latest.created_at)) : ""}</td><td>${latest ? links(it) : ""}</td></tr>`; }).join("")}
+      </tbody></table></div>
+      ${o.packs.length ? `<details class="card add-insert"><summary class="btn btn-outline small">All revisions of the output pack (${o.packs.length})</summary>
+        <div class="table-wrap"><table class="cost-table pk-table">${head(o.columns)}<tbody>${rows(o.part_id, o.packs, o.columns, { all: true })}</tbody></table></div></details>` : ""}`;
+  }
+
   // Refresh a block while packs run without moving what you look at: nothing is redrawn when nothing changed; otherwise the
   // left / top scroll of each table and the block height are kept, so the page does not jump back to the left or up.
   function swap(el, html) {
@@ -86,5 +123,5 @@ window.OutputPacks = (function () {
     window.scrollTo(x, y);
   }
 
-  return { panelHtml, rows, head, kindOf, swap, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
+  return { panelHtml, itemsHtml, rows, head, kindOf, swap, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
 })();

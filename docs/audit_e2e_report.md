@@ -1,6 +1,6 @@
 # End-to-end audit report
 
-Run on the current code, 2026-12-11 02:40, 1558 calls in 30.8 min.
+Run on the current code, 2026-12-11 03:56, 1660 calls in 32.1 min.
 
 | Case | Part type | Tools | RM INR | Tool CAPEX INR | Part cost INR | Findings |
 |---|---|---|---|---|---|---|
@@ -36,18 +36,18 @@ None.
 
 ## Slowest calls
 
-- 30 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
-- 28 s fin_louver `/api/parts/22/fin-design/all.zip`
+- 31 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
+- 30 s fin_louver `/api/parts/22/fin-design/all.zip`
 - 22 s global `/api/examples/export.xlsx`
 - 21 s family_eps `/api/parts/27/piece-cost`
-- 21 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
-- 19 s family_plastic `/api/parts/25/piece-cost`
+- 20 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
+- 18 s family_plastic `/api/parts/25/piece-cost`
 - 16 s global `/api/admin/backups`
-- 14 s family_diecast `/api/parts/30/piece-cost`
+- 15 s family_diecast `/api/parts/30/piece-cost`
+- 14 s plastic_high `/api/parts/2/country-comparison`
 - 13 s diecast_high `/api/parts/10/country-comparison`
-- 13 s plastic_high `/api/parts/2/country-comparison`
 - 12 s plastic_large `/api/parts/3/country-comparison`
-- 12 s plastic_low `/api/parts/1/country-comparison`
-- 12 s plastic_large `/api/parts/3/simulation`
 - 12 s insert_moulding `/api/parts/6/country-comparison`
-- 11 s plastic_large `/api/parts/3/vs-country`
+- 12 s blow `/api/parts/17/country-comparison`
+- 12 s plastic_low `/api/parts/1/country-comparison`
+- 12 s diecast_low `/api/parts/9/country-comparison`
