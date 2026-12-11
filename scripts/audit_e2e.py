@@ -376,6 +376,22 @@ def run_case(a: Audit, name, file, material, process, volume, ptype) -> dict:
                 a._find(name, "cost-changes", "cost lines do not add up to the change", r["part_code"])
         a.call(name, "get", f"{J}/cost-changes.xlsx", file_kind="xlsx")
         a.call(name, "get", f"{J}/cost-changes.pdf", file_kind="pdf")
+    # stage 73: part page tabs - Tool BOM (= the stored tool cost), History, Output
+    tb = a.call(name, "get", f"{P}/tool-bom")
+    if tb and tb.get("tool_total") is not None:
+        tt = a.c.get(f"{P}/tool-cost/trace").json()
+        if abs(tb["tool_total"] - tt["value"]) > 1e-6 * max(1, tt["value"]) or any(not x["source"] for x in tb["cost"]):
+            a._find(name, "tool-bom", "Tool BOM is not the stored tool cost", f"{tb['tool_total']} vs {tt['value']}")
+    if tb and (tb["cost"] or tb["design"]):
+        a.call(name, "get", f"{P}/tool-bom.xlsx", file_kind="xlsx")
+        a.call(name, "get", f"{P}/tool-bom.pdf", file_kind="pdf")
+    tl = a.call(name, "get", f"{P}/timeline")
+    if tl:
+        a.call(name, "get", f"{P}/timeline.xlsx", file_kind="xlsx")
+        for k, vs in tl["versions"].items():
+            if len(vs) > 1:
+                a.call(name, "get", f"{P}/timeline/compare", params={"kind": k, "a": vs[-2], "b": vs[-1]})
+    a.call(name, "get", f"{P}/outputs")
     a.call(name, "post", f"{J}/capex/build", json={})
     dash = a.call(name, "get", f"{J}/dashboard")
     a.call(name, "get", f"{J}/dashboard.pdf", file_kind="pdf")
