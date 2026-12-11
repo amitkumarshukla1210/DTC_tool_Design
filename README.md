@@ -2064,7 +2064,7 @@ No runner % and no casting yield % any more: the gross weight is what the part's
 | Foundry | net + (sprue + runner + ingates + risers) ÷ cavities | sprue Ø (choke area) × cope height; square runner; ingates × `ingate_len_mm`; `risers_per_cavity` risers, H = Ø |
 | EPS, PET stretch blow | net (nothing is cut off) | bead / steam / trim loss stays the loss % |
 | Sheet metal, stage dies | one pitch of a **blank strip** = (blank along the feed + bridge) × (blank across + 2 × edge) × t × density | Strip rules (bridge, edge); both feed directions tried, smaller strip area wins; no carrier |
-| Sheet metal, progressive | one pitch of the strip, **with carrier** = pitch × strip width × t × density | Strip rules + Parameters → `carrier_mm` (EXAMPLE 0: type your carrier) |
+| Sheet metal, progressive | one pitch of the coil strip, **with carrier** = pitch × strip width × t × density | Strip rules: `carrier_mm = progressive × max(carrier_min_mm, carrier_t_factor × t)` (Parameters, EXAMPLE 5 mm and 3.5; stage 74c) |
 | Fin, machined | unchanged (fin: foil per stroke; machined: bar stock) | |
 
 The **process / melt loss %** stays a separate traced line: material used = gross × (1 + loss %). Every step is a formula row of
@@ -2323,12 +2323,35 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
   (blank strip, no carrier) and one for the **progressive die** (strip with carrier), each with pitch × strip width, bridge /
   edge / carrier, strip area per part and **material yield = part net area ÷ (pitch × strip width)**. One rule for both: the
   Strip rules of the RM cost. The row of the part's process is marked ✔ and shows the yield of the stored RM cost version;
-  a difference means typed RM inputs or an older cost (recalculate). The carrier comes from Parameters → sheet_metal →
+  a difference means typed RM inputs or an older cost (recalculate). (Since stage 74c the carrier is a Strip rule, below.) The carrier came from Parameters → sheet_metal →
   `carrier_mm` (EXAMPLE value 0: the screen says so). Display only: no ₹ change.
 - **FEA on large dies**: when the mesh would pass `fea_max_elements`, the mesh is made coarser by itself (up to 5 times) and the
   result says which mesh size was used, instead of stopping. The output pack of a large progressive die now finishes.
 - **Update kit**: the backup prints what it does and a file count, and leaves out `storage\kept\` (the re-buildable 3D / FEA
   / drawing cache), so an update no longer looks frozen at the start.
+
+## Saved files after an update, tool designer's die check, carrier rule (stage 74c)
+
+- **Saved files stay after an update.** A software update or a master-data merge alone no longer makes every saved file
+  (drawings, FEA, release pack, output pack) again. A file is made again only when the part's own data changes (a recalculated
+  cost is new data of the part), or when you click **↻ Make again** under Saved files, which shows when a file was made with
+  older software / master data. Output packs made before keep working (their stored state is compared).
+- **Die design checked like a tool designer** (sheet metal):
+  - round holes of a flat part were lost (a circle's end point came back 0.00000000000003 mm off its start), so the die had
+    no piercing punch and could not make the part: fixed - every hole gets its piercing punch and die opening;
+  - **pilots** (bullet nose, Ø = hole − 2 × `pilot_clearance_mm`) in the pierced holes at every later station of a
+    progressive die, through the blanking punch at the last station; tip `pilot_lead_t_factor` × t below the punch faces;
+  - the **blanking punch has a head** held between punch holder and backing plate; a profiled piercing punch is named so;
+  - a progressive die uses the blank **turned as the strip layout feeds it** (stations no longer overlap);
+  - holes added late (stop pin, forming-station pocket) are cut in the die plate; the forming punch has a stripper opening;
+    the top screws are drawn head up;
+  - **Design review** (first note of every die): every hole pierced, outline cut, strip piloted, every bend formed, every
+    punch held, **no clashing parts** (3D overlap check of all tool parts in the closed die).
+  - New Design rules (EXAMPLE): `pilot_clearance_mm` 0.02, `pilot_die_relief_mm` 0.5, `pilot_lead_t_factor` 1.5.
+- **Carrier rule (editable)**: Strip rules → `carrier_mm = progressive × max(carrier_min_mm, carrier_t_factor × t)`, Parameters
+  `carrier_min_mm` 5 and `carrier_t_factor` 3.5 (EXAMPLE). Stage dies stay at 0. A recalculated RM cost of a progressive part
+  goes up (e.g. 60 × 60 × 1.2 mm part: strip 64 → 69 mm wide, about +₹0.10 per piece); stored versions stay as they are.
+- **Coil**: the progressive row says "coil slit to X mm" (the strip is the coil; no extra coil losses are added).
 
 ## User guide
 

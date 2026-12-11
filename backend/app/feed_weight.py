@@ -107,6 +107,33 @@ class FeedError(ValueError):
     pass
 
 
+# stage 74c: the carrier of a progressive strip follows the thickness (your rule, editable): Parameters + one Strip rule
+CARRIER_PARAMETERS = {"carrier_min_mm": (5, "mm", "Carrier of a progressive strip: smallest width"),
+                      "carrier_t_factor": (3.5, "", "Carrier of a progressive strip: width = this × sheet thickness (at least carrier_min_mm)")}
+CARRIER_RULE = {"step": 3.5, "name": "carrier_mm", "formula": "progressive * max(carrier_min_mm, carrier_t_factor * t)", "unit": "mm",
+                "label": "Carrier (progressive die; 0 for a stage die)", "is_example": True,
+                "notes": "EXAMPLE rule: carrier = max(carrier_min_mm, carrier_t_factor × t) on a progressive die; edit the rule or the Parameters"}
+
+
+def seed_carrier() -> dict:
+    """Add the carrier Parameters and Strip rule when missing (existing rows are never changed). Idempotent."""
+    out = {"parameters": 0, "rules": 0}
+    sheets = master_data.tables()
+    have = {(r["part_type"], r["parameter"]) for r in sheets["Parameters"]}
+    for k, (v, u, desc) in CARRIER_PARAMETERS.items():
+        if ("sheet_metal", k) not in have:
+            sheets["Parameters"].append({"part_type": "sheet_metal", "parameter": k, "value": v, "unit": u, "description": desc + " (EXAMPLE)"})
+            out["parameters"] += 1
+    if out["parameters"]:
+        master_data.write(sheets)
+    d = mould_db.tables()
+    if not any(r["name"] == "carrier_mm" for r in d["strip_rules"]):
+        d["strip_rules"].append(dict(CARRIER_RULE))
+        mould_db.write(d)
+        out["rules"] = 1
+    return out
+
+
 def seed() -> dict:
     """Add the Design rules, the Mould systems 'feed' rows and the Formula inputs; move gross_g to the design-based formula
     where it is still the one shipped before stage 69. Idempotent."""
@@ -302,7 +329,7 @@ def _strip_env(rules, params, tv, feed_len, across, lv, wv, progressive, ops, pa
     """The Strip rules for one feed direction (stage dies: no carrier)."""
     env = {k: float(v) for k, v in params.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
     env |= {"t": tv, "feed_len": feed_len, "across_w": across, "part_area": part_area, "operation_count": ops,
-            "blank_l": lv, "blank_w": wv}
+            "blank_l": lv, "blank_w": wv, "progressive": 1.0 if progressive else 0.0}
     if not progressive:
         env["carrier_mm"] = 0.0
     for r in rules:
@@ -360,6 +387,10 @@ def strip(t, thickness: str, blank_l: str, blank_w: str, progressive: bool, ops:
             return nid
         if n == "operation_count":
             t.add_input(nid, "Operations", float(ops), "", {"type": "register", "note": TOOL_NOTE})
+            return nid
+        if n == "progressive":
+            t.add_input(nid, "Progressive die (1) / stage die (0)", 1.0 if progressive else 0.0, "",
+                        {"type": "register", "note": "The part's process: progressive die keeps a carrier, a stage die cuts a blank strip"})
             return nid
         v = params.get(n)
         if isinstance(v, (int, float)) and not isinstance(v, bool):

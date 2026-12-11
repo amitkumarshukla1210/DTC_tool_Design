@@ -73,3 +73,15 @@ def test_strip_rows_match_the_rm_cost(f, proc):
     assert used["material_yield_pct"] == pytest.approx(100 * used["net_area_mm2"] / (used["pitch_mm"] * used["strip_width_mm"]), abs=0.1)
     lay = client.get(f"/api/parts/{pid}/sheet-layout").json()
     assert lay["strip_rows"] == rows
+
+
+def test_carrier_rule_follows_the_thickness_on_a_progressive_strip_only():
+    """Stage 74c: carrier_mm = progressive × max(carrier_min_mm, carrier_t_factor × t) (Strip rules + Parameters, editable)."""
+    from backend.app import feed_weight, master_data
+    p = master_data.parameters("sheet_metal")
+    for t in (0.5, 1.2, 3.0):
+        prog = feed_weight.strip_plan(60, 40, t, True, 2000)
+        stage = feed_weight.strip_plan(60, 40, t, False, 2000)
+        assert prog["carrier_mm"] == pytest.approx(max(p["carrier_min_mm"], p["carrier_t_factor"] * t), abs=0.01)
+        assert stage["carrier_mm"] == 0
+        assert prog["strip_width_mm"] == pytest.approx(stage["strip_width_mm"] + prog["carrier_mm"], abs=0.01)

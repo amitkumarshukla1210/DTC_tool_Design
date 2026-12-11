@@ -1741,7 +1741,8 @@ def _strip_rows(part_id: int, d: dict, blank: dict, t: float, part_volume_mm3: f
             r = feed_weight.strip_plan(blank["length"], blank["width"], t, p, net)
         except Exception:  # noqa: BLE001 - no strip rules: the row is left out
             continue
-        out.append(r | {"tool": "Progressive die: strip with carrier (as the strip layout)" if p else "Stage tool: blank strip, no carrier",
+        out.append(r | {"tool": f"Progressive die: coil slit to {r['strip_width_mm']:g} mm, strip with carrier (as the strip layout)"
+                        if p else "Stage tool: blank strip, no carrier",
                         "used": p == prog, "rm": rm if p == prog else None})
     return out
 

@@ -534,7 +534,7 @@ def _check(clean: dict) -> None:
             raise MouldDbError(f"Concept rules row {i}, condition: {exc}") from None
     from . import sheet_tools
     sheet_tools.validate(clean)
-    senv = sheet_tools.sample_env() | {k: 1.0 for k in ("feed_len", "across_w", "part_area", "operation_count")}
+    senv = sheet_tools.sample_env() | {k: 1.0 for k in ("feed_len", "across_w", "part_area", "operation_count", "progressive")}
     for r in sorted(clean["strip_rules"], key=lambda r: r["step"]):
         if not r["name"].isidentifier():
             raise MouldDbError(f"Strip rules '{r['name']}' must be one word (letters, digits and _).")

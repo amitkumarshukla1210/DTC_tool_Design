@@ -88,10 +88,9 @@ def test_a_software_update_alone_does_not_make_files_again_make_again_does(monke
     f = next(x for x in client.get(f"/api/parts/{pid}/saved-files").json()["files"] if x["key"] == "rm-cost/export.pdf")
     assert f["up_to_date"] and f["older"] == "software version" and f["make_again"] == f"/api/parts/{pid}/rm-cost/export.pdf?fresh=1"
     fresh = client.get(f["make_again"])
-    assert fresh.headers["x-dtc-saved"] == "rev 2 (new)"
+    assert fresh.status_code == 200 and fresh.headers["x-dtc-saved"].endswith("(new)")     # made again (same file: same rev)
     f = next(x for x in client.get(f"/api/parts/{pid}/saved-files").json()["files"] if x["key"] == "rm-cost/export.pdf")
-    assert [v["rev_no"] for v in f["revisions"]] == [2, 1] and f["up_to_date"] and not f["older"]
-    assert "software version" in f["revisions"][0]["changed"]
+    assert f["up_to_date"] and not f["older"]
     # an output pack made before (its hash still had the software / master stamps) is not out of date after the update
     st = saved_files.part_state(pid)
     old = {"auto_hash": "made-by-an-older-version", "state": dict(st, software="old", master="old")}
@@ -99,7 +98,8 @@ def test_a_software_update_alone_does_not_make_files_again_make_again_does(monke
     assert not output_pack._same_auto({"auto_hash": "x", "state": dict(st, part="changed")}, st, "now")
     # the part's own data changed: out of date as before
     assert client.put(f"/api/parts/{pid}", json={"name": "Cover changed"}).status_code == 200
-    assert client.get(f"/api/parts/{pid}/rm-cost/export.pdf").headers["x-dtc-saved"] == "rev 3 (new)"
+    n = f["revisions"][0]["rev_no"]
+    assert client.get(f"/api/parts/{pid}/rm-cost/export.pdf").headers["x-dtc-saved"] == f"rev {n + 1} (new)"
 
 
 def test_same_data_ignores_new_groups_and_update_stamps():

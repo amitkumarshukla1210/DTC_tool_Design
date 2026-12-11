@@ -1594,7 +1594,7 @@ function stripRowsHtml(rows, title) {
     <th class="num">Pitch × strip width (mm)</th><th class="num">Bridge / edge / carrier (mm)</th><th class="num">Strip area per part (mm²)</th>
     <th class="num">Material yield</th><th>Used</th></tr></thead><tbody>
     ${rows.map((r) => `<tr class="${r.used ? "total" : ""}"><td>${r.used ? "✔ " : ""}${esc(r.tool)}<br/><span class="note">${esc(r.feed)}</span></td>
-      <td class="num">${fmt(r.pitch_mm, 1)} × ${fmt(r.strip_width_mm, 1)}</td><td class="num">${fmt(r.bridge_mm, 1)} / ${fmt(r.edge_mm, 1)} / ${fmt(r.carrier_mm, 1)}${r.progressive && !r.carrier_mm ? '<br/><span class="note">carrier 0: Parameters → sheet_metal → carrier_mm</span>' : ""}</td>
+      <td class="num">${fmt(r.pitch_mm, 1)} × ${fmt(r.strip_width_mm, 1)}</td><td class="num">${fmt(r.bridge_mm, 1)} / ${fmt(r.edge_mm, 1)} / ${fmt(r.carrier_mm, 1)}${r.progressive ? '<br/><span class="note">carrier: Strip rules → carrier_mm (Parameters carrier_min_mm, carrier_t_factor)</span>' : ""}</td>
       <td class="num">${fmt(r.area_mm2, 0)}</td><td class="num">${fmt(r.material_yield_pct, 1)} %</td>
       <td>${r.used ? `in the RM cost${r.rm && r.rm.yield_pct != null ? ` (version ${r.rm.version}: ${fmt(r.rm.yield_pct, 1)} %${Math.abs(r.rm.yield_pct - r.material_yield_pct) > 0.15 ? " – RM inputs typed or the cost is older: recalculate" : ""})` : ""}` : '<span class="note">compare</span>'}</td></tr>`).join("")}
     </tbody></table></div><p class="note">Material yield = part net area (${fmt(rows[0].net_area_mm2, 0)} mm², 3D volume ÷ thickness) ÷ strip area per part

@@ -206,6 +206,9 @@ def save(part_id: int, key: str, data: bytes, media_type: str, filename: str, di
         last = latest(part_id, key, conn)
         f = file_store.put(data, filename or key.rsplit("/", 1)[-1].split("?")[0], "saved", conn)
         if last and last["state_hash"] == h and last["file_id"] == f["id"]:
+            if last["state"] != state:          # made again with newer software / master data, same file: stamps refreshed
+                conn.execute(db.saved_files.update().where(db.saved_files.c.id == last["id"]).values(state=state))
+                last = last | {"state": state}
             return last
         vals = dict(part_id=part_id, file_key=key, rev_no=(last["rev_no"] + 1) if last else 1, filename=filename,
                     media_type=media_type, disposition=disposition, file_id=f["id"], size_bytes=len(data), state_hash=h,
