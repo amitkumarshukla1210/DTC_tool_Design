@@ -1,6 +1,6 @@
 # End-to-end audit report
 
-Run on the current code, 2026-12-11 03:56, 1660 calls in 32.1 min.
+Run on the current code, 2026-12-11 07:51, 1691 calls in 39.7 min.
 
 | Case | Part type | Tools | RM INR | Tool CAPEX INR | Part cost INR | Findings |
 |---|---|---|---|---|---|---|
@@ -29,6 +29,8 @@ Run on the current code, 2026-12-11 03:56, 1660 calls in 32.1 min.
 | family_diecast | family | 1 | - | 12,401,704.31 | 70.82 | none |
 | family_sheet_stroke | family | 3 | - | 855,647.15 | 8.84 | none |
 | family_sheet_swap | family | 1 | - | 230,744.44 | 8.29 | none |
+| assembly_motor | - | - | - | - | 484.28 | none |
+| assembly_couch | - | - | - | - | 8,550.55 | none |
 
 ## Findings (0)
 
@@ -36,18 +38,18 @@ None.
 
 ## Slowest calls
 
-- 31 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
-- 30 s fin_louver `/api/parts/22/fin-design/all.zip`
-- 22 s global `/api/examples/export.xlsx`
-- 21 s family_eps `/api/parts/27/piece-cost`
-- 20 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
-- 18 s family_plastic `/api/parts/25/piece-cost`
-- 16 s global `/api/admin/backups`
-- 15 s family_diecast `/api/parts/30/piece-cost`
-- 14 s plastic_high `/api/parts/2/country-comparison`
-- 13 s diecast_high `/api/parts/10/country-comparison`
-- 12 s plastic_large `/api/parts/3/country-comparison`
-- 12 s insert_moulding `/api/parts/6/country-comparison`
-- 12 s blow `/api/parts/17/country-comparison`
-- 12 s plastic_low `/api/parts/1/country-comparison`
-- 12 s diecast_low `/api/parts/9/country-comparison`
+- 39 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
+- 38 s fin_louver `/api/parts/22/fin-design/all.zip`
+- 35 s assembly_motor `/api/assembly-examples`
+- 33 s global `/api/examples/export.xlsx`
+- 26 s family_eps `/api/parts/27/piece-cost`
+- 25 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
+- 23 s family_plastic `/api/parts/25/piece-cost`
+- 19 s family_diecast `/api/parts/30/piece-cost`
+- 18 s assembly_couch `/api/assembly-examples`
+- 18 s global `/api/admin/backups`
+- 16 s plastic_high `/api/parts/2/country-comparison`
+- 15 s blow `/api/parts/17/country-comparison`
+- 15 s plastic_large `/api/parts/3/country-comparison`
+- 15 s plastic_large `/api/parts/3/simulation`
+- 15 s plastic_high `/api/parts/2/vs-country`
