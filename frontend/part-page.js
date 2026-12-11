@@ -147,5 +147,10 @@ window.PartTabs = (function () {
     window.scrollTo({ top: 0 });
   }
 
-  return { layout, header, open, toActive };
+  // before the part is drawn again: the old blocks go first, so no element id is there twice while the new ones load
+  function clear() {
+    if ($("ppPanes")) Object.values(panes()).forEach((p) => { p.innerHTML = ""; });
+  }
+
+  return { layout, header, open, toActive, clear };
 })();

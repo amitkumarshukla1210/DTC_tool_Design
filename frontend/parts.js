@@ -650,6 +650,7 @@ function renderPart() {
   const p = part;
   const cur = p.revisions.find((r) => r.id === p.current_revision_id);
   const sel = (name, list, value) => `<select name="${name}">${options(list, value, "—")}</select>`;
+  window.PartTabs?.clear();      // part page: the blocks of the last drawing go before the new ones load (no id twice)
   $("panelBody").innerHTML = `
     <div class="part-top" data-tab="input">
       <div>${p.thumbnail_file_id ? `<img class="thumb-lg" src="/api/files/${p.thumbnail_file_id}" alt="" />` : '<span class="thumb-lg">no 3D file</span>'}
@@ -735,8 +736,8 @@ function renderPart() {
       ${p.history.map((h) => `<tr><td>${esc(h.at.slice(0, 16).replace("T", " "))}</td><td>${esc(h.user)}</td><td>${esc(h.action.replace("_", " "))}</td>
         <td>${historyText(h.detail)}</td></tr>`).join("")}</tbody></table></div></div>`;
   applyVersus(part);
-  postLoad(p);                 // stage 71c: post processes of the part (Part costing)
   window.PartTabs?.layout(true);
+  postLoad(p);                 // stage 71c: post processes of the part (Part costing)
 }
 
 // The producing country and the countries costed next to it (stage 48 / 50): two columns per country (its currency, INR) in

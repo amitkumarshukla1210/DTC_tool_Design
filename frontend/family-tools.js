@@ -113,7 +113,7 @@ window.FamilyTools = (function () {
         <td><label class="choice"><input type="radio" name="use_${s.part_id}" data-use="${s.part_id}" value="1" ${s.use_family ? "checked" : ""}/> family tool</label>
             <label class="choice"><input type="radio" name="use_${s.part_id}" data-use="${s.part_id}" value="0" ${s.use_family ? "" : "checked"}/> own tool</label></td></tr>`).join("")}
         </tbody></table></div>
-        <p><button type="button" class="btn btn-outline small" id="saveShares">Save share %</button>
+        <p><button type="button" class="btn btn-outline small" id="saveShares">Save share % and calculate</button>
           <span class="note">Blank = by weight × cavities (worked out and traced); a typed % is traced as typed. Typed shares must add up to 100 % with the others.</span>
           <span class="status" id="shareStatus"></span></p>`;
       const lines = lv.lines.filter((l) => !l.family_base && (l.line_key || l.family_key));
@@ -168,7 +168,12 @@ window.FamilyTools = (function () {
         const i = document.querySelector(`[data-share="${m.part_id}"]`);
         return { ...m, share_pct: i && i.value !== "" ? Number(i.value) : null };
       });
-      try { await api(`/api/families/${editing.id}`, { method: "PUT", body: JSON.stringify({ members }) }); await open(editing.id); }
+      try {                    // stage 71c: the new shares are stored as a new family version at once (part cost and CAPEX use it)
+        status($("shareStatus"), "Saving and calculating the family tool…");
+        await api(`/api/families/${editing.id}`, { method: "PUT", body: JSON.stringify({ members }) });
+        await api(`/api/families/${editing.id}/calculate`, { method: "POST", body: "{}" });
+        await open(editing.id);
+      }
       catch (err) { status($("shareStatus"), err.message, "error"); }
       return;
     }
