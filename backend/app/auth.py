@@ -367,8 +367,13 @@ def user_of(token: str | None) -> dict | None:
     with db.engine().connect() as conn:
         row = conn.execute(select(db.users, db.sessions.c.expires_at).join(db.sessions, db.sessions.c.user_id == db.users.c.id)
                            .where(db.sessions.c.token_hash == _hash(token))).mappings().first()
-    if not row or not row["active"] or row["expires_at"] < datetime.utcnow():
+    now = datetime.utcnow()
+    if not row or not row["active"] or row["expires_at"] < now:
         return None
+    if row["expires_at"] - now < timedelta(hours=SESSION_HOURS / 2):   # in use: the login stays (ends 12 h after the last use)
+        with db.engine().begin() as conn:
+            conn.execute(db.sessions.update().where(db.sessions.c.token_hash == _hash(token))
+                         .values(expires_at=now + timedelta(hours=SESSION_HOURS)))
     return _public(row)
 
 

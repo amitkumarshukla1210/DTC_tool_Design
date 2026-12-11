@@ -153,3 +153,17 @@ def test_cli_create_user_and_check(capsys):
     assert "approver" in capsys.readouterr().out
     assert server_tools.main(["create-user", "cli.user", "--password", PW]) == 1
     assert server_tools.main(["check"]) == 0 and "sqlite" in capsys.readouterr().out
+
+
+def test_a_session_in_use_is_extended(server):
+    """Stage 74c: the login ends 12 h after the last use, not 12 h after logging in."""
+    from datetime import timedelta
+    login(server)
+    cookie = server.cookies.get(auth.COOKIE)
+    soon = datetime.utcnow() + timedelta(hours=1)
+    with projects_db.engine().begin() as c:
+        c.execute(projects_db.sessions.update().values(expires_at=soon))
+    assert server.get("/api/projects").status_code == 200
+    with projects_db.engine().connect() as c:
+        exp = c.execute(select(func.max(projects_db.sessions.c.expires_at))).scalar()
+    assert exp > soon + timedelta(hours=auth.SESSION_HOURS - 2) and auth.user_of(cookie)
