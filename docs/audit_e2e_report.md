@@ -1,6 +1,6 @@
 # End-to-end audit report
 
-Run on the current code, 2026-12-11 12:47, 1886 calls in 40.4 min.
+Run on the current code, 2026-12-11 15:47, 1886 calls in 37.5 min.
 
 | Case | Part type | Tools | RM INR | Tool CAPEX INR | Part cost INR | Findings |
 |---|---|---|---|---|---|---|
@@ -11,10 +11,10 @@ Run on the current code, 2026-12-11 12:47, 1886 calls in 40.4 min.
 | diecast_low | die_casting | 1 | 50.06 | 581,744.62 | 81.05 | none |
 | diecast_high | die_casting | 1 | 51.42 | 25,610,194.39 | 72.22 | none |
 | foundry | foundry | 1 | 18.57 | 186,030.31 | 209.24 | none |
-| sheet_multistage | sheet_metal | 3 | 15.33 | 531,134.17 | 25.40 | none |
-| sheet_progressive_high | sheet_metal | 1 | 6.35 | 1,466,153.29 | 8.29 | none |
+| sheet_multistage | sheet_metal | 3 | 15.33 | 530,128.29 | 25.39 | none |
+| sheet_progressive_high | sheet_metal | 1 | 6.55 | 1,868,201.12 | 8.56 | none |
 | sheet_drawn_large | sheet_metal | 3 | 1,238.00 | 13,515,000.18 | 1,607.02 | none |
-| sheet_channel_large | sheet_metal | 3 | 1,201.71 | 6,481,005.84 | 1,563.47 | none |
+| sheet_channel_large | sheet_metal | 3 | 1,201.71 | 6,523,094.53 | 1,563.75 | none |
 | eps | eps | 1 | 0.15 | 359,364.06 | 6.90 | none |
 | blow | blow | 1 | 4.05 | 2,345,193.53 | 7.40 | none |
 | machined_shaft | machined | - | 86.29 | 12,000.00 | 182.99 | none |
@@ -27,9 +27,9 @@ Run on the current code, 2026-12-11 12:47, 1886 calls in 40.4 min.
 | family_plastic | family | 1 | - | 14,924,855.38 | 14.31 | none |
 | family_eps | family | 1 | - | 630,176.78 | 4.88 | none |
 | family_diecast | family | 1 | - | 12,401,704.31 | 70.82 | none |
-| family_sheet_stroke | family | 3 | - | 855,647.15 | 8.84 | none |
-| family_sheet_swap | family | 1 | - | 230,744.44 | 8.29 | none |
-| assembly_motor | - | - | - | - | 485.28 | none |
+| family_sheet_stroke | family | 3 | - | 851,798.66 | 8.84 | none |
+| family_sheet_swap | family | 1 | - | 270,660.08 | 8.55 | none |
+| assembly_motor | - | - | - | - | 486.70 | none |
 | assembly_couch | - | - | - | - | 8,592.02 | none |
 
 ## Findings (0)
@@ -38,18 +38,18 @@ None.
 
 ## Slowest calls
 
-- 37 s fin_louver `/api/parts/22/fin-design/all.zip`
-- 37 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
-- 32 s assembly_motor `/api/assembly-examples`
+- 39 s assembly_motor `/api/assembly-examples`
+- 31 s fin_louver `/api/parts/22/fin-design/all.zip`
 - 30 s global `/api/examples/export.xlsx`
-- 26 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
+- 29 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
 - 24 s family_eps `/api/parts/27/piece-cost`
-- 22 s family_plastic `/api/parts/25/piece-cost`
-- 19 s assembly_couch `/api/assembly-examples`
-- 18 s global `/api/admin/backups`
+- 21 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
+- 19 s family_plastic `/api/parts/25/piece-cost`
+- 17 s assembly_couch `/api/assembly-examples`
+- 17 s global `/api/admin/backups`
 - 17 s plastic_high `/api/parts/2/vs-country`
-- 17 s plastic_high `/api/parts/2/country-comparison`
 - 16 s family_diecast `/api/parts/30/piece-cost`
-- 16 s blow `/api/parts/17/country-comparison`
-- 16 s plastic_large `/api/parts/3/country-comparison`
-- 16 s plastic_low `/api/parts/1/country-comparison`
+- 15 s blow `/api/parts/17/country-comparison`
+- 15 s plastic_high `/api/parts/2/country-comparison`
+- 15 s robustness `/api/parts/64/drawing-data`
+- 14 s sheet_channel_large `/api/parts/15/country-comparison`
