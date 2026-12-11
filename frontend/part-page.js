@@ -3,7 +3,7 @@
 // output or feature is lost: a block without a tab lands in Input. Tabs with nothing for the part's process are hidden.
 window.PartTabs = (function () {
   const TABS = [
-    ["input", "Input"], ["sim", "Simulation"], ["strip", "Strip layout"], ["design", "Tool design"], ["fea", "FEA analysis"],
+    ["input", "Input"], ["joints", "Joints"], ["line", "Line balancing"], ["sim", "Simulation"], ["strip", "Strip layout"], ["design", "Tool design"], ["fea", "FEA analysis"],
     ["tool", "Tool / mould cost"], ["gross", "Gross weight"], ["costing", "Part costing"], ["pack", "Output pack"],
   ];
   const $ = (id) => document.getElementById(id);
@@ -91,7 +91,13 @@ window.PartTabs = (function () {
     const p = part;
     document.title = `${p.part_code} · Part · Design to Cost`;
     const pc = p.piece?.live, tt = p.toolTrace, rm = p.rm?.latest;
-    const tiles = [
+    const fg = pc?.assembly?.figures, k = pc && pc.currency !== "INR" ? pc.value_inr / pc.value : 1;
+    const tiles = p.is_assembly ? [                       // stage 72a: an assembly shows its roll-up figures
+      ["Child parts", pc ? inr(pc.nodes.children_cost.value * k) : "—", "costing"],
+      ["Value-add (joining)", fg ? inr(fg.value_add * k) : "—", "line"],
+      ["Ex-works", fg ? inr(fg.ex_works * k) : "—", "costing"],
+      ["Landed cost per piece", pc ? inr(pc.value_inr) : "—", "costing"],
+    ] : [
       ["Net RM cost", rm ? inr(rm.net_rm_cost_inr) : "—", "gross"],
       ["Tool / mould cost", tt ? lakh(tt.value_inr) : "—", "tool"],
       ["Tool CAPEX", tt?.capex_inr != null ? lakh(tt.capex_inr) : "—", "tool"],

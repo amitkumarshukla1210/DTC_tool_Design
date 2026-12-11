@@ -1393,6 +1393,57 @@ def parts_part_costing_pdf(part_id: int, version: Optional[int] = None):
     return Response(register.part_costing_pdf(part_id, version), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="part_costing_{part_id}.pdf"'})
 
+# ---------- assemblies: joints, line, examples (roadmap stage 72a) ----------
+
+@app.get("/api/parts/{part_id}/joints")
+def part_joints(part_id: int):
+    """Joint list of an assembly (saved, else found in the 3D with the Joint rules), the processes to choose from, fixture cost."""
+    try:
+        return register.assembly_joints(part_id)
+    except register.RegisterError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.put("/api/parts/{part_id}/joints")
+def part_joints_set(part_id: int, data: dict):
+    """Save the joint list (empty list = back to the joints from the 3D) and the fixture cost; stores a new assembly cost."""
+    try:
+        return register.set_assembly_joints(part_id, data)
+    except register.RegisterError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/joints/template.xlsx")
+def part_joints_template(part_id: int):
+    try:
+        return _xlsx(register.assembly_joints_template(part_id), f"joints_{part_id}.xlsx")
+    except register.RegisterError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/parts/{part_id}/joints/excel")
+async def part_joints_excel(part_id: int, file: UploadFile = File(...)):
+    try:
+        return register.assembly_joints_excel(part_id, await file.read(), file.filename or "joints.xlsx")
+    except register.RegisterError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/assembly-examples")
+def assembly_examples(data: dict):
+    """Build the complete assembly examples (DC motor, 3-seater couch): import the 3D, cost every part, store the landed cost."""
+    from . import assembly_demo
+    which = data.get("which") or list(assembly_demo.EXAMPLES)
+    which = [which] if isinstance(which, str) else which
+    bad = [w for w in which if w not in assembly_demo.EXAMPLES]
+    if bad:
+        raise HTTPException(400, f"Unknown example '{bad[0]}' (choose {', '.join(assembly_demo.EXAMPLES)}).")
+    try:
+        return {w: assembly_demo.build(w) for w in which}
+    except register.RegisterError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 # ---------- drawings and PO pack (roadmap stage 26) ----------
 
 def _drawing_response(fn, filename: str):

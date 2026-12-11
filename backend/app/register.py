@@ -1762,6 +1762,15 @@ def _piece_inputs(v, where):
         if k == "post_processes":                 # stage 71c: [{code, cycle_s?, qty?}] chosen on the Part costing tab
             out[k] = _post_picks(val, where)
             continue
+        if k == "joints":                         # stage 72a: the joint list of an assembly (Joints tab / Excel)
+            out[k] = _joint_rows(val, where)
+            continue
+        if k == "fixture_cost":                   # stage 72a: weld / assembly fixtures typed on the assembly
+            n = _num(val, f"{where}: fixture cost", required=True)
+            if n < 0:
+                raise RegisterError(f"{where}: fixture cost must be 0 or more.")
+            out[k] = n
+            continue
         if k not in PIECE_TYPED:
             raise RegisterError(f"{where}: '{k}' is not a part-cost input ({', '.join(PIECE_TYPED)}).")
         n = _num(val, f"{where}: {PIECE_TYPED[k].lower()}", required=True)
@@ -1769,6 +1778,32 @@ def _piece_inputs(v, where):
             raise RegisterError(f"{where}: {PIECE_TYPED[k].lower()} must be more than 0.")
         out[k] = n
     return out or None
+
+
+def _joint_rows(val, where) -> list[dict]:
+    from . import assembly
+    procs = assembly.processes()
+    if not isinstance(val, list):
+        raise RegisterError(f"{where}: joints must be a list.")
+    out = []
+    for i, x in enumerate(val, start=1):
+        if not isinstance(x, dict):
+            raise RegisterError(f"{where}: joint {i} must be a set of values.")
+        if x.get("process") not in procs:
+            raise RegisterError(f"{where}: joint {i}: process '{x.get('process')}' is not in Mould & die database → Joining processes.")
+        row = {"id": str(x.get("id") or f"J{i}")[:20], "a": str(x.get("a") or "")[:120], "b": str(x.get("b") or "")[:120],
+               "contact": str(x.get("contact") or "")[:20], "process": x["process"],
+               "source": x.get("source") if x.get("source") in ("typed", "excel", "3d") else "typed"}
+        for k, dflt in (("length_mm", 0.0), ("count", 0.0), ("sides", 1.0)):
+            n = _num(x.get(k, dflt) if x.get(k) not in (None, "") else dflt, f"{where}: joint {i} {k}", required=True)
+            if n < 0 or (k == "sides" and n <= 0):
+                raise RegisterError(f"{where}: joint {i}: {k} must be {'more than 0' if k == 'sides' else '0 or more'}.")
+            row[k] = n
+        for k in ("file", "rule", "fastener", "instances", "area_mm2", "perimeter_mm"):
+            if x.get(k) not in (None, ""):
+                row[k] = x[k]
+        out.append(row)
+    return out
 
 
 def _post_picks(val, where) -> list[dict]:
@@ -4123,9 +4158,13 @@ def delete_sim_run(part_id: int, run_id: int) -> None:
 
 
 def part_costing_pdf(part_id: int, version: int | None = None) -> bytes:
-    """Should-cost report (stage 71c) of a part cost version, built on the RM and tool cost versions it used."""
+    """Should-cost report (stage 71c) of a part cost version, built on the RM and tool cost versions it used. An assembly gets the
+    assembly costing report (stage 72a): landed-cost build-up, child parts by group, joints, line and station layout."""
     from . import master_data, part_costing_pdf as pcp
     tr, d = piece_trace(part_id, version), part_detail(part_id, with_rm=False)
+    if tr.get("part_type") == "assembly":
+        from . import assembly_pdf
+        return assembly_pdf.build(tr, d, register_setup.processes())
     rm_tr = tool_tr = None
     try:
         rm_tr = rm_trace(part_id, tr.get("rm_version"))
@@ -4137,3 +4176,44 @@ def part_costing_pdf(part_id: int, version: int | None = None) -> bytes:
         pass
     params = master_data.parameters(tr.get("part_type") or "") if tr.get("part_type") else {}
     return pcp.build(tr, d, rm_tr, tool_tr, params)
+
+
+# ---------- assemblies (roadmap stage 72a) ----------
+
+def assembly_joints(part_id: int) -> dict:
+    from . import assembly, joint_detect
+    try:
+        return assembly.joints_view(part_id)
+    except (assembly.AssemblyError, joint_detect.JointError) as exc:
+        raise RegisterError(str(exc)) from None
+
+
+def set_assembly_joints(part_id: int, data: dict) -> dict:
+    """Save the joint list (empty = use the joints from the 3D) and the fixture cost, then store a new assembly cost version."""
+    d = part_detail(part_id, with_rm=False)
+    if not d["is_assembly"]:
+        raise RegisterError(f"{d['part_code']} is not an assembly.")
+    inputs = dict(d.get("piece_inputs") or {})
+    if "joints" in data:
+        inputs["joints"] = data["joints"] or None
+    if "fixture_cost" in data:
+        inputs["fixture_cost"] = data["fixture_cost"]
+    update_part(part_id, {"piece_inputs": {k: v for k, v in inputs.items() if v not in (None, "", [])}}, refresh=False)
+    try:
+        return compute_piece(part_id, data.get("reason") or "joints saved")
+    except RegisterError as exc:
+        return {"stored": False, "version": None, "message": f"Joints saved; assembly cost not stored: {exc}"}
+
+
+def assembly_joints_excel(part_id: int, content: bytes, file_name: str) -> dict:
+    from . import assembly
+    try:
+        rows = assembly.excel_read(content, file_name)
+    except assembly.AssemblyError as exc:
+        raise RegisterError(str(exc)) from None
+    return set_assembly_joints(part_id, {"joints": rows, "reason": f"joint list uploaded ({file_name})"}) | {"rows": len(rows)}
+
+
+def assembly_joints_template(part_id: int) -> bytes:
+    from . import assembly
+    return assembly.excel_template(part_detail(part_id, with_rm=False))

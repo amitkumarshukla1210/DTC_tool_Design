@@ -88,7 +88,7 @@ def test_replace_and_keep_master_data_rows():
 
     keep = client.post("/api/examples/row", json={"set": "setup", "table": "machines", "key": {"machine_id": "VMC-850"}})
     assert keep.status_code == 200
-    assert table(checklist(), "setup", "machines")["example"] == 81   # 82 EXAMPLE machines (11 YKC fin presses of stage 57, 11 forging presses of stage 71a, 6 post-process machines of stage 71c) - VMC-850 kept
+    assert table(checklist(), "setup", "machines")["example"] == 103   # 104 EXAMPLE machines (11 YKC fin presses of stage 57, 11 forging presses of stage 71a, 6 post-process machines of stage 71c, 22 welding / assembly machines of stage 72a) - VMC-850 kept
     bad = client.post("/api/examples/row", json={"set": "setup", "table": "machines", "key": {"machine_id": "VMC-850"},
                                                  "value": 5})
     assert bad.status_code == 400 and "edit this row in Master data" in bad.json()["detail"]

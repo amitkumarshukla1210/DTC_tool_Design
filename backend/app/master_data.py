@@ -31,6 +31,7 @@ from openpyxl.utils import get_column_letter
 
 DEFAULT_PATH = Path(__file__).resolve().parents[2] / "master_data" / "master_data.xlsx"
 
+PARAMETER_ONLY_TYPES = ("all", "assembly")   # Parameters rows only: all part types, and assemblies (stage 72a, no materials)
 PART_TYPES = ("plastic", "die_casting", "foundry", "sheet_metal", "eps", "blow", "machined", "fin", "forging")   # fin: stage 57
 
 # Sheet name -> columns, and which columns must be numbers.
@@ -174,8 +175,8 @@ def validate(raw: dict) -> dict:
         for i, row in enumerate(raw.get(sheet, []), start=2):  # row 1 is the header
             clean = {c: _text(row.get(c)) for c in columns}
             pt = clean["part_type"].lower()
-            if pt not in PART_TYPES and not (sheet == "Parameters" and pt == "all"):
-                allowed = ", ".join(("all",) + PART_TYPES if sheet == "Parameters" else PART_TYPES)
+            if pt not in PART_TYPES and not (sheet == "Parameters" and pt in PARAMETER_ONLY_TYPES):
+                allowed = ", ".join(PARAMETER_ONLY_TYPES + PART_TYPES if sheet == "Parameters" else PART_TYPES)
                 raise MasterDataError(f"{sheet} row {i}: part_type '{clean['part_type']}' must be one of {allowed}.")
             clean["part_type"] = pt
             for c in NUMERIC.get(sheet, ()):

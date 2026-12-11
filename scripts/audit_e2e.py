@@ -630,6 +630,48 @@ def run_family_case(a: Audit, name, mode, members) -> dict:
             "piece_inr": piece.get(ids[0]), "rm_inr": None}
 
 
+ASSEMBLY_CASES = [("assembly_motor", "motor"), ("assembly_couch", "couch")]
+
+
+def run_assembly_case(a: Audit, name, which) -> dict:
+    """Stage 72a: a complete assembly built from 3D (sub-assemblies, made and bought parts), costed to the landed cost."""
+    res = a.call(name, "post", "/api/assembly-examples", json={"which": which})
+    if not res:
+        return {"case": name, "ok": False}
+    m = res[which]
+    for p in m["problems"]:
+        a._find(name, "/api/assembly-examples", "child part not costed", p)
+    root = m["root_part_id"]
+    P = f"/api/parts/{root}"
+    tr = a.call(name, "get", f"{P}/piece-cost/trace") or {}
+    n, asm = tr.get("nodes", {}), tr.get("assembly") or {}
+    v = lambda k: n[k]["value"] if k in n else 0.0  # noqa: E731
+    checks = [("value-add is joining + consumables + fixture", v("calc:value_add"),
+               v("joining_cost") + v("consumables_cost") + v("calc:fixture_amortisation")),
+              ("roll-up is children + value-add", v("calc:rollup_cost"), v("children_cost") + v("calc:value_add")),
+              ("landed is ex-works + logistics", tr.get("value", 0), v("calc:ex_works") + v("calc:logistics")),
+              ("children cost is Σ cost × qty", v("children_cost"), sum(c["cost"] * c["quantity"] for c in asm.get("children", []))),
+              ("line cost is Σ station cost", v("joining_cost"), sum(s["cost"] for s in asm.get("stations", [])))]
+    for what, got, want in checks:
+        if abs(got - want) > 1e-6 * max(1, abs(want)):
+            a._find(name, f"{P}/piece-cost/trace", what, f"{got:.6f} vs {want:.6f}")
+    _positive(a, name, "landed cost", tr.get("value_inr"))
+    if asm and asm["cycle_s"] > asm["takt_s"] + 1e-9:
+        a._find(name, "line", "line cycle above the takt", f"{asm['cycle_s']:.1f} > {asm['takt_s']:.1f}")
+    for r in m["rows"]:
+        if r["cost_inr"] is None or r["cost_inr"] <= 0:
+            a._find(name, "rows", "part without a cost", r["name"])
+        if r["is_assembly"]:
+            sub = f"/api/parts/{r['part_id']}"
+            a.call(name, "get", f"{sub}/joints")
+            a.call(name, "get", f"{sub}/joints/template.xlsx", file_kind="xlsx")
+            a.call(name, "get", f"{sub}/part-costing.pdf", file_kind="pdf")
+            a.call(name, "get", f"{sub}/piece-cost/export.xlsx", file_kind="xlsx")
+            a.call(name, "get", f"{sub}/piece-cost/export.pdf", file_kind="pdf")
+    a.call(name, "put", f"{P}/joints", expect="any", json={"joints": [{"process": "no_such"}]})
+    return {"case": name, "part_id": root, "ok": True, "piece_inr": tr.get("value_inr")}
+
+
 def report(a: Audit, results: list[dict], out: Path, seconds: float) -> None:
     lines = ["# End-to-end audit report", "", f"Run on the current code, {time.strftime('%Y-%m-%d %H:%M')}, {len(a.rows)} calls in {seconds / 60:.1f} min.", ""]
     lines += ["| Case | Part type | Tools | RM INR | Tool CAPEX INR | Part cost INR | Findings |", "|---|---|---|---|---|---|---|"]
@@ -693,6 +735,18 @@ def main(argv=None) -> int:
         print(f"== {case[0]}", flush=True)
         try:
             results.append(run_family_case(a, *case))
+        except Exception:                                       # noqa: BLE001
+            a._find(case[0], "(script)", "audit step crashed", traceback.format_exc().strip().splitlines()[-1])
+            results.append({"case": case[0]})
+        for x in a.findings:
+            if x["case"] == case[0]:
+                print(f"   FINDING {x['url']}: {x['what']} {x['detail'][:200]}", flush=True)
+    for case in ([] if args.robust else ASSEMBLY_CASES):
+        if args.only and args.only not in case[0]:
+            continue
+        print(f"== {case[0]}", flush=True)
+        try:
+            results.append(run_assembly_case(a, *case))
         except Exception:                                       # noqa: BLE001
             a._find(case[0], "(script)", "audit step crashed", traceback.format_exc().strip().splitlines()[-1])
             results.append({"case": case[0]})

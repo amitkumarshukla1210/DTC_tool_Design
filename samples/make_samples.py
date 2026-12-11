@@ -105,6 +105,25 @@ def demo_assembly():
     return assy
 
 
+def welded_frame():
+    """Stage 72a: welded sub-assembly + bolts. Base plate 300 × 200 × 5 with 4 holes Ø9; two upright plates 200 × 80 × 5
+    standing on their 5 mm edge (fillet seams, T-joints); a stiffener 120 × 60 × 2 lying flat on the base (lap: spot welds);
+    4 bolts M8 × 25 through the base holes."""
+    base = (cq.Workplane("XY").box(300, 200, 5, centered=(True, True, False))
+            .faces(">Z").workplane().pushPoints([(-130, -80), (130, -80), (-130, 80), (130, 80)]).hole(9))
+    upright = cq.Workplane("XY").box(200, 5, 80, centered=(True, True, False))
+    stiffener = cq.Workplane("XY").box(120, 60, 2, centered=(True, True, False))
+    bolt = (cq.Workplane("XY").circle(4).extrude(25).faces(">Z").workplane().polygon(6, 14).extrude(5.5))
+    assy = cq.Assembly(name="welded_frame")
+    assy.add(base, name="base_plate")
+    assy.add(upright, name="upright_plate", loc=cq.Location((0, -50, 5)))
+    assy.add(upright, name="upright_plate_2", loc=cq.Location((0, 50, 5)))
+    assy.add(stiffener, name="stiffener", loc=cq.Location((0, 0, 5)))
+    for i, (x, y) in enumerate([(-130, -80), (130, -80), (-130, 80), (130, 80)]):
+        assy.add(bolt, name=f"bolt_m8_{i + 1}", loc=cq.Location((x, y, -20)))
+    return assy
+
+
 def insert_moulded_housing():
     """Plastic housing 80 x 50 x 20 mm (2.5 mm wall) with 4 bosses; a brass threaded insert
     (tube Ø6 / Ø3.4 x 8 mm) sits in a blind hole in each boss; plus a loose cover screwed on top."""
@@ -152,9 +171,93 @@ def forged_flange():
             .faces("<Z").workplane().pushPoints(pts).hole(12))
 
 
+def dc_motor():
+    """Stage 72a example: a small DC motor with two sub-assemblies (rotor, brush holder); die-cast, pressed, machined, moulded
+    and bought parts."""
+    housing = (cq.Workplane("XY").circle(30).circle(27).extrude(80)
+               .union(cq.Workplane("XY").circle(30).circle(5).extrude(3)))
+    end_cover = cq.Workplane("XY").circle(30).circle(5).extrude(1.2)
+    magnet = (cq.Workplane("XY").circle(27).circle(23).extrude(40)
+              .intersect(cq.Workplane("XY").center(30, 0).rect(60, 60).extrude(40)))
+    shaft = cq.Workplane("XY").circle(4).extrude(110)
+    lamination = cq.Workplane("XY").polygon(12, 44).circle(4).extrude(0.5)
+    commutator = cq.Workplane("XY").circle(7).circle(4).extrude(10)
+    winding = cq.Workplane("XY").circle(21).circle(14).extrude(18)
+    holder = cq.Workplane("XY").circle(26).circle(8).extrude(3)
+    brush = cq.Workplane("XY").box(6, 6, 10, centered=(True, True, False))
+    terminal = cq.Workplane("XY").box(20, 6, 0.8, centered=(True, True, False))
+    lead_wire = cq.Workplane("XY").circle(1).extrude(60)
+    bearing = cq.Workplane("XY").circle(11).circle(4).extrude(7)
+    pulley = cq.Workplane("XY").circle(15).circle(4).extrude(12).faces(">Z").workplane().circle(12).circle(4).cutBlind(-4)
+    gear = cq.Workplane("XY").polygon(24, 32).circle(4).extrude(6)
+    screw = cq.Workplane("XY").circle(2).extrude(10).faces(">Z").workplane().circle(3.5).extrude(2.5)
+
+    rotor = cq.Assembly(name="rotor_assy")
+    rotor.add(shaft, name="shaft")
+    for i in range(30):
+        rotor.add(lamination, name=f"lamination_{i + 1}", loc=cq.Location((0, 0, 25 + i * 0.5)))
+    rotor.add(commutator, name="commutator", loc=cq.Location((0, 0, 72)))
+    rotor.add(winding, name="winding_wire", loc=cq.Location((0, 0, 23)))
+    brushes = cq.Assembly(name="brush_holder_assy")
+    brushes.add(holder, name="brush_holder")
+    for i, x in enumerate((-12, 12)):
+        brushes.add(brush, name=f"carbon_brush_{i + 1}", loc=cq.Location((x, 0, 3)))
+        brushes.add(terminal, name=f"terminal_{i + 1}", loc=cq.Location((x * 1.5, 10, 3)))
+        brushes.add(lead_wire, name=f"lead_wire_{i + 1}", loc=cq.Location((x * 1.5, 14, 3.8)))
+    motor = cq.Assembly(name="dc_motor")
+    motor.add(housing, name="motor_housing")
+    motor.add(end_cover, name="end_cover", loc=cq.Location((0, 0, 80)))
+    for i, a in enumerate((0, 180)):
+        motor.add(magnet, name=f"ferrite_magnet_{i + 1}", loc=cq.Location((0, 0, 20), (0, 0, 1), a))
+    motor.add(rotor, name="rotor_assy", loc=cq.Location((0, 0, -10)))
+    motor.add(brushes, name="brush_holder_assy", loc=cq.Location((0, 0, 74)))
+    for i, z in enumerate((3.5, 81.2)):
+        motor.add(bearing, name=f"ball_bearing_{i + 1}", loc=cq.Location((0, 0, z)))
+    motor.add(pulley, name="pulley", loc=cq.Location((0, 0, 88.2)))
+    motor.add(gear, name="drive_gear", loc=cq.Location((0, 0, -10)))
+    for i, x in enumerate((-24, 24)):
+        motor.add(screw, name=f"screw_m4_{i + 1}", loc=cq.Location((x, 0, 81.2)))
+    return motor
+
+
+def sofa():
+    """Stage 72a example: a 3-seater couch: welded steel frame (sub-assembly), moulded legs, foam, springs and fabric."""
+    rail = cq.Workplane("XY").box(1800, 40, 40, centered=(True, True, False))
+    cross = cq.Workplane("XY").box(40, 720, 40, centered=(True, True, False))
+    leg_plate = cq.Workplane("XY").box(80, 80, 4, centered=(True, True, False)).faces(">Z").workplane().hole(8)
+    frame = cq.Assembly(name="sofa_frame_assy")
+    for i, y in enumerate((-380, 380)):
+        frame.add(rail, name=f"frame_rail_{i + 1}", loc=cq.Location((0, y, 0)))
+    for i, x in enumerate((-880, -293, 293, 880)):
+        frame.add(cross, name=f"cross_member_{i + 1}", loc=cq.Location((x, 0, 0)))
+    for i, (x, y) in enumerate(((-860, -360), (860, -360), (-860, 360), (860, 360))):
+        frame.add(leg_plate, name=f"leg_plate_{i + 1}", loc=cq.Location((x, y, -4)))
+    leg = (cq.Workplane("XY").add(cq.Solid.makeCone(25, 18, 120))
+           .cut(cq.Workplane("XY").add(cq.Solid.makeCone(22.5, 15.5, 117.5)))
+           .faces(">Z").workplane().hole(8))       # hollow moulded leg, 2.5 mm wall, open at the floor
+    foam = cq.Workplane("XY").box(580, 720, 120, centered=(True, True, False))
+    cushion = cq.Workplane("XY").box(580, 150, 500, centered=(True, True, False))
+    spring = cq.Workplane("XY").circle(3).extrude(700)
+    fabric = cq.Workplane("XY").box(1900, 900, 2, centered=(True, True, False))
+    couch = cq.Assembly(name="sofa_3_seater")
+    couch.add(frame, name="sofa_frame_assy", loc=cq.Location((0, 0, 130)))
+    for i, (x, y) in enumerate(((-860, -360), (860, -360), (-860, 360), (860, 360))):
+        couch.add(leg, name=f"sofa_leg_{i + 1}", loc=cq.Location((x, y, 6)))
+    for i, x in enumerate((-590, 0, 590)):
+        couch.add(foam, name=f"seat_foam_{i + 1}", loc=cq.Location((x, 0, 170)))
+        couch.add(cushion, name=f"back_cushion_{i + 1}", loc=cq.Location((x, 300, 290)))
+    for i in range(12):
+        couch.add(spring, name=f"zigzag_spring_{i + 1}", loc=cq.Location((-825 + i * 150, -350, 170), (1, 0, 0), -90))
+    couch.add(fabric, name="fabric_cover", loc=cq.Location((0, 0, 500)))
+    return couch
+
+
 if __name__ == "__main__":
     demo_assembly().export(str(OUT / "demo_assembly.step"))
     print("wrote", OUT / "demo_assembly.step")
+    for name, fn in (("welded_frame", welded_frame), ("dc_motor", dc_motor), ("sofa_3_seater", sofa)):
+        fn().export(str(OUT / f"{name}.step"))
+        print("wrote", OUT / f"{name}.step")
     insert_moulded_housing().export(str(OUT / "insert_moulded_housing.step"))
     print("wrote", OUT / "insert_moulded_housing.step")
     for name, fn in [

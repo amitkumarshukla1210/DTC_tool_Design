@@ -183,6 +183,12 @@ def master_hash(part_type: str) -> str:
 def run(part_id: int, country: str | None = None) -> dict:
     from . import register
     d = register.part_detail(part_id, with_rm=False)
+    if d["is_assembly"]:                             # stage 72a: children + joining + line + roll-up (assembly.py)
+        from . import assembly, joint_detect
+        try:
+            return assembly.run(part_id, country)
+        except (assembly.AssemblyError, joint_detect.JointError) as exc:
+            raise PieceError(str(exc)) from None
     if register.tool_eligibility(d):
         raise PieceError(register.tool_eligibility(d))
     part_type = register_setup.processes()[d["process"]]["part_type"]

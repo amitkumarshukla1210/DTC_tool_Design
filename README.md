@@ -2185,6 +2185,61 @@ formulas, 4 inputs, 49 Design rules (part type forging) incl. die / trim / holde
 All new master-data rows are EXAMPLE (12 post processes, 6 machines, 4 formulas, 14 inputs, 162 rates) until you replace and approve them.
 The piece formula `before_profit` gets `+ post_process_cost` only if it is still the shipped text.
 
+## Welded and assembled parts: joints, line balancing and the landed cost (stage 72a)
+
+An assembly (a part with child parts) now has its own cost, built up to the **landed cost**:
+
+| Figure | What it is |
+|---|---|
+| Value-add | Joining / assembly line + consumables + fixture amortisation |
+| Roll-up | Child parts (made + bought + sub-assemblies) + value-add |
+| Ex-works | Roll-up + rejection + overhead + R&D + profit + packing |
+| **Landed cost** | Ex-works + logistics to the plant |
+
+**Where each number comes from.** Nothing is typed in the code; every number opens its trace.
+
+- **Child parts:**
+  - a made part uses its latest part cost version;
+  - a bought part uses its buy price (converted to INR);
+  - a sub-assembly uses its own assembly cost.
+  - Quantities come from the variant BOM, or from the 3D structure of the import.
+- **Joints**, by priority:
+  1. a joint list you type on the **Joints** tab, or upload as Excel (template download);
+  2. otherwise, joints found in the 3D. Faces touching edge-on give a seam. A tube or bar end on a face gives a butt joint, welded all round. Faces lying on each other give a lap. Bolts, screws, pins and parts in holes give fasteners.
+  - A sub-assembly is searched inside the file of the assembly above it.
+  - The process for each joint comes from **Mould & die database → Joint rules** (material pair + contact → process, pitch, sides).
+- **Joining processes** (Mould & die database → Joining processes):
+  - Welding: MIG, TIG, brazing, spot and projection welding, each manual or robotic.
+  - Assembly: screws, rivets, clinching, press-fit, snap-fit, ultrasonic welding, adhesive, coil winding, crimping, soldering, stapling, upholstery.
+  - Final: balancing, labelling, end-of-line test, final inspection.
+  - Each process has its machine, so the machine hour rate (MHR) is fully traced. It also has speed or time per joint, handling time, operators and consumables.
+- **Cost of one joint** (scope `joining`): (MHR + operators × labour rate) × joint time + consumables. Joint time = length × sides ÷ speed, or count × time per joint, + handling.
+- **Line balancing:**
+  - Takt time = working days × shifts × hours × 3600 × OEE ÷ annual volume.
+  - Joints run in sequence. A new station starts when the machine changes or the takt is full.
+  - A station that is longer than the takt runs in parallel. The line cycle is the slowest station.
+  - Each station is charged for the line cycle (Parameters `charge_idle_time` = 1).
+- **Roll-up** (scope `assembly`, Parameters part type `assembly`):
+  - Overhead and profit are on the value-add only, unless `markup_on_children` = 1.
+  - R&D = `rd_pct` % of the cost before profit.
+  - Rejection is on the whole roll-up.
+  - Logistics = weight × transport rate.
+
+**Part page of an assembly.** Tabs: **Joints** (edit, add, remove, Excel, back to the 3D), **Line balancing** (takt, cycle, balance, station layout), **Part costing** (the build-up, child parts by group, report).
+
+**Assembly costing report (PDF):** summary, landed cost build-up, child parts by group, joints, line and station layout, and where each mark-up comes from.
+
+**Complete examples:** `POST /api/assembly-examples` (or `python -m backend.app.assembly_demo`) builds two products:
+
+| Example | What it contains |
+|---|---|
+| **DC motor** | Rotor and brush-holder sub-assemblies. Die-cast housing and pulley; pressed end cover, laminations and brass terminals; machined shaft; moulded holder and gear. Bought magnets, bearings, brushes, commutator, wire and screws. |
+| **3-seater couch** | Welded frame sub-assembly (joints from the 3D). Moulded legs. Bought foam, cushions, springs and fabric. |
+
+The 3D files are `samples/dc_motor.step` and `samples/sofa_3_seater.step`. Every buy price, process, machine and rate is **EXAMPLE** until you replace it.
+
+Stage 72b adds fixture cost rules and the 3D fixture design (until then, type the fixture cost on the Joints tab).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
