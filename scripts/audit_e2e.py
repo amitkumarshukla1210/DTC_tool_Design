@@ -258,6 +258,27 @@ def run_case(a: Audit, name, file, material, process, volume, ptype) -> dict:
             a._find(name, "piece-cost", "amortisation is not tool cost ÷ parts per tool", "")
     a.call(name, "get", f"{P}/piece-cost/export.xlsx", expect="ok" if ptype else "any", file_kind="xlsx")
     a.call(name, "get", f"{P}/piece-cost/export.pdf", expect="ok" if ptype else "any", file_kind="pdf")
+    a.call(name, "get", f"{P}/part-costing.pdf", expect="ok" if ptype else "any", file_kind="pdf")      # stage 71c should-cost report
+    if ptype and ptr and ptr.get("steps"):                                                            # stage 71c: report = trace
+        from backend.app import part_costing_pdf as _pcp
+        if _pcp.evaluate(ptr) is None or abs(_pcp.evaluate(ptr) - ptr["value"]) > 1e-6 * max(1, abs(ptr["value"])):
+            a._find(name, "part-costing.pdf", "what-if re-run of the part cost formulas does not give the stored cost", "")
+        if abs(sum(e["value"] for e in _pcp.breakdown(ptr)) - ptr["value"]) > 0.01:
+            a._find(name, "part-costing.pdf", "cost breakdown does not add up to the part cost", "")
+        pp = a.call(name, "get", f"{P}/post-processes") or {}
+        offered = [x["code"] for x in pp.get("offered", [])]
+        if not offered:
+            a._find(name, "post-processes", "no post process offered for this part type", pp.get("part_type", ""))
+        else:
+            a.call(name, "put", f"{P}/post-processes", json={"post_processes": [{"code": offered[0]}]})
+            t2 = a.call(name, "get", f"{P}/piece-cost/trace") or {}
+            lines = t2.get("post_processes") or []
+            if not lines or not t2.get("value", 0) > ptr["value"]:
+                a._find(name, "post-processes", "a chosen post process did not add a traced cost", offered[0])
+            a.call(name, "put", f"{P}/post-processes", json={"post_processes": []})
+            t3 = a.call(name, "get", f"{P}/piece-cost/trace") or {}
+            if abs(t3.get("value", 0) - ptr["value"]) > 1e-6 * max(1, ptr["value"]):
+                a._find(name, "post-processes", "removing the post processes does not give the cost back", "")
     a.call(name, "get", f"{P}/drawing.pdf", file_kind="pdf")
     a.call(name, "get", f"{P}/drawing.dxf", file_kind="dxf")
     if tool:
