@@ -58,6 +58,7 @@ COSTS = [_get("tool_cost", "tool-cost/export.xlsx", "Tool cost (Excel)"), _get("
          _get("tool_cost", "country-comparison/export.pdf", "All countries: part and tool landed (PDF)"),
          _get("rm", "rm-cost/export.xlsx", "RM cost (Excel)"), _get("rm", "rm-cost/export.pdf", "RM cost (PDF)"),
          _get("part_cost", "piece-cost/export.xlsx", "Part cost (Excel)"), _get("part_cost", "piece-cost/export.pdf", "Part cost (PDF)"),
+         _get("part_cost", "part-costing.pdf", "Part costing report – should-cost (PDF)"),
          _get("part_cost", "vs-country/export.xlsx", "Part / tool / RM cost by country, line by line (Excel)"),
          _get("part_cost", "vs-country/export.pdf", "Part / tool / RM cost by country, line by line (PDF)")]
 PART_2D = [_get("2d", "drawing.pdf", "Part drawing (PDF)"), _get("2d", "drawing.dxf", "Part drawing (DXF)")]

@@ -1386,6 +1386,13 @@ def parts_piece_pdf(part_id: int, version: Optional[int] = None):
                     headers={"Content-Disposition": f'attachment; filename="part_cost_{part_id}.pdf"'})
 
 
+
+@app.get("/api/parts/{part_id}/part-costing.pdf")
+def parts_part_costing_pdf(part_id: int, version: Optional[int] = None):
+    """Should-cost report in the user's format (stage 71c)."""
+    return Response(register.part_costing_pdf(part_id, version), media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="part_costing_{part_id}.pdf"'})
+
 # ---------- drawings and PO pack (roadmap stage 26) ----------
 
 def _drawing_response(fn, filename: str):

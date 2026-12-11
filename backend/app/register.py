@@ -4120,3 +4120,20 @@ def delete_sim_run(part_id: int, run_id: int) -> None:
     with db.engine().begin() as conn:
         conn.execute(db.sim_runs.delete().where(db.sim_runs.c.id == run_id))
         _log(conn, "part", part_id, "simulation_deleted", {"run": run_id})
+
+
+def part_costing_pdf(part_id: int, version: int | None = None) -> bytes:
+    """Should-cost report (stage 71c) of a part cost version, built on the RM and tool cost versions it used."""
+    from . import master_data, part_costing_pdf as pcp
+    tr, d = piece_trace(part_id, version), part_detail(part_id, with_rm=False)
+    rm_tr = tool_tr = None
+    try:
+        rm_tr = rm_trace(part_id, tr.get("rm_version"))
+    except RegisterError:
+        pass
+    try:
+        tool_tr = tool_trace(part_id, tr.get("tool_version"))
+    except RegisterError:
+        pass
+    params = master_data.parameters(tr.get("part_type") or "") if tr.get("part_type") else {}
+    return pcp.build(tr, d, rm_tr, tool_tr, params)
