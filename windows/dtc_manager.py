@@ -217,10 +217,15 @@ def zip_parts(target: Path, parts: dict[str, Path]) -> Path:
         for part, folder in parts.items():
             n = 0
             if folder.exists():
+                say(f"  backing up {part} ({folder}) ...")
+                cache = (folder / "kept").resolve()      # the app's re-buildable cache (3D, FEA, drawings): not needed in a backup
                 for f in sorted(folder.rglob("*")):
-                    if f.is_file() and not f.name.startswith(".write-test") and target.parent.resolve() not in f.resolve().parents:
+                    if f.is_file() and not f.name.startswith(".write-test") and target.parent.resolve() not in f.resolve().parents \
+                            and cache not in f.resolve().parents:
                         z.write(f, f"{part}/{f.relative_to(folder).as_posix()}")
                         n += 1
+                        if n % 500 == 0:
+                            say(f"    {n} files ...")
             manifest["parts"][part] = {"files": n, "from": str(folder)}
         z.writestr("manifest.json", json.dumps(manifest, indent=2))
     tmp.replace(target)
@@ -230,6 +235,7 @@ def zip_parts(target: Path, parts: dict[str, Path]) -> Path:
 def backup(label: str = "dtc-backup") -> Path:
     if not (DATA / "master_data").exists():
         raise KitError("There is no data to back up yet (DTC_Data is empty). Run DTC_Update.bat first.")
+    say("Backing up your data (a large storage folder can take some minutes) ...")
     z = zip_parts(BACKUPS / f"{label}-{stamp()}.zip", locations())
     say(f"Backup written: {z}  ({z.stat().st_size / 1e6:.1f} MB)")
     copy_to = cfg().get("backup_copy_to", "").strip()
