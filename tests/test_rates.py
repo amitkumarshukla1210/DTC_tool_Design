@@ -155,7 +155,7 @@ def test_bad_setup_is_rejected(change, message):
 def test_api_overview_and_errors():
     r = client.get("/api/mhr", params={"country": "IN", "as_of": MONTH})
     body = r.json()
-    assert r.status_code == 200 and len(body["machines"]) == 76 and len(body["labour"]) == 4
+    assert r.status_code == 200 and len(body["machines"]) == 82 and len(body["labour"]) == 4
     assert all("error" not in m for m in body["machines"])
     # a month with no approved rates still renders, with the reason per row
     old = client.get("/api/mhr", params={"country": "IN", "as_of": "2020-01"}).json()

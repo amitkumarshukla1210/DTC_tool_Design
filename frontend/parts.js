@@ -4,6 +4,9 @@ const PAGE = 50;
 let offset = 0;
 let meta, projects, rmMeta;
 let part = null;
+const LIST = !!$("filters");                       // Parts list (parts.html) or the part page (part.html, stage 71c)
+// the part blocks listen here: the side panel, or on the part page the whole page (its blocks are moved into tabs)
+const ROOT = LIST ? $("panelBody") : document.querySelector("main");
 
 const filters = () => {
   const f = new FormData($("filters"));
@@ -17,6 +20,10 @@ async function init() {
   meta = await registerMeta();
   rmMeta = await api("/api/rm/meta");
   projects = await api("/api/projects");
+  if (!LIST) {                                     // part page: the part of ?id=
+    const id = Number(new URLSearchParams(location.search).get("id"));
+    return id ? openPart(id) : status($("status"), "No part chosen: open a part from the Parts list.", "error");
+  }
   const f = $("filters").elements;
   f.namedItem("project_id").innerHTML = options(projects.map((p) => ({ code: p.id, name: `${p.code} · ${p.name}` })), "", "All projects");
   f.namedItem("process").innerHTML = options(meta.processes, "", "All");
@@ -24,18 +31,20 @@ async function init() {
   f.namedItem("sourcing").innerHTML = options(meta.sourcing, "", "All");
   const url = new URLSearchParams(location.search);
   if (url.get("project")) f.namedItem("project_id").value = url.get("project");
+  if (url.get("part")) return location.replace(`/part?id=${Number(url.get("part"))}`);   // old links open the part page
   await search();
-  if (url.get("part")) openPart(Number(url.get("part")));
 }
 
 let timer;
-$("filters").addEventListener("input", () => {
+if (LIST) $("filters").addEventListener("input", () => {
   clearTimeout(timer);
   timer = setTimeout(() => ((offset = 0), search()), 250);
 });
-$("filters").addEventListener("submit", (e) => e.preventDefault());
-$("prev").addEventListener("click", () => ((offset = Math.max(0, offset - PAGE)), search()));
-$("next").addEventListener("click", () => ((offset += PAGE), search()));
+if (LIST) {
+  $("filters").addEventListener("submit", (e) => e.preventDefault());
+  $("prev").addEventListener("click", () => ((offset = Math.max(0, offset - PAGE)), search()));
+  $("next").addEventListener("click", () => ((offset += PAGE), search()));
+}
 
 async function search() {
   const q = filters();
@@ -69,13 +78,14 @@ async function search() {
       <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td></tr>`).join("")
       : '<tr><td colspan="13" class="empty">No parts match. Import parts on the Import page.</td></tr>') + "</tbody>";
 }
-$("table").addEventListener("click", (e) => {
+// stage 71c: a part row opens the part page (tabs) in a new browser tab
+if (LIST) $("table").addEventListener("click", (e) => {
   const row = e.target.closest("tr[data-id]");
-  if (row) openPart(Number(row.dataset.id));
+  if (row && !e.target.closest("a")) window.open(`/part?id=${Number(row.dataset.id)}`, "_blank");
 });
 
 // ---------- part panel ----------
-$("panelClose").addEventListener("click", () => {
+if ($("panelClose")) $("panelClose").addEventListener("click", () => {
   $("panel").hidden = true;
   history.replaceState(null, "", location.pathname);
 });
@@ -89,7 +99,7 @@ async function openPart(id) {
   } catch (err) {
     return status($("status"), err.message, "error");
   }
-  history.replaceState(null, "", `?part=${id}`);
+  if (LIST) history.replaceState(null, "", `?part=${id}`);
   const p = part, none = Promise.resolve(null);
   // everything the panel shows is asked for at the same time (before: one request after the other)
   const get = (url, fallback = null) => api(url).catch(() => fallback);
@@ -127,7 +137,7 @@ async function openPart(id) {
     p.piecePending = false;
     p.piece = r;
     const box = $("pieceBox");
-    if (part === p && box) { box.innerHTML = pieceBlock(p); applyVersus(p); }
+    if (part === p && box) { box.innerHTML = pieceBlock(p); applyVersus(p); window.PartTabs?.header(); }
   }) : Promise.resolve();
   // stage 48: every tool / part cost line next to the comparison country (China unless changed); fills in when ready
   p.vs = null;
@@ -253,7 +263,7 @@ function rmBlock(p) {
   let inputsHtml = "";
   if (rm.applicable) {
     const typed = p.rm_inputs || {};
-    inputsHtml = `<details class="card add-insert" ${Object.keys(typed).length || p.country || p.costing_month ? "open" : ""}>
+    inputsHtml = `<details class="card add-insert" data-tab="input" ${Object.keys(typed).length || p.country || p.costing_month ? "open" : ""}>
       <summary class="btn btn-outline small">RM inputs, country and month</summary>
       <form id="rmForm" class="grid2">
         <label>Producing country (yours: stored and used in BOM, dashboard, PO) <select name="country"><option value="">Default (${esc(p.effective_country)})</option>
@@ -369,7 +379,7 @@ function machiningBlock(p) {
   const typed = p.tool_inputs || {};
   const opt = (name, list, auto) => `<select name="${name}"><option value="">${esc(auto)}</option>
     ${list.map((x) => `<option value="${x}" ${typed[name] === x ? "selected" : ""}>${x}</option>`).join("")}</select>`;
-  html += `<details class="card add-insert" ${Object.keys(typed).length || p.tool_country ? "open" : ""}>
+  html += `<details class="card add-insert" data-tab="input" ${Object.keys(typed).length || p.tool_country ? "open" : ""}>
     <summary class="btn btn-outline small">Machining inputs and country</summary>
     <form id="toolForm" class="grid2">
       <label>Country <select name="tool_country"><option value="">Same as producing country (${esc(p.effective_country)})</option>
@@ -432,14 +442,14 @@ function forgingBlock(p) {
       inputs, sources and rate versions. The part cost uses this cycle, the MHR of ${esc(m.machine_id)}, the process extra and the die life.
       ${stored ? `Stored ${esc(v.created_at.slice(0, 16).replace("T", " "))} by ${esc(v.created_by)} · ${esc(v.reason)}.
       <a class="link" href="/api/parts/${p.id}/tool-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/tool-cost/export.pdf">PDF</a>` : ""}</p>
-    <div class="card"><h4>Forging drawings and fill check</h4>
+    <div class="card" data-tab="sim"><h4>Forging drawings and fill check</h4>
       <p class="downloads"><a class="link" href="/api/parts/${p.id}/forging/drawing.pdf">⬇ Forging drawing (PDF)</a> ·
         <a class="link" href="/api/parts/${p.id}/forging/sequence.pdf">⬇ Sequence drawing (PDF)</a> ·
         <a class="link" href="/api/parts/${p.id}/forging/fill.pdf">⬇ Fill check (PDF)</a> ·
         <a class="link" href="/api/parts/${p.id}/forging/fill.video">⬇ Fill check video</a>
         <button type="button" class="btn btn-outline small" id="fgFill">Show the fill check</button></p>
       <div id="fgFillOut"></div></div>
-    <details class="card add-insert" id="tdBox"><summary class="btn btn-outline small">Forging die design: 3D die set, drawings (PDF / DXF), FEA</summary>
+    <details class="card add-insert" id="tdBox" data-tab="design"><summary class="btn btn-outline small">Forging die design: 3D die set, drawings (PDF / DXF), FEA</summary>
       <p class="note">Finisher (impression, flash land and gutter), blocker / fuller when the part needs one, trim &amp; pierce die and die holders,
         designed in 3D with the die block sizes of the die cost above; a drawing of every made part, release pack, die stress FEA.
         A first-cut design by the Design rules (Master data, part type forging) for your die designer to check and release.</p>
@@ -449,7 +459,7 @@ function forgingBlock(p) {
   const typed = p.tool_inputs || {};
   const onoff = (name, label) => `<label>${label} <select name="${name}"><option value="">Parameters</option>
     ${[["true", "Yes"], ["false", "No"]].map(([x, l]) => `<option value="${x}" ${String(typed[name]) === x ? "selected" : ""}>${l}</option>`).join("")}</select></label>`;
-  html += `<details class="card add-insert" ${Object.keys(typed).length || p.tool_country ? "open" : ""}>
+  html += `<details class="card add-insert" data-tab="input" ${Object.keys(typed).length || p.tool_country ? "open" : ""}>
     <summary class="btn btn-outline small">Forging inputs and country</summary>
     <form id="toolForm" class="grid2">
       <label>Country <select name="tool_country"><option value="">Same as producing country (${esc(p.effective_country)})</option>
@@ -526,20 +536,21 @@ function toolBlock(p) {
       `<b>Mould concept drawing</b> (plan, plate stack, main BOM): <a class="link" href="/api/parts/${p.id}/tool-drawing.pdf">PDF</a> ·
       <a class="link" href="/api/parts/${p.id}/tool-drawing.dxf">DXF</a>.`}
       <a class="btn btn-primary small" href="/api/parts/${p.id}/po-pack.zip" title="Part STEP and drawing, tool drawings and cost sheets per stage, blank / strip, costs">⬇ PO pack (ZIP)</a></p>
-    <details class="card add-insert" id="tdBox"><summary class="btn btn-outline small">Tool design: 3D assembly, every part in 3D, drawings (PDF / DXF)</summary>
+    <details class="card add-insert" id="tdBox" data-tab="design"><summary class="btn btn-outline small">Tool design: 3D assembly, every part in 3D, drawings (PDF / DXF)</summary>
       <p class="note">Every ${tr.dies ? "die stage" : "mould"} designed in 3D from the part and the tool cost: plates, punches / core and cavity,
         pillars, bushes, standard parts, screws; an assembly drawing and a detail drawing of every made part with tolerances,
         material, hardness and your logo. A first-cut design by the Design rules (Master data) for your tool designer to check and release.</p>
-      <button type="button" class="btn btn-primary small" id="tdRun">Make the tool design</button>
+      <button type="button" class="btn btn-primary small" id="tdRun">Make the tool design</button> <span class="status" id="tdStatus"></span>
+      <div class="card" data-tab="input"><b>Cavities and production machine</b> <span class="note">(optional: blank = worked out from the part and Master data)</span><br/>
       ${tr.dies ? "" : '<button type="button" class="btn btn-outline small" id="tdCavities">Cavities…</button>'}
-      <button type="button" class="btn btn-outline small" id="tdMachine">Production machine…</button> <span class="status" id="tdStatus"></span>
+      <button type="button" class="btn btn-outline small" id="tdMachine">Production machine…</button></div>
       <div id="cvBox"></div><div id="mcBox"></div><div id="tdOut"></div></details>`}`;
   }
   if (tr?.part_type === "fin") { if (tr?.lines) html += bomEditor(p, tr); return html; }   // stage 60: fin inputs are in the Fin die box
   if (tr?.lines) html += bomEditor(p, tr);
   const typed = p.tool_inputs || {};
   const live = t.live || {};
-  html += `<details class="card add-insert" ${Object.keys(typed).length || p.tool_country ? "open" : ""}>
+  html += `<details class="card add-insert" data-tab="input" ${Object.keys(typed).length || p.tool_country ? "open" : ""}>
     <summary class="btn btn-outline small">Tool features and tool country</summary>
     <form id="toolForm" class="grid2">
       <label>Tool country <select name="tool_country"><option value="">Same as producing country (${esc(p.effective_country)})</option>
@@ -556,7 +567,7 @@ function toolBlock(p) {
       <p class="status span2" id="toolStatus"></p>
     </form></details>`;
   if (["plastic", "die_casting", "eps", "blow", "foundry"].includes(live.part_type)) {
-    html += `<details class="card add-insert"><summary class="btn btn-outline small">Mould concept (opening direction, undercuts, proposals)</summary>
+    html += `<div data-tab="sim"><details class="card add-insert"><summary class="btn btn-outline small">Mould concept (opening direction, undercuts, proposals)</summary>
       <p class="note">A proposal from ray casting on the 3D model and the Concept rules in Master data. Check it before you use it.</p>
       <button type="button" class="btn btn-outline small" id="conceptRun">Analyse</button> <span class="status" id="conceptStatus"></span>
       <div id="conceptOut"></div></details>
@@ -569,7 +580,7 @@ function toolBlock(p) {
       <div id="simVideoJob"></div>
       <div id="simOut"></div></details>
       ${flowBox(p)}
-      ${processBox(p)}`;
+      ${processBox(p)}</div>`;
   }
   if (t.versions) {
     html += `<details class="card add-insert"><summary class="btn btn-outline small">Tool cost versions (${t.versions})</summary>
@@ -639,8 +650,9 @@ function renderPart() {
   const p = part;
   const cur = p.revisions.find((r) => r.id === p.current_revision_id);
   const sel = (name, list, value) => `<select name="${name}">${options(list, value, "—")}</select>`;
+  window.PartTabs?.clear();      // part page: the blocks of the last drawing go before the new ones load (no id twice)
   $("panelBody").innerHTML = `
-    <div class="part-top">
+    <div class="part-top" data-tab="input">
       <div>${p.thumbnail_file_id ? `<img class="thumb-lg" src="/api/files/${p.thumbnail_file_id}" alt="" />` : '<span class="thumb-lg">no 3D file</span>'}
         ${p.file_id ? `<p class="note"><a class="link" href="/api/files/${p.file_id}">Download STEP (rev ${esc(p.rev)})</a></p>` : '<p class="note"><span class="badge missing">File missing</span></p>'}</div>
       <div><h3>${esc(p.part_code)} · ${esc(p.name)}</h3>
@@ -673,27 +685,28 @@ function renderPart() {
         </form></div>
     </div>
 
-    <h3 class="block-title">Geometry · rev ${esc(cur?.rev ?? "—")}</h3>
+    <div data-tab="input"><h3 class="block-title">Geometry · rev ${esc(cur?.rev ?? "—")}</h3>
     ${p.file_id ? `<p class="note downloads"><b>Part drawing</b> (three views, dimensions, title block):
       <a class="link" href="/api/parts/${p.id}/drawing.pdf">PDF</a> · <a class="link" href="/api/parts/${p.id}/drawing.dxf">DXF</a></p>` : ""}
-    <div class="table-wrap"><table class="cost-table"><tbody>${geometryRows(cur?.geometry) || '<tr><td class="empty">No 3D file for this revision.</td></tr>'}</tbody></table></div>
+    <div class="table-wrap"><table class="cost-table"><tbody>${geometryRows(cur?.geometry) || '<tr><td class="empty">No 3D file for this revision.</td></tr>'}</tbody></table></div></div>
 
-    ${loopBlock(p)}
-    ${rmBlock(p)}
-    ${toolBlock(p)}
-    <div id="famOut"></div>
-    <div id="pieceBox">${pieceBlock(p)}</div>
-    ${sheetBlock(p)}
-    ${compareBlock(p)}
-    ${insertsBlock(p)}
-    ${mouldedIntoBlock(p)}
+    <div data-tab="input">${loopBlock(p)}</div>
+    <div data-tab="gross">${rmBlock(p)}</div>
+    <div data-tab="tool">${toolBlock(p)}</div>
+    <div id="famOut" data-tab="tool"></div>
+    <div id="pieceBox" data-tab="costing">${pieceBlock(p)}</div>
+    <div id="postBox" data-tab="costing" class="card"></div>
+    <div data-tab="strip">${sheetBlock(p)}</div>
+    <div data-tab="costing">${compareBlock(p)}</div>
+    <div data-tab="input">${insertsBlock(p)}</div>
+    <div data-tab="input">${mouldedIntoBlock(p)}</div>
 
-    <div class="card" id="packBox"><h3 class="block-title" style="margin-top:0">Output packs · all outputs in one ZIP</h3><div id="packOut"><p class="note">Loading…</p></div></div>
+    <div class="card" id="packBox" data-tab="pack"><h3 class="block-title" style="margin-top:0">Output packs · all outputs in one ZIP</h3><div id="packOut"><p class="note">Loading…</p></div></div>
 
-    <details class="card" id="sfBox"><summary><b>Saved files</b> · every file made for this part, kept with its revisions
+    <details class="card" id="sfBox" data-tab="pack"><summary><b>Saved files</b> · every file made for this part, kept with its revisions
       (opens at once, also after a restart; made again only when its data changed)</summary><div id="sfOut"></div></details>
 
-    <h3 class="block-title">Revisions</h3>
+    <div data-tab="input"><h3 class="block-title">Revisions</h3>
     <div class="table-wrap"><table class="cost-table">
       <thead><tr><th>Compare</th><th>Rev</th><th>File</th><th>What changed</th><th>Source</th><th class="num">Volume (cm³)</th><th>By / when</th></tr></thead><tbody>
       ${p.revisions.map((r) => `<tr><td><input type="checkbox" class="cmp" value="${r.id}" aria-label="Compare" /></td><td><b>${esc(r.rev)}</b>${r.id === p.current_revision_id ? " (current)" : ""}</td>
@@ -721,8 +734,10 @@ function renderPart() {
     <h3 class="block-title">History</h3>
     <div class="table-wrap"><table class="cost-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>
       ${p.history.map((h) => `<tr><td>${esc(h.at.slice(0, 16).replace("T", " "))}</td><td>${esc(h.user)}</td><td>${esc(h.action.replace("_", " "))}</td>
-        <td>${historyText(h.detail)}</td></tr>`).join("")}</tbody></table></div>`;
+        <td>${historyText(h.detail)}</td></tr>`).join("")}</tbody></table></div></div>`;
   applyVersus(part);
+  window.PartTabs?.layout(true);
+  postLoad(p);                 // stage 71c: post processes of the part (Part costing)
 }
 
 // The producing country and the countries costed next to it (stage 48 / 50): two columns per country (its currency, INR) in
@@ -803,7 +818,7 @@ async function packLoad(p = part) {
   try {
     const o = await api(`/api/parts/${p.id}/output-packs`);
     if (part !== p || !$("packOut")) return;
-    window.OutputPacks.swap($("packOut"), window.OutputPacks.panelHtml(o));      // keeps your scroll while the pack runs
+    window.OutputPacks.swap($("packOut"), LIST ? window.OutputPacks.panelHtml(o) : window.OutputPacks.itemsHtml(o));      // keeps your scroll while the pack runs
     if (window.OutputPacks.busy(o.packs) || o.auto_in_s != null) packTimer = setTimeout(() => packLoad(p), 3000);
   } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; }
 }
@@ -833,21 +848,105 @@ async function famLoad(p = part) {
   if (!out || !p || p.is_assembly) return;
   const f = await api(`/api/parts/${p.id}/family`).catch(() => ({}));
   if (part !== p || !$("famOut")) return;
+  const pt = (meta.processes.find((x) => x.code === p.process) || {}).part_type;
+  const MODES = { plastic: ["same_shot"], eps: ["same_shot"], die_casting: ["same_shot"], blow: ["same_shot"], foundry: ["same_shot"],
+    sheet_metal: ["same_shot", "swap_inserts"] };
   if (!f.family_id) {
-    out.innerHTML = `<p class="note">Family tool: none · <a class="link" href="/family-tools">make one mould / die for 2–4 parts</a></p>`;
+    if (!MODES[pt]) { out.innerHTML = ""; return; }     // family tools: moulds and sheet-metal dies only
+    const cands = await api(`/api/families/candidates?part_type=${pt}`).catch(() => []);
+    const opts = cands.filter((c) => c.id !== p.id && !c.family_id).map((c) => `<option value="${c.id}">${esc(c.part_code)} · ${esc(c.name)}</option>`).join("");
+    out.innerHTML = `<details class="card add-insert"><summary class="btn btn-outline small">Family tool: none · share one mould / die with 1–3 other parts</summary>
+      <p class="note">Usually set in <a class="link" href="/import">Import</a> (tick <i>Family tool</i> and add the 2nd–4th part drawing). Or choose parts already registered:</p>
+      <form id="famNewForm" class="grid2">
+        <label>Family code <input name="code" value="FAM-${esc(p.part_code)}" required /></label>
+        <label>Mode <select name="mode">${MODES[pt].map((m) => `<option value="${m}">${m === "same_shot" ? "Same shot / same stroke" : "Common die set, swap inserts"}</option>`).join("")}</select></label>
+        ${[2, 3, 4].map((n) => `<label>Part ${n} <select name="m${n}"><option value="">${n === 2 ? "— choose —" : "— none —"}</option>${opts}</select></label>`).join("")}
+        <div class="span2 dialog-actions"><button type="submit" class="btn btn-primary small">Make the family tool</button></div>
+        <p class="status span2" id="famNewStatus"></p></form></details>`;
     return;
   }
   const s = f.share;
-  out.innerHTML = `<div class="card"><b>Family tool <a class="link" href="/family-tools?id=${f.family_id}">${esc(f.code)}</a></b> · ${esc(f.mode_label)}
-    ${s ? ` · share ${fmt(s.pct, 2)} % = tool INR ${fmt(s.cost_inr, 0)} · CAPEX INR ${fmt(s.capex_inr, 0)} (version ${f.version})` : " · not calculated yet"}
+  out.innerHTML = `<div class="card"><h3 class="block-title" style="margin-top:0">Family tool ${esc(f.code)} <span class="note">${esc(f.mode_label)}</span></h3>
+    ${s ? `This part's share ${fmt(s.pct, 2)} % = tool INR ${fmt(s.cost_inr, 0)} · CAPEX INR ${fmt(s.capex_inr, 0)} (version ${f.version})` : "Not calculated yet."}
     <div><label class="choice"><input type="radio" name="famUse" value="1" ${f.use_family ? "checked" : ""}/> part cost &amp; CAPEX use the family tool</label>
-    <label class="choice"><input type="radio" name="famUse" value="0" ${f.use_family ? "" : "checked"}/> use the part's own tool (above)</label></div></div>`;
+    <label class="choice"><input type="radio" name="famUse" value="0" ${f.use_family ? "" : "checked"}/> use the part's own tool</label></div></div>
+    <div id="famDetail"></div>`;
   out.dataset.family = f.family_id;
+  window.FamilyTools?.open(f.family_id);
 }
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "famNewForm") return;
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const members = [{ part_id: part.id }, ...[2, 3, 4].map((n) => fd.get(`m${n}`)).filter(Boolean).map((id) => ({ part_id: Number(id) }))];
+  status($("famNewStatus"), "Saving the family tool…");
+  try {
+    const f = await api("/api/families", { method: "POST", body: JSON.stringify({ code: fd.get("code"), name: "", mode: fd.get("mode"), members }) });
+    await api(`/api/families/${f.id}/calculate`, { method: "POST", body: "{}" }).catch(() => null);
+    famLoad();
+  } catch (err) { status($("famNewStatus"), err.message, "error"); }
+});
 document.addEventListener("change", async (e) => {
   if (e.target.name !== "famUse" || !part) return;
   await api(`/api/families/${$("famOut").dataset.family}/parts/${part.id}/use`, { method: "PUT", body: JSON.stringify({ use_family: e.target.value === "1" }) }).catch(() => null);
   famLoad();
+});
+
+// Post processes (stage 71c): trimming, deflashing, drilling, tapping, heat treatment, plating ... chosen per part. Each one is
+// costed by Mould & die database → Post processes (basis, machine, cycle, operators, rate item), the machine hour / labour rate or
+// the rate library, and the Cost formulas of scope post_process; the part cost adds their sum (post_process_cost, traced).
+const BASIS = { machine_time: "machine time (MHR × cycle)", per_kg_net: "per kg net weight", per_dm2: "per dm² surface", per_piece: "per piece" };
+async function postLoad(p = part) {
+  const box = $("postBox");
+  if (!box || !p || p.is_assembly || !p.tool?.applicable) { if (box) box.hidden = true; return; }
+  let o;
+  try { o = await api(`/api/parts/${p.id}/post-processes`); } catch (err) { box.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  if (part !== p || !$("postBox")) return;
+  await p.piecePromise;
+  const live = p.piece?.live || p.piece?.latest?.trace || null;
+  const lines = Object.fromEntries((live?.post_processes || []).map((l) => [l.code, l]));
+  const pick = Object.fromEntries((o.chosen || []).map((c) => [c.code, c]));
+  const cur = live?.currency || "";
+  if (!o.offered.length) { box.innerHTML = `<h3 class="block-title" style="margin-top:0">Post processes</h3><p class="note">No post process in
+    Mould &amp; die database → Post processes is offered for part type ${esc(o.part_type)}.</p>`; return; }
+  box.innerHTML = `<h3 class="block-title" style="margin-top:0">Post processes <span class="note">(gate trimming, deflashing, drilling, tapping,
+      heat treatment, plating …)</span></h3>
+    <p class="note">Tick the post processes of this part. Cost = machine hour rate + operators × labour rate for the cycle (machine processes),
+      or the rate-library price per kg / dm² / piece (bought-in treatments): Mould &amp; die database → Post processes, Rates, Cost formulas
+      scope <code>post_process</code>. Type a cycle or quantity to replace the master-data one (traced as your input). Click a cost for its trace.</p>
+    <form id="postForm"><div class="table-wrap"><table class="cost-table"><thead><tr><th>Use</th><th>Post process</th><th>Cost basis</th>
+      <th>Machine</th><th class="num">Cycle (s)</th><th class="num">Quantity</th><th class="num">Cost per part</th></tr></thead><tbody>
+      ${o.offered.map((r) => { const c = pick[r.code], l = lines[r.code];
+        return `<tr><td><input type="checkbox" name="pp_${esc(r.code)}" ${c ? "checked" : ""} aria-label="Use ${esc(r.name)}" /></td>
+        <td><b>${esc(r.name)}</b>${r.is_example ? ' <span class="badge badge-example">EXAMPLE</span>' : ""}<div class="note">${esc(r.description || "")}</div></td>
+        <td>${esc(BASIS[r.basis] || r.basis)}</td><td>${esc(r.machine_id || r.rate_item || "—")}</td>
+        <td class="num">${r.basis === "machine_time" ? `<input type="number" min="0" step="any" name="cy_${esc(r.code)}" style="width:80px" value="${c?.cycle_s ?? ""}" placeholder="${esc(r.cycle_s)}" />` : "—"}</td>
+        <td class="num"><input type="number" min="0" step="any" name="qt_${esc(r.code)}" style="width:70px" value="${c?.qty ?? ""}" placeholder="${r.qty_from === "holes" ? "holes (3D)" : "1"}" /></td>
+        <td class="calc num">${l ? `<button type="button" class="tv" data-piecetrace="${esc(l.node)}">${fmt(l.value, 2)} ${esc(cur)}</button>` : c ? "save to cost" : "—"}</td></tr>`; }).join("")}
+      ${live && "pp:post_process_cost" in (live.nodes || {}) ? `<tr class="total"><td></td><td colspan="5">Post processes per part (into the part cost before profit)</td>
+        <td class="calc num"><button type="button" class="tv" data-piecetrace="pp:post_process_cost">${fmt(live.nodes["pp:post_process_cost"].value, 2)} ${esc(cur)}</button></td></tr>` : ""}
+      </tbody></table></div>
+      <div class="dialog-actions"><button type="submit" class="btn btn-primary small">Save and calculate the part cost</button></div>
+      <p class="status" id="postStatus"></p></form>`;
+  box.dataset.codes = o.offered.map((r) => r.code).join(",");
+}
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "postForm") return;
+  e.preventDefault();
+  const f = new FormData(e.target), list = [];
+  for (const code of ($("postBox").dataset.codes || "").split(",").filter(Boolean)) {
+    if (!f.get(`pp_${code}`)) continue;
+    const x = { code };
+    if (f.get(`cy_${code}`)) x.cycle_s = Number(f.get(`cy_${code}`));
+    if (f.get(`qt_${code}`)) x.qty = Number(f.get(`qt_${code}`));
+    list.push(x);
+  }
+  status($("postStatus"), "Saving and calculating the part cost…");
+  try {
+    const r = await api(`/api/parts/${part.id}/post-processes`, { method: "PUT", body: JSON.stringify({ post_processes: list }) });
+    status($("postStatus"), r.message, "ok");
+    openPart(part.id);
+  } catch (err) { status($("postStatus"), err.message, "error"); }
 });
 
 // Saved files (stage 47): asked for when the block is opened, so the panel never waits for it
@@ -876,7 +975,7 @@ function historyText(d) {
     v && typeof v === "object" && "old" in v ? `${esc(k)}: ${esc(v.old ?? "—")} → <b>${esc(v.new ?? "—")}</b>` : `${esc(k)}: ${esc(v)}`).join("<br/>");
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (e.target.id === "partForm") {
     const f = new FormData(e.target);
@@ -953,7 +1052,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-trace]");
   if (t) {
     try {
@@ -1143,7 +1242,7 @@ $("panelBody").addEventListener("click", async (e) => {
 });
 
 // shape picked: show its dimension inputs; code typed: offer matching part codes
-$("panelBody").addEventListener("input", async (e) => {
+ROOT.addEventListener("input", async (e) => {
   if (e.target.name === "insert_part_code" && e.target.value.length >= 2) {
     const res = await api(`/api/parts?q=${encodeURIComponent(e.target.value)}&limit=15`).catch(() => null);
     if (res) $("codeList").innerHTML = res.rows.filter((r) => r.id !== part.id && !r.is_assembly)
@@ -1196,7 +1295,7 @@ function renderCompare(res) {
       <a class="link" href="/api/parts/${part.id}/country-comparison/export.xlsx?${q}">Excel</a> · <a class="link" href="/api/parts/${part.id}/country-comparison/export.pdf?${q}">PDF</a></p>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "cmpForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
@@ -1213,7 +1312,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", (e) => {
+ROOT.addEventListener("click", (e) => {
   const b = e.target.closest("[data-cmpall]");
   if (!b) return;
   b.closest("fieldset").querySelectorAll('input[name="country"]').forEach((c) => (c.checked = b.dataset.cmpall === "1"));
@@ -1307,7 +1406,7 @@ function compareHtml(c) {
     ${sweep}
     <button type="button" class="btn btn-outline small" data-cmp="1">Recalculate the comparison</button>`;
 }
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-cmptrace]");
   if (t && sheetCompare) return window.TracePanel.open(sheetCompare.modes[t.dataset.cmptrace], t.dataset.node);
   if (!e.target.closest("[data-cmp]")) return;
@@ -1337,7 +1436,7 @@ function opsEditor(s) {
       <button type="button" class="btn btn-outline small" data-op="reset" title="Forget your sequence and use the suggested one">Reset to suggested</button>
       ${sheetOps || sheetOpsReset ? '<span class="note"><b>Not saved yet</b>: click Save and recalculate.</span>' : ""}</div>`;
 }
-$("panelBody").addEventListener("click", (e) => {
+ROOT.addEventListener("click", (e) => {
   const b = e.target.closest("[data-op]");
   if (!b || !part?.sheet || part.sheet.problem) return;
   const codes = sheetOps ?? part.sheet.operations.map((o) => o.code);
@@ -1375,7 +1474,7 @@ function layoutBlock(p) {
       <a class="link" href="/api/parts/${p.id}/sheet-layout/tool-pack.pdf">Tool pack PDF</a></p>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "sheetForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
@@ -1416,7 +1515,7 @@ function pieceBlock(p) {
       <span class="note">${esc(tr.core_out.note)}</span></p>` : ""}
     <p class="note">Machine ${esc(tr.machine)} · operator grade ${esc(tr.grade)} · RM version ${tr.rm_version} · tool version ${tr.tool_version} ·
       ${esc(tr.country)} · ${esc(tr.as_of)}. Click any value for its formula, inputs and rate versions.
-      ${s.latest ? `<a class="link" href="/api/parts/${p.id}/piece-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/piece-cost/export.pdf">PDF</a>` : ""}</p>
+      ${s.latest ? `<a class="link" href="/api/parts/${p.id}/piece-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/piece-cost/export.pdf">PDF</a> · <a class="link" href="/api/parts/${p.id}/part-costing.pdf" title="Should-cost report: summary, breakdown, what-if, RM, process, tooling, packaging, logistics, mark-ups">Should-cost report (PDF)</a>` : ""}</p>
     <form id="pieceForm" class="card grid2">
       <label>Cycle time (s) <input type="number" min="0" step="any" name="cycle_s" value="${p.piece_inputs?.cycle_s ?? ""}" placeholder="${p.toolTrace?.part_type === "machined" ? "machining time" : "calculated"}" /></label>
       <label>${p.toolTrace?.part_type === "machined" ? "Parts per cycle" : "Cavities"} <input type="number" min="1" step="1" name="cavities" value="${p.piece_inputs?.cavities ?? ""}" placeholder="${p.toolTrace?.part_type === "machined" ? "1" : "tool cost"}" /></label>
@@ -1431,7 +1530,7 @@ function pieceBlock(p) {
   return html;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "pieceForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
@@ -1446,7 +1545,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const n = e.target.closest("[data-piecetrace]");
   if (n) window.TracePanel.open(part.piece.live, n.dataset.piecetrace, traceCtx("piece"));
   const pv = e.target.closest("[data-pieceversion]");
@@ -1535,7 +1634,7 @@ function bomEditor(p, tr) {
     </details>`;
 }
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const tr = e.target.closest("tr[data-bomkey]");
   if (!tr || !(e.target.matches("[data-bomsave]") || e.target.matches("[data-bomreset]"))) return;
   const line = {};
@@ -1562,7 +1661,7 @@ $("panelBody").addEventListener("click", async (e) => {
     status($("bomStatus"), err.message, "error");
   }
 });
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "newGrade" && e.target.id !== "newStd") return;
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target).entries());
@@ -1577,7 +1676,7 @@ $("panelBody").addEventListener("submit", async (e) => {
 });
 
 // remove the part from the project BOM, or delete it from the register
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "partRemoveBom") {
     if (!confirm(`Remove ${part.part_code} from the BOM of every variant of its project?\n\nThe part stays in the parts list with its files and costs.`)) return;
     try {
@@ -1594,10 +1693,11 @@ $("panelBody").addEventListener("click", async (e) => {
     if (typed == null) return;
     try {
       const r = await api(`/api/parts/${part.id}?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" });
+      alert(r.message);
+      if (!LIST) { location.href = "/parts"; return; }
       $("panel").hidden = true;
       history.replaceState(null, "", location.pathname + location.search.replace(/[?&]part=\d+/, ""));
       await search();
-      alert(r.message);
     } catch (err) {
       status($("partStatus"), err.message, "error");
     }
@@ -1607,6 +1707,7 @@ $("panelBody").addEventListener("click", async (e) => {
 // full screen / side panel, remembered on this PC
 (function () {
   const btn = $("panelFull");
+  if (!btn) return;
   const set = (on) => {
     $("panel").classList.toggle("full", on);
     btn.textContent = on ? "⤡ Side panel" : "⤢ Full screen";
@@ -1663,7 +1764,7 @@ function suppliersBlock(p) {
       <p class="status" id="supStatus"></p></form>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "supAdd") return;
   e.preventDefault();
   const data = Object.fromEntries([...new FormData(e.target).entries()].filter(([, v]) => v !== ""));
@@ -1675,7 +1776,7 @@ $("panelBody").addEventListener("submit", async (e) => {
     status($("supStatus"), err.message, "error");
   }
 });
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const tr = e.target.closest("tr[data-link]");
   if (!tr) return;
   const url = `/api/parts/${part.id}/suppliers/${tr.dataset.link}`;
@@ -1790,6 +1891,7 @@ async function cavitiesFirst() {
 
 async function cavitiesForm(thenDesign, c = null) {
   const box = $("cvBox");
+  window.PartTabs?.toActive(box);           // part page: the question shows in the tab you are on
   try { c = c || await api(`/api/parts/${part.id}/cavities`); } catch (err) { status($("tdStatus"), err.message, "error"); return; }
   box.innerHTML = `<form class="card grid2" id="cvForm"><h4 class="span2">How many cavities will this mould have?</h4>
     <p class="note span2">Recommended by Stage C of the tool cost: <b>${c.recommended ?? "—"}</b> cavit${c.recommended === 1 ? "y" : "ies"}
@@ -1820,6 +1922,7 @@ async function machineFirst() {
 
 async function machineForm(thenDesign, m = null) {
   const box = $("mcBox");
+  window.PartTabs?.toActive(box);
   try { m = m || await api(`/api/parts/${part.id}/machine`); } catch (err) { status($("tdStatus"), err.message, "error"); return; }
   const sp = m.spec || {};
   box.innerHTML = `<form class="card grid2" id="mcForm"><h4 class="span2">Which machine will this tool run on in production?</h4>
@@ -1847,6 +1950,7 @@ async function machineForm(thenDesign, m = null) {
 
 async function machineCheck() {
   const box = $("mcBox");
+  window.PartTabs?.toActive(box);
   try {
     const r = await api(`/api/parts/${part.id}/machine-check`);
     const lab = Object.fromEntries(r.fields.map((f) => [f.key, f.label]));
@@ -1912,7 +2016,8 @@ async function toolDesignLoad() {
           </tbody></table></div></div>`;
     }).join("") + (r.tools.length > 1 ? `<p class="downloads"><a class="btn btn-primary dl-wait" href="/api/parts/${part.id}/tool-design.zip">⬇ Release pack of all ${r.tools.length} tools</a>
         <span class="note dl-status"></span></p>` : "")
-      + `<div id="pdBox" class="card"></div><div id="feBox" class="card"></div><div id="ddBox" class="card"></div><div id="rvBox" class="card"></div>`;
+      + `<div id="pdBox" class="card" data-tab="tool"></div><div id="feBox" class="card" data-tab="fea"></div><div id="ddBox" class="card"></div><div id="rvBox" class="card"></div>`;
+    window.PartTabs?.layout(false);
     // once every block of the panel has loaded, the server makes the drawing set and the release pack in the
     // background, so they are ready when clicked (it never slows the panel itself)
     const partId = part.id;
@@ -2186,7 +2291,7 @@ function loopBlock(p) {
   const name = (c) => l.flow.find((f) => f.code === c)?.name ?? c;
   return `<h3 class="block-title">Design loop</h3>
     <p>${l.flow.map((f) => `<span class="badge ${f.code === l.status ? "status" : ""}" title="${fmt(f.days, 1)} days">${esc(f.name)}</span>`).join(" → ")}</p>
-    ${simResultBox(p)}
+    <div data-tab="sim">${simResultBox(p)}</div>
     <form id="loopForm" class="card grid2">
       <label>Move to <select name="status">${l.next.map((c) => `<option value="${esc(c)}">${esc(name(c))}</option>`).join("")}${
         (l.back || []).filter((c) => !l.next.includes(c)).length ? `<optgroup label="Step back (comment needed)">${(l.back || []).filter((c) => !l.next.includes(c))
@@ -2201,7 +2306,7 @@ function loopBlock(p) {
         : e.action === "revision_added" ? `Revision <b>${esc(e.rev)}</b> ${esc(e.change_note || "")}` : "Created"}</td></tr>`).join("")}</tbody></table></div></details>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id === "fixForm") {
     e.preventDefault();
     const f = e.target.elements;
@@ -2232,7 +2337,7 @@ $("panelBody").addEventListener("submit", async (e) => {
 });
 
 // side-by-side compare of two revisions
-$("panelBody").addEventListener("change", (e) => {
+ROOT.addEventListener("change", (e) => {
   if (e.target.dataset.dims != null) {
     const prefix = e.target.dataset.dims;
     const shape = meta.insert_shapes.find((s) => s.code === e.target.value);
@@ -2362,11 +2467,11 @@ function flowResult(r) {
       ${r.video_file_id ? ` · <a class="link" href="/api/parts/${part.id}/sim-runs/${r.id}/video">▶ Video</a>` : ""}</p>`;
 }
 
-$("panelBody").addEventListener("toggle", (e) => {
+ROOT.addEventListener("toggle", (e) => {
   if (e.target.id === "flowBox" && e.target.open) loadRuns();
 }, true);
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id === "flowForm") {
     e.preventDefault();
     const f = e.target.elements;
@@ -2398,7 +2503,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "simVideo") {
     await runJob(`/api/parts/${part.id}/simulation/video-job`, $("simVideoJob"), (j) => {
       $("simVideoJob").innerHTML = `<p>Video ready: <a class="link" href="/api/parts/${part.id}/sim-runs/${j.run_id}/video">▶ open / download</a>
