@@ -1747,6 +1747,9 @@ def sheet_layout_file(part_id: int, kind: str) -> tuple[bytes, str]:
         return sheet_layout.blank_dxf(fp, d["part_code"]), "application/dxf"
     if kind == "strip.dxf":
         return sheet_layout.strip_dxf(fp, sl, d["part_code"]), "application/dxf"
+    if kind == "strip.stl":                     # stage 74: the strip in 3D for the viewer
+        from . import viewer
+        return viewer.strip_stl(fp, sl, res["features"]["t"]), "model/stl"
     return sheet_layout.pack_pdf(fp, sl, res, d, rev["rev"]), "application/pdf"
 
 
@@ -3621,7 +3624,16 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
             try:
                 drawn = bool(fp.get("drawn"))
                 if "draw" in die["ops"]:
-                    des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines)
+                    try:
+                        des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines)
+                    except tool_design.DesignError as exc:
+                        # an open part (L / U / channel) has no closed punch region: in a progressive or bending die the
+                        # "draw" is formed by the forming stations of the strip, so the die is designed that way
+                        if not (info.get("progressive") or "bend" in die["ops"]):
+                            raise
+                        des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
+                        des["notes"] = [f"Draw station: {exc} The part is open, so the draw depth is formed in the forming "
+                                        "stations of the strip (designed as bending / forming stations)."] + list(des.get("notes") or [])
                 elif drawn and die["ops"] in (["trim"], ["pierce"], ["trim", "pierce"]) and "trim" in die["ops"]:
                     des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines, trim=True)
                 elif die["ops"] == ["bend"] and tool_design.u_shape(fp):

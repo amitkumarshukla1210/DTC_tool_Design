@@ -8,6 +8,9 @@ window.PartExtra = (function () {
   const lakh = (v) => (v == null ? "—" : Math.abs(v) >= 1e5 ? `₹ ${num(v / 1e5, 2)} lakh` : inr(v));
   const when = (t) => String(t || "").slice(0, 16).replace("T", " ");
   let part = null, loaded = {}, hist = null, filt = "all";
+  // stage 74: a 3D / 2D output opens in the viewer (new window); "" when the file has no viewer
+  const view = (href, label) => { const name = String(href).split("?")[0]; const OP = window.OutputPacks;
+    return OP && OP.viewType(name) ? OP.viewUrl(href, name, label || name.split("/").pop()) : ""; };
 
   // the new tabs get their own blocks once per draw (layout puts them in their panes)
   function blocks(ps, p) {
@@ -117,7 +120,8 @@ window.PartExtra = (function () {
       <div class="of-groups">${o.groups.filter((g) => g.items.length).map((g) => `<section class="of-group"><h4>${esc(g.label)}</h4>
         ${g.items.map((it) => { const [c, w] = STATE[it.state] || ["", it.state];
           return `<div class="of-card ${c}"><div><b>${esc(it.label)}</b><div class="note">${esc(w)}${it.reason ? ` · ${esc(it.reason)}` : ""}</div></div><div class="of-btns">
-            ${it.link ? `<a class="btn btn-outline small" href="${esc(it.link)}" target="_blank" rel="noopener">Open</a>` : ""}
+            ${it.link && view(it.link) ? `<a class="btn btn-primary small" target="_blank" rel="noopener" href="${esc(view(it.link, it.label))}">🧊 View</a>` : ""}
+            ${it.link ? `<a class="btn btn-outline small" href="${esc(it.link)}" target="_blank" rel="noopener">${view(it.link) ? "⬇" : "Open"}</a>` : ""}
             ${it.pack_file ? `<a class="btn btn-outline small" href="${esc(it.pack_file)}">⬇ From pack</a>` : ""}
             ${it.tab ? `<button type="button" class="btn btn-outline small" data-ptab="${esc(it.tab)}">Go to tab</button>` : ""}</div></div>`; }).join("")}</section>`).join("")}</div>`;
     if (run) setTimeout(() => { if (document.getElementById("ofBox")) files(); }, 4000);

@@ -385,6 +385,11 @@ def developed_blank(shape: cq.Shape, volume_mm3: float, bbox_mm: dict, thickness
                    "flanges on both sides folded up in bending stages; corners notched (relief)")
         options.append(tray)
     valid = [o for o in options if o["yield_pct"] <= 100.5] or options   # a blank smaller than the flat part is impossible
+    for o in options:                    # shown as "not possible", never as a yield above 100 %
+        o["possible"] = o["yield_pct"] <= 100.5
+        if not o["possible"]:
+            o["note"] = (f"not possible: {o['length']:.1f} × {o['width']:.1f} mm is smaller than the flat part "
+                         f"({flat_area:,.0f} mm² needed) - the formed width is narrower than the developed width. " + o["note"])
     rect = options[0]
     if strip in valid:
         best = strip                     # the true developed blank of a part bent one way

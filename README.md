@@ -2300,6 +2300,23 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
 `/timeline`, `/timeline.xlsx`, `/timeline/compare?kind=rm_cost|tool_cost|part_cost&a=&b=`, `/outputs`. Old links
 `/part?id=…&tab=tool` still open the same sub-tab.
 
+## 3D / 2D viewer, progressive die with a draw station, blank yield (stage 74)
+
+- **Viewer in a new window** (`/viewer?src=…`): click **🧊 View** next to any STEP, STL or DXF file – part 3D (Input data),
+  strip layout 3D and 2D, blank 2D, tool assembly, tool / part drawings (DXF), and every 3D / DXF file of an output pack (part
+  page Output tab and the Output packs tables). 3D: rotate, move, zoom, top / front / iso, wireframe, size in mm. 2D: zoom and
+  move. A Download button is always there. STEP is turned into a 3D mesh and DXF into a drawing by the app; works offline.
+- **3D strip** `sheet-layout/strip.stl`: the strip (stations × pitch × width × thickness) with the pilot holes, the holes pierced
+  from station 1 and the blank cut out at the last station, from the strip layout.
+- **Every file opened is kept** under the part's Saved files (with its revision), as all part files are; the converted view is
+  kept too, so opening it again is instant, also after a restart.
+- **Progressive die with a draw station on an open part** (L / U / channel): the die design no longer fails ("encloses no punch
+  region"); the draw depth is formed in the forming stations of the strip and the design says so. The tool design, its 3D
+  viewer, drawings, release pack and FEA are made again for such parts.
+- **Material yield above 100 %**: a blank option smaller than the flat part (e.g. the rectangle keeping the formed width of an
+  L part) is shown as **not possible** with the reason, never as a yield above 100 %. The chosen blank was already a valid one,
+  so no cost changes.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

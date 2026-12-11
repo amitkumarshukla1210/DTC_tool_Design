@@ -16,6 +16,7 @@ from pathlib import Path
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from typing import Optional
 
@@ -1935,14 +1936,47 @@ def parts_sheet_layout(part_id: int):
 
 @app.get("/api/parts/{part_id}/sheet-layout/{kind}")
 def parts_sheet_layout_file(part_id: int, kind: str):
-    """kind: blank.dxf, strip.dxf or tool-pack.pdf."""
-    if kind not in ("blank.dxf", "strip.dxf", "tool-pack.pdf"):
+    """kind: blank.dxf, strip.dxf, strip.stl (3D strip, stage 74) or tool-pack.pdf."""
+    if kind not in ("blank.dxf", "strip.dxf", "strip.stl", "tool-pack.pdf"):
         raise HTTPException(404, "Unknown file.")
     try:
         content, media = register.sheet_layout_file(part_id, kind)
     except register.ToolNotApplicable as exc:
         raise HTTPException(400, str(exc)) from None
     return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{kind.split(".")[0]}_part_{part_id}.{kind.split(".")[1]}"'})
+
+
+# ---------- 3D / 2D viewer (stage 74): any STEP / STL / DXF output in a new window ----------
+
+@app.get("/viewer")
+def viewer_page():
+    return FileResponse(FRONTEND_DIR / "viewer.html")
+
+
+@app.post("/api/viewer/step-to-stl")
+async def viewer_step_to_stl(request: Request):
+    from . import viewer
+    data = await request.body()
+    if not data:
+        raise HTTPException(400, "No STEP file sent.")
+    try:
+        out = await run_in_threadpool(viewer.step_stl, data)
+    except viewer.ViewError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(out, media_type="model/stl")
+
+
+@app.post("/api/viewer/dxf-to-svg")
+async def viewer_dxf_to_svg(request: Request):
+    from . import viewer
+    data = await request.body()
+    if not data:
+        raise HTTPException(400, "No DXF file sent.")
+    try:
+        out = await run_in_threadpool(viewer.dxf_svg, data)
+    except viewer.ViewError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(out, media_type="image/svg+xml")
 
 
 _COMPARISON_KEPT: dict = {}     # stage 66b: the Excel and the PDF right after each other calculate all countries once
