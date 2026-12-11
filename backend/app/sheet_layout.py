@@ -102,7 +102,10 @@ def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None, co
                         "(Parameters → strip_max_width_mm): use multi-stage or a wider line.")
     out = {"best": best, "other": other, "problems": problems, "is_example": any(s["is_example"] for s in best["steps"])}
     if plan is not None:
-        out |= {"designed_operations": ops, "station_names": [s["name"] for s in plan["stations"]], "bend_groups": plan["groups"]}
+        from . import station_plan
+        out |= {"designed_operations": ops, "station_names": [s["name"] for s in plan["stations"]], "bend_groups": plan["groups"],
+                "bend_rows": [{"i": f["i"], "span_mm": round(f["span"][1] - f["span"][0], 2), "flange_mm": round(f["length_mm"], 2)}
+                              for f in station_plan.flanges(fp)]}
     return out
 
 

@@ -2371,15 +2371,24 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
   pilot hole (`pilot_ligament_t_factor`) or a notching-punch wall too thin (`notch_wall_t_factor`).
 - **Design review** now also checks: outline cut by notch + cut-off, every bend clamped by a pad. All example dies pass
   (bracket, small bracket, large channel, flat plate; stage dies).
-- **Design drives the cost**: the strip layout uses the designed station count (`stations = designed operations + idle`), so the
-  tool cost follows the die that is drawn. Effect on the example parts (Galvanised steel GI, recalculated):
+- **Design drives the cost**: the strip layout uses the designed station count (`stations = designed operations + idle`), and
+  the bending BOM is the wipe die as drawn (Mould & die database → BOM elements, EXAMPLE):
+  - new rows **Die plate (forming)** (4140), **Forming die steel** (D2, one per bend), **Pressure pad (wipe)** (one per bend);
+  - **Bending punch** = the wiping punch: one per bend, weight = bend-line length × `wiper_w_mm` × (punch length + flange);
+  - **Bending die (V-block)** quantity 0 (give it a quantity to cost a V-block instead), **Pressure pad** for draw dies only,
+    **Stripper plate** also in bending dies;
+  - new rule variables `die_bends`, `die_bend_len`, `flange_len` (from the bend lines of the flat pattern, per bend group), and
+    every Design rule can be used in a BOM rule.
+  Shipped rows change only if you never edited them. Effect on the example parts (Galvanised steel GI, recalculated):
 
-  | Part, progressive die | Before | Now |
+  | Part | Before | Now |
   |---|---|---|
-  | example bracket (1 bend, 6 holes) | 4 stations, ₹2.32 lakh | 5 stations, ₹2.41 lakh (+₹9,361) |
-  | small bracket (1 bend, no holes) | 3 stations, ₹1.47 lakh | 5 stations, ₹1.90 lakh (+₹42,066) |
-  | large channel (2 bends) | 4 stations, ₹65.3 lakh | 5 stations, ₹70.2 lakh (+₹4.87 lakh) |
-  | flat plate with hole / every stage die set | - | no change |
+  | example bracket, progressive (1 bend, 6 holes) | 4 stations, ₹2.32 lakh | 5 stations, ₹2.40 lakh (+₹7,711) |
+  | small bracket, progressive (1 bend, no holes) | 3 stations, ₹1.47 lakh | 5 stations, ₹1.87 lakh (+₹39,283) |
+  | large channel, progressive (2 bends) | 4 stations, ₹65.3 lakh | 5 stations, ₹71.4 lakh (+₹6.06 lakh) |
+  | example bracket, stage bending die | ₹1,63,813 | ₹1,62,807 (−₹1,006) |
+  | large channel, stage bending die | ₹20.25 lakh | ₹20.67 lakh (+₹42,089) |
+  | flat plate with hole / blanking and piercing dies | - | no change |
 
   Stored tool costs stay as they are until you recalculate.
 - New Design rules (EXAMPLE): `tab_w_min_mm` 4, `tab_w_t_factor` 2, `pilot_ligament_t_factor` 0.75, `notch_wall_t_factor` 1,

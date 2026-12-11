@@ -594,7 +594,8 @@ def _check(clean: dict) -> None:
         if r["parameter"] in reserved:
             raise MouldDbError(f"Process time parameters row {i}: '{r['parameter']}' is already a rule variable.")
     env = formula.SAMPLE | {r["parameter"]: 1.0 for r in clean["time_parameters"]} \
-        | {r["parameter"]: 1.0 for r in clean["sizing_rules"]} | {f"op_{r['code']}": 1.0 for r in clean["sheet_operations"]}
+        | {r["parameter"]: 1.0 for r in clean["sizing_rules"]} | {f"op_{r['code']}": 1.0 for r in clean["sheet_operations"]} \
+        | {r["parameter"]: 1.0 for r in clean.get("design_rules", []) if r.get("parameter", "").isidentifier()}
     for i, r in enumerate(clean["bom_elements"], start=2):
         where = f"BOM elements row {i}"
         if r["material_code"] and r["material_code"] not in materials:

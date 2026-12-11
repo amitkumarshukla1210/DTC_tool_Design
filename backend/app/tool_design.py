@@ -256,7 +256,7 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
                 k["bp"].opening(_move(c_, DL / 2, DW / 2), f"Channel for the formed flange (bend {i + 1})")
                 if lift + gap > deep:
                     k["bshoe"].opening(_move(c_, SL / 2, SW / 2), f"Channel for the formed flange (bend {i + 1})")
-        sm, sh = _mat(rules, _line(k["lines"], "Bending die", "Die plate"), k["die_mat"])
+        sm, sh = _mat(rules, _line(k["lines"], "Forming die steel", "Bending die", "Die plate"), k["die_mat"])
         sp_ = Polygon(steel)
         x0, y0 = sp_.bounds[0], sp_.bounds[1]
         blk = _prism(_move(steel, -x0, -y0), 0, k["DH"])
