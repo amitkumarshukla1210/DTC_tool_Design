@@ -298,6 +298,39 @@ def mould_facts(tool: dict, geometry: dict, wall_mm: float, hot_runner: bool) ->
 
 # ---------- sheet metal: the strip of the tool ----------
 
+def _strip_env(rules, params, tv, feed_len, across, lv, wv, progressive, ops, part_area):
+    """The Strip rules for one feed direction (stage dies: no carrier)."""
+    env = {k: float(v) for k, v in params.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    env |= {"t": tv, "feed_len": feed_len, "across_w": across, "part_area": part_area, "operation_count": ops,
+            "blank_l": lv, "blank_w": wv}
+    if not progressive:
+        env["carrier_mm"] = 0.0
+    for r in rules:
+        try:
+            env[r["name"]] = float(formula.evaluate(r["formula"], env))
+        except (formula.FormulaError, ArithmeticError, ValueError):
+            env[r["name"]] = 0.0
+    return env
+
+
+def strip_plan(blank_l: float, blank_w: float, t: float, progressive: bool, net_area: float, ops: int = 1) -> dict:
+    """Stage 74: the strip per part exactly as the RM cost works it out (strip() below, same rules and feed choice), untraced,
+    for the Blank table: pitch, strip width, area per part and material yield = part net area / strip area
+    (= net weight / gross weight of the RM cost)."""
+    rules = sorted(mould_db.tables()["strip_rules"], key=lambda r: r["step"])
+    params = master_data.parameters("sheet_metal")
+    a, b = (_strip_env(rules, params, t, x, y, blank_l, blank_w, progressive, ops, net_area)
+            for x, y in ((blank_l, blank_w), (blank_w, blank_l)))
+    along = a["pitch_mm"] * a["strip_width_mm"] <= b["pitch_mm"] * b["strip_width_mm"]
+    e = a if along else b
+    area = e["pitch_mm"] * e["strip_width_mm"]
+    return {"progressive": progressive, "feed": "blank length along the feed" if along else "blank width along the feed (turned 90°)",
+            "pitch_mm": round(e["pitch_mm"], 2), "strip_width_mm": round(e["strip_width_mm"], 2), "area_mm2": round(area, 1),
+            "bridge_mm": round(e.get("bridge_mm", 0), 2), "edge_mm": round(e.get("edge_mm", 0), 2),
+            "carrier_mm": round(e.get("carrier_mm", 0), 2), "net_area_mm2": round(net_area, 1),
+            "material_yield_pct": round(100 * net_area / area, 1) if area > 0 else None}
+
+
 def strip(t, thickness: str, blank_l: str, blank_w: str, progressive: bool, ops: int = 1) -> dict:
     """Trace the strip of the die from the blank (node ids) with the Strip rules; both feed directions are tried, the one
     with the smaller strip area per part wins. Returns {"strip_pitch_mm": node, "strip_width_mm": node, "feed": ...}."""
@@ -305,20 +338,7 @@ def strip(t, thickness: str, blank_l: str, blank_w: str, progressive: bool, ops:
     params = master_data.parameters("sheet_metal")
     tv, lv, wv = (t.value(x) for x in (thickness, blank_l, blank_w))
 
-    def env_of(feed_len, across):
-        env = {k: float(v) for k, v in params.items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
-        env |= {"t": tv, "feed_len": feed_len, "across_w": across, "part_area": lv * wv, "operation_count": ops,
-                "blank_l": lv, "blank_w": wv}
-        if not progressive:
-            env["carrier_mm"] = 0.0
-        for r in rules:
-            try:
-                env[r["name"]] = float(formula.evaluate(r["formula"], env))
-            except (formula.FormulaError, ArithmeticError, ValueError):
-                env[r["name"]] = 0.0
-        return env
-
-    a, b = env_of(lv, wv), env_of(wv, lv)
+    a, b = (_strip_env(rules, params, tv, x, y, lv, wv, progressive, ops, lv * wv) for x, y in ((lv, wv), (wv, lv)))
     along_length = a["pitch_mm"] * a["strip_width_mm"] <= b["pitch_mm"] * b["strip_width_mm"]
     t.add_derived("strip:feed_len", "Blank size along the feed", lv if along_length else wv, "mm",
                   "both ways tried (blank length or width along the feed); the smaller strip area per part (pitch × strip width) wins",
