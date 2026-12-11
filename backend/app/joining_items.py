@@ -22,7 +22,22 @@ ASSEMBLY_ITEMS = {
     "joining_cost": "Σ station cost of the line: (MHR + operators × labour rate) × stations in parallel × line cycle (or station "
                     "time) ÷ 3600",
     "consumables_cost": "Σ consumables of the joints: wire, gas, filler, electrodes, adhesive, labels",
-    "fixture_cost": "Weld / assembly fixtures: typed on the assembly (stage 72b adds the fixture rules); 0 when none",
+    "fixture_cost": "Weld / assembly fixtures: Σ station fixtures (fixture rules, stage 72b), or the fixture cost typed on the assembly",
     "lifetime_volume": "Annual volume × programme years (assemblies over the fixture's programme)",
     "total_weight_kg": "Assembly weight = Σ child weight × quantity (kg)",
+}
+
+# Values of one station fixture design (stage 72b) the fixture formulas can use (source "fixture").
+FIXTURE_ITEMS = {
+    "parts_l_mm": "Length (X) of the outline of the parts held at the station (3D of the assembly), mm",
+    "parts_w_mm": "Width (Y) of the outline of the parts held at the station, mm",
+    "parts": "Part instances held at the station",
+    "pads": "Rest pads of the fixture design (BOM)",
+    "locators": "Locators of the fixture design (BOM)",
+    "clamps": "Clamps of the fixture design (BOM)",
+    "is_robotic": "1 if a process of the station is robotic, else 0",
+    "copies": "Fixture copies: stations running in parallel (station time over the takt time)",
+    "pad_price": "Rest pad price (Mould & die database → Standard parts, element Fixture rest pad)",
+    "locator_price": "Locator price (Standard parts, element Fixture locator)",
+    "clamp_price": "Clamp price (Standard parts, element Fixture clamp; Fixture clamp (pneumatic) on robotic stations)",
 }

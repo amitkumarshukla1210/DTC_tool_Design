@@ -25,7 +25,7 @@ from . import master_data, rates, register, register_setup
 from . import projects_db as db
 from .table_set import HEADER_FILL
 
-KINDS = ("tool", "machine", "other")
+KINDS = ("tool", "machine", "fixture", "other")
 
 
 def _fx(cur: str, as_of: str) -> float:
@@ -245,6 +245,21 @@ def delete_item(item_id: int) -> dict:
     return {"deleted": item_id}
 
 
+def fixture_lines(p: dict) -> list[dict]:
+    """CAPEX lines of the fixtures of one costed assembly: one per station (fixture rules), or one for a typed fixture cost."""
+    tr = (p.get("piece") or {}).get("trace") or {}
+    a = tr.get("assembly") or {}
+    if not p.get("is_assembly") or "fixtures" not in a:
+        return []
+    k = tr["value_inr"] / tr["value"] if tr.get("value") else 1.0
+    if a.get("fixture_typed"):
+        return [{"key": f"fixture:{p['id']}", "amount_inr": (a.get("fixture_cost") or 0) * k,
+                 "description": f"Weld / assembly fixtures for {p['part_code']} {p['name']} (typed)"}] if a.get("fixture_cost") else []
+    return [{"key": f"fixture:{p['id']}:{f['no']}", "amount_inr": f["inr"],
+             "description": f"Fixture station {f['no']} ({f['layout']['machine_id']}) for {p['part_code']} {p['name']}"
+                            + (f" × {f['copies']:g}" if f["copies"] > 1 else "")} for f in a["fixtures"]]
+
+
 def build_plan(project_id: int) -> dict:
     """Lines for the costed tools and machines; existing lines keep supplier, dates and payments, only the amount is refreshed."""
     parts = _part_costs(project_id)
@@ -254,6 +269,10 @@ def build_plan(project_id: int) -> dict:
             tool_country = ((p.get("piece") or {}).get("trace", {}).get("tool_summary") and p["tool_country"]) or p["tool_country"] or p["country"]
             wanted[f"tool:{p['id']}"] = {"kind": "tool", "description": f"Tool / mould for {p['part_code']} {p['name']}", "part_id": p["id"],
                                          "country": (tool_country or register_setup.settings()["default_country"]).upper(), "amount_inr": p["tool_capex_inr"]}
+    for p in parts.values():                # stage 72b: weld / assembly fixtures of each costed assembly, a line per station
+        for f in fixture_lines(p):
+            wanted[f["key"]] = {"kind": "fixture", "description": f["description"], "part_id": p["id"],
+                                "country": (p["country"] or register_setup.settings()["default_country"]).upper(), "amount_inr": f["amount_inr"]}
     for m in machine_need(parts)["rows"]:
         if m["capex_inr"] is not None:
             wanted[f"machine:{m['machine_id']}"] = {"kind": "machine", "description": f"{m['machines']} × {m['machine_id']}", "country": m["country"],
@@ -287,13 +306,15 @@ def view(project_id: int) -> dict:
     keep = None
     if sv["limited"]:                       # CAPEX plan: tool lines of the user's parts, machine lines of the machines they need
         need = {m["machine_id"] for m in machines["rows"]}
-        keep = lambda i: (i["kind"] == "tool" and i.get("part_id") in parts) \
-            or (i["kind"] == "machine" and str(i.get("source_key") or "").removeprefix("machine:") in need) or i["kind"] not in ("tool", "machine")
+        keep = lambda i: (i["kind"] in ("tool", "fixture") and i.get("part_id") in parts) \
+            or (i["kind"] == "machine" and str(i.get("source_key") or "").removeprefix("machine:") in need) \
+            or i["kind"] not in ("tool", "machine", "fixture")
     pl = plan(project, keep)
     tool_capex = sum(p["tool_capex_inr"] for p in parts.values() if p["tool_capex_inr"] is not None and not p["is_assembly"]) \
         if any(p["tool_capex_inr"] is not None for p in parts.values()) else None
     other = sum(i["amount_inr"] for i in pl["items"] if i["kind"] == "other")
-    capex = {"tool_inr": tool_capex, "machine_inr": machines["capex_inr"], "other_inr": other or None}
+    fixtures = sum(f["amount_inr"] for p in parts.values() for f in fixture_lines(p))
+    capex = {"tool_inr": tool_capex, "machine_inr": machines["capex_inr"], "fixture_inr": fixtures or None, "other_inr": other or None}
     capex["total_inr"] = sum(v for v in capex.values() if v) or None
     budget = project["capex_budget_inr"]
     capex |= {"budget_inr": budget, "left_inr": budget - capex["total_inr"] if budget and capex["total_inr"] is not None else None,
@@ -346,7 +367,8 @@ def to_excel(project_id: int) -> bytes:
         ("Summary", ["Item", "Value"], [["Project", f"{p['code']} · {p['name']}"]] + ([["Covers", v["scope"]["note"]]] if v["scope"]["limited"] else [])
          + [["Customer", p["customer"]], ["SOP date", p.get("sop_date") or ""],
                                           ["CAPEX budget (INR)", cap["budget_inr"]], ["Tool & mould CAPEX (INR)", cap["tool_inr"]],
-                                          ["Machine CAPEX (INR)", cap["machine_inr"]], ["Other CAPEX (INR)", cap["other_inr"]],
+                                          ["Machine CAPEX (INR)", cap["machine_inr"]], ["Fixture CAPEX (INR)", cap["fixture_inr"]],
+                                          ["Other CAPEX (INR)", cap["other_inr"]],
                                           ["Total CAPEX (INR)", cap["total_inr"]], ["Budget left (INR)", cap["left_inr"]],
                                           ["Open corrections", len(v["corrections"])],
                                           ["Example values", "yes: not for negotiation" if v["is_example"] else "no"]]),
@@ -405,8 +427,8 @@ def to_pdf(project_id: int) -> bytes:
               _table([["Variant", "Target", "BOM cost", "Difference", "%", "State", "Parts without cost"]] +
                      [[x["code"], f(x["target_inr"], 2), f(x["bom_cost_inr"], 2), f(x["delta_inr"], 2), f(x["delta_pct"], 1), x["state"], x["parts_missing"]] for x in v["variants"]], theme),
               Paragraph("CAPEX (INR)", h2),
-              _table([["Budget", "Tools & moulds", "Machines", "Other", "Total", "Left", ""],
-                      [f(cap["budget_inr"]), f(cap["tool_inr"]), f(cap["machine_inr"]), f(cap["other_inr"]), f(cap["total_inr"]), f(cap["left_inr"]),
+              _table([["Budget", "Tools & moulds", "Machines", "Fixtures", "Other", "Total", "Left", ""],
+                      [f(cap["budget_inr"]), f(cap["tool_inr"]), f(cap["machine_inr"]), f(cap["fixture_inr"]), f(cap["other_inr"]), f(cap["total_inr"]), f(cap["left_inr"]),
                        "OVER BUDGET" if cap["over_budget"] else ""]], theme),
               Paragraph("Machines needed", h2),
               _table([["Machine", "Hours/yr", "Per machine", "Machines", "Utilisation %", "CAPEX"]] +

@@ -102,7 +102,8 @@ def build(which: str) -> dict:
     full = register.get_project(pid)
     var = next((v for v in full["variants"] if v["code"] == ex["variant"][0]), None)
     if var is None:
-        var = register.create_variant(pid, {"code": ex["variant"][0], "name": ex["variant"][1], "annual_volume": ex["variant"][2]})
+        full = register.create_variant(pid, {"code": ex["variant"][0], "name": ex["variant"][1], "annual_volume": ex["variant"][2]})
+        var = next(v for v in full["variants"] if v["code"] == ex["variant"][0])      # create_variant returns the project
     data = (SAMPLES / ex["file"]).read_bytes()
     m = register.import_preview(data, ex["file"])
     items = {}
