@@ -731,8 +731,8 @@ function renderPart() {
         || '<tr><td colspan="3" class="empty">Not in any BOM yet.</td></tr>'}</tbody></table></div>
     ${p.children.length ? `<h3 class="block-title">Contains</h3><div class="table-wrap"><table class="cost-table"><thead><tr><th>Variant</th><th>Part</th><th class="num">Qty</th></tr></thead><tbody>
       ${p.children.map((c) => `<tr class="clickable" data-open="${c.id}"><td>${esc(c.variant)}</td><td>${esc(c.part_code)} · ${esc(c.name)}</td><td class="calc num">${fmt(c.quantity, 2)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-
-    <h3 class="block-title">History</h3>
+</div>
+    <div class="card" data-tab="history" id="ppChangeLog"><h3 class="block-title" style="margin-top:0">Change log <span class="note">(who changed which field, and why)</span></h3>
     <div class="table-wrap"><table class="cost-table"><thead><tr><th>When</th><th>Who</th><th>What</th><th>Details</th></tr></thead><tbody>
       ${p.history.map((h) => `<tr><td>${esc(h.at.slice(0, 16).replace("T", " "))}</td><td>${esc(h.user)}</td><td>${esc(h.action.replace("_", " "))}</td>
         <td>${historyText(h.detail)}</td></tr>`).join("")}</tbody></table></div></div>`;
@@ -1603,7 +1603,7 @@ function bomEditor(p, tr) {
         ${Object.keys(own).length ? '<button type="button" class="btn btn-outline small" data-bomreset title="Back to the suggestion">Reset</button>' : ""}
         <label class="check small" title="Use this grade and make for this element on every new tool (master data)"><input type="checkbox" data-bf="as_default" /> my default</label></td></tr>`;
   }).join("");
-  return `<details class="card add-insert tool-bom-table"><summary class="btn btn-outline small">Tool BOM table (grade, make, standard part, price) · optional</summary>
+  return `<details class="card add-insert tool-bom-table" data-tab="bom"><summary class="btn btn-outline small">Tool BOM table (grade, make, standard part, price) · optional</summary>
     <p class="note">You normally do not need this table: click a value in the cost build-up and change the grade, price or base in the
       <b>traceability</b> window. Here every BOM line can be changed at once: suggested grade from Grade rules (or learned from your
       earlier parts), make from master data; Save recalculates the tool cost and remembers your choice for the next parts.

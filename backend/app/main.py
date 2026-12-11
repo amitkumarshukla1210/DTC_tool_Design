@@ -1429,6 +1429,60 @@ async def part_joints_excel(part_id: int, file: UploadFile = File(...)):
         raise HTTPException(400, str(exc)) from None
 
 
+# ---------- part page: Tool BOM, History, Output (roadmap stage 73) ----------
+
+def _page(fn):
+    from . import part_pages
+    try:
+        return fn()
+    except (part_pages.PageError, register.RegisterError) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/tool-bom")
+def part_tool_bom(part_id: int):
+    """Tool parts of the 3D tool design and the tool cost BOM (assemblies: the fixture BOM of each station)."""
+    from . import part_pages
+    return _page(lambda: part_pages.tool_bom(part_id))
+
+
+@app.get("/api/parts/{part_id}/tool-bom.{kind}")
+def part_tool_bom_file(part_id: int, kind: str):
+    from . import part_pages
+    if kind not in ("xlsx", "pdf"):
+        raise HTTPException(404, "xlsx or pdf")
+    data, name = _page(lambda: (part_pages.tool_bom_xlsx if kind == "xlsx" else part_pages.tool_bom_pdf)(part_id))
+    media = "application/pdf" if kind == "pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/parts/{part_id}/timeline")
+def part_timeline(part_id: int):
+    """Everything that happened to the part, newest first: revisions, cost versions (old → new INR), changes, output packs."""
+    from . import part_pages
+    return _page(lambda: part_pages.timeline(part_id))
+
+
+@app.get("/api/parts/{part_id}/timeline.xlsx")
+def part_timeline_xlsx(part_id: int):
+    from . import part_pages
+    return _xlsx(*_page(lambda: part_pages.timeline_xlsx(part_id)))
+
+
+@app.get("/api/parts/{part_id}/timeline/compare")
+def part_timeline_compare(part_id: int, kind: str, a: int, b: int):
+    """Two stored cost versions (rm_cost, tool_cost, part_cost) line by line, and the rates that changed."""
+    from . import part_pages
+    return _page(lambda: part_pages.compare(part_id, kind, a, b))
+
+
+@app.get("/api/parts/{part_id}/outputs")
+def part_outputs(part_id: int):
+    """Every output of the part's process, grouped, with its live link and its state in the latest output pack."""
+    from . import part_pages
+    return _page(lambda: part_pages.outputs(part_id))
+
+
 # ---------- weld / assembly fixtures (roadmap stage 72b) ----------
 
 @app.get("/api/parts/{part_id}/fixtures")

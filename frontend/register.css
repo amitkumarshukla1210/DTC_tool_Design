@@ -201,6 +201,30 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
   font-size: 14px; font-weight: 700; color: var(--ink-soft); cursor: pointer; white-space: nowrap; border-radius: 6px 6px 0 0; }
 .pp-tab:hover { color: var(--brand-dark); background: var(--blue-soft); }
 .pp-tab.on { color: var(--brand-dark); border-bottom-color: var(--brand); background: var(--white); }
+/* stage 73: second row of the part page tabs; Tool BOM, Output cards, History */
+.pp-sub { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 0; }
+.pp-sub[hidden] { display: none; }
+.pp-subtab { background: var(--white); border: 1px solid var(--grey-border); border-radius: 16px; padding: 5px 12px; font: inherit; font-size: 13px;
+  font-weight: 600; color: var(--ink-soft); cursor: pointer; }
+.pp-subtab:hover { border-color: var(--brand); }
+.pp-subtab.on { background: var(--brand); border-color: var(--brand); color: var(--white); }
+.pp-subtab.on .note { color: inherit; }
+.px-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.px-head > div { display: flex; flex-wrap: wrap; gap: 6px; }
+#tbCost input { width: 100%; min-width: 90px; padding: 3px 6px; }
+.badge-typed { background: #fff3d6; color: #7a5200; }
+.of-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.of-group h4 { margin: 0 0 6px; }
+.of-card { display: flex; gap: 8px; justify-content: space-between; align-items: center; border: 1px solid var(--grey-border);
+  border-left: 4px solid var(--grey-border); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; background: var(--white); }
+.of-card.ok { border-left-color: #2e8b57; background: #f1faf4; }
+.of-card.na { opacity: .7; background: var(--grey-light); }
+.of-card.bad { border-left-color: #c0392b; }
+.of-btns .btn { white-space: nowrap; }
+.of-btns { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.hi-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.hi-cmp { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#hiTable td.up { color: #c0392b; } #hiTable td.down { color: #2e8b57; }
 .part-page .pp-body { padding: 18px 0 40px; }
 .pp-pane > .card, .pp-pane > div > .card { margin-bottom: 14px; }
 .pp-pane .block-title:first-child { margin-top: 4px; }

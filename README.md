@@ -2282,6 +2282,24 @@ EXAMPLE values shipped (replace with your fixture maker's numbers): 19 Parameter
 pneumatic clamp ₹9,500, locating pin ₹650, rest pad ₹450). Effect on the examples: DC motor ₹484.28 → ₹485.28 per motor
 (fixtures ≈ ₹19.7 lakh over 25 lakh motors); couch ₹8,550.55 → ₹8,592.02 (fixtures ≈ ₹8.3 lakh over 25,000 couches).
 
+## Part page: 5 tabs, Tool BOM, Output files and History (stage 73)
+
+The main menu is now **Dashboard · Import · Parts · Output packs · Harness & PCB · Estimate · Rates · Master data · Help · Admin**.
+Click a row in Parts: the part opens on its own page with five tabs.
+
+| Tab | What it shows |
+|---|---|
+| **Input data** | 3D file, material, volume, revisions (as before) |
+| **Tool & mould parts** | second row: Tool design · Strip layout · Simulation · FEA · Tool / mould cost · Gross weight (only those of the part's process); for an assembly Joints · Line balancing · Fixtures |
+| **Tool BOM** | the full tool bill of material in one place: **Cost BOM** (name, type, qty, grade, weight each, make, standard-part code, price each, total, source *calculated / typed*, EXAMPLE flag) and **Design BOM** (every part of the 3D tool design: name, grade, size L×W×H, qty, hardness, make / standard code). Grade, make and price each are edited in place: Save keeps them as *typed*, the tool cost is calculated again (new version) and History records it. Excel and PDF downloads. For an assembly: the fixture BOM of each station |
+| **Output** | Files: every output of the part's process grouped as in the Output pack (tool design pack, 2D, 3D, simulation, costing…), green = ready in the latest pack, grey = not possible with the reason; Open makes the file now; **Make output pack** at the top. Part costing and Output pack sub-tabs as before |
+| **History** | one timeline, newest first: 3D revisions, RM / tool / part cost versions with the ₹ and % change, every change in the change log, output packs; filter by type; **Compare two cost versions** line by line with the rates that changed; Excel download |
+
+No rate or value is new: the Tool BOM is the stored tool cost trace (master data grades, makes, standard parts) and the design
+summary; History reads the stored versions and the change log. `GET /api/parts/{id}/tool-bom`, `/tool-bom.xlsx|pdf`,
+`/timeline`, `/timeline.xlsx`, `/timeline/compare?kind=rm_cost|tool_cost|part_cost&a=&b=`, `/outputs`. Old links
+`/part?id=…&tab=tool` still open the same sub-tab.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
