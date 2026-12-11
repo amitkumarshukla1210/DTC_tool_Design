@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Viewer · Design to Cost</title>
+  <link rel="icon" type="image/png" href="/theme/logo.png" />
+  <style>
+    html, body { margin: 0; height: 100%; font-family: Inter, "Segoe UI", Arial, sans-serif; color: #0e1a2c; background: #eef1f5; overflow: hidden; }
+    #bar { position: absolute; inset: 0 0 auto 0; min-height: 46px; box-sizing: border-box; padding: 8px 14px; background: #0e1a2c; color: #fff;
+      display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+    #bar b { font-size: 15px; margin-right: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60vw; }
+    #bar button, #bar a { background: #fff; color: #0e1a2c; border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer; font-size: 12.5px;
+      text-decoration: none; font-weight: 600; }
+    #bar label { font-size: 12.5px; display: flex; gap: 5px; align-items: center; }
+    #stage { position: absolute; top: 46px; left: 0; right: 0; bottom: 0; }
+    canvas, #svgBox, iframe { width: 100%; height: 100%; display: block; border: 0; }
+    canvas { cursor: grab; } #svgBox { overflow: hidden; background: #fff; cursor: grab; }
+    #svgBox svg { transform-origin: 0 0; }
+    #msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #fff; padding: 16px 20px; border-radius: 8px;
+      box-shadow: 0 6px 24px rgba(14, 26, 44, .15); max-width: 520px; font-size: 14px; }
+    [hidden] { display: none !important; }
+    #hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: #5b6878; background: rgba(255,255,255,.8); padding: 3px 8px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <div id="bar"><b id="title">Viewer</b>
+    <label class="v3"><input type="checkbox" id="edges" /> Wireframe</label>
+    <button type="button" id="fit">Fit</button>
+    <button type="button" class="v3" id="top">Top</button><button type="button" class="v3" id="front">Front</button><button type="button" class="v3" id="iso">Iso</button>
+    <a id="dl" href="#" download>⬇ Download</a></div>
+  <div id="stage"></div>
+  <div id="msg">Opening the file…</div>
+  <div id="hint"></div>
+<script>
+// Viewer (stage 74): /viewer?src=<same-site file>&type=step|stl|dxf|pdf&name=<label>. STEP is turned into STL by the app,
+// DXF into SVG; the source file is fetched through the normal link, so the app keeps it under the part's Saved files.
+(async function () {
+  const q = new URLSearchParams(location.search);
+  const src = q.get("src") || "";
+  const $ = (id) => document.getElementById(id);
+  const msg = (t) => { $("msg").hidden = !t; $("msg").textContent = t || ""; };
+  if (!src.startsWith("/")) { msg("No file to show."); return; }
+  const type = (q.get("type") || src.split("?")[0].split(".").pop() || "").toLowerCase().replace("stp", "step");
+  const name = q.get("name") || src.split("?")[0].split("/").pop();
+  $("title").textContent = name; document.title = `${name} · Viewer · Design to Cost`;
+  $("dl").href = src;
+  document.querySelectorAll(".v3").forEach((e) => { e.hidden = !["step", "stl"].includes(type); });
+  async function fetchBytes(url, opts) {
+    const r = await fetch(url, opts);
+    if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch (e) {} throw new Error(d); }
+    return r.arrayBuffer();
+  }
+  try {
+    const raw = await fetchBytes(src);
+    if (type === "pdf") {
+      const f = document.createElement("iframe"); f.src = URL.createObjectURL(new Blob([raw], { type: "application/pdf" }));
+      $("stage").appendChild(f); msg(""); return;
+    }
+    if (type === "dxf") {
+      msg("Drawing the DXF…");
+      const svg = new TextDecoder().decode(await fetchBytes("/api/viewer/dxf-to-svg", { method: "POST", body: raw }));
+      show2d(svg); msg(""); return;
+    }
+    if (type === "html") { location.replace(src); return; }
+    let stl = raw;
+    if (type === "step") { msg("Turning the STEP file into a 3D view… (a large tool can take a minute)"); stl = await fetchBytes("/api/viewer/step-to-stl", { method: "POST", body: raw }); }
+    else if (type !== "stl") { msg(`This file type (${type}) has no viewer: use Download.`); return; }
+    show3d(parseStl(stl)); msg("");
+  } catch (err) { msg(err.message || String(err)); }
+
+  // ---------- 2D: SVG with wheel zoom and drag pan ----------
+  function show2d(svgText) {
+    const box = document.createElement("div"); box.id = "svgBox"; box.innerHTML = svgText; $("stage").appendChild(box);
+    const svg = box.querySelector("svg"); if (!svg) throw new Error("The drawing is empty.");
+    let s = 1, x = 0, y = 0;
+    const vb = svg.viewBox.baseVal, ar = vb && vb.width ? vb.width / vb.height : 1.4;
+    function fit() { const W = box.clientWidth, H = box.clientHeight; const w = Math.min(W, H * ar); svg.setAttribute("width", w); svg.setAttribute("height", w / ar);
+      s = 1; x = (W - w) / 2; y = (H - w / ar) / 2; apply(); }
+    const apply = () => { svg.style.transform = `translate(${x}px, ${y}px) scale(${s})`; };
+    box.addEventListener("wheel", (e) => { e.preventDefault(); const k = e.deltaY < 0 ? 1.15 : 1 / 1.15; const r = box.getBoundingClientRect();
+      const mx = e.clientX - r.left, my = e.clientY - r.top; x = mx - (mx - x) * k; y = my - (my - y) * k; s *= k; apply(); }, { passive: false });
+    let drag = null;
+    box.addEventListener("pointerdown", (e) => { drag = [e.clientX - x, e.clientY - y]; box.setPointerCapture(e.pointerId); });
+    box.addEventListener("pointermove", (e) => { if (drag) { x = e.clientX - drag[0]; y = e.clientY - drag[1]; apply(); } });
+    box.addEventListener("pointerup", () => { drag = null; });
+    $("fit").onclick = fit; addEventListener("resize", fit); fit();
+    $("hint").textContent = "Wheel to zoom, drag to move.";
+  }
+
+  // ---------- 3D: STL (binary or text) in WebGL ----------
+  function parseStl(buf) {
+    const dv = new DataView(buf);
+    const n = buf.byteLength >= 84 ? dv.getUint32(80, true) : 0;
+    if (n && 84 + n * 50 === buf.byteLength) {
+      const p = new Float32Array(n * 9);
+      for (let i = 0; i < n; i++) for (let j = 0; j < 9; j++) p[i * 9 + j] = dv.getFloat32(84 + i * 50 + 12 + j * 4, true);
+      return p;
+    }
+    const txt = new TextDecoder().decode(buf), out = [];
+    for (const m of txt.matchAll(/vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/g)) out.push(+m[1], +m[2], +m[3]);
+    if (!out.length) throw new Error("The 3D file is empty.");
+    return new Float32Array(out);
+  }
+  function show3d(pos) {
+    const cv = document.createElement("canvas"); $("stage").appendChild(cv);
+    const gl = cv.getContext("webgl", { antialias: true });
+    if (!gl) throw new Error("This browser has no WebGL: use Download and open the file in a CAD viewer.");
+    const nor = new Float32Array(pos.length), lo = [1e30, 1e30, 1e30], hi = [-1e30, -1e30, -1e30];
+    for (let i = 0; i < pos.length; i += 9) {
+      const u = [pos[i + 3] - pos[i], pos[i + 4] - pos[i + 1], pos[i + 5] - pos[i + 2]], w = [pos[i + 6] - pos[i], pos[i + 7] - pos[i + 1], pos[i + 8] - pos[i + 2]];
+      const nn = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) { nor[i + k * 3 + d] = nn[d]; lo[d] = Math.min(lo[d], pos[i + k * 3 + d]); hi[d] = Math.max(hi[d], pos[i + k * 3 + d]); }
+    }
+    const ctr = lo.map((v, d) => (v + hi[d]) / 2), size = Math.hypot(...hi.map((v, d) => v - lo[d])) || 1;   // fit by the diagonal: the whole part shows in any view
+    const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 m; uniform mat3 r; varying float l;
+      void main(){ gl_Position = m * vec4(p, 1.0); vec3 nn = normalize(r * n); l = 0.3 + 0.7 * abs(dot(nn, normalize(vec3(0.35, 0.45, 0.82)))); }`;
+    const FS = `precision mediump float; varying float l; uniform vec3 c; void main(){ gl_FragColor = vec4(c * l, 1.0); }`;
+    const sh = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o); return o; };
+    const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
+    const buf = (data, attr) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      const a = gl.getAttribLocation(pr, attr); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 0, 0); };
+    buf(pos, "p"); buf(nor, "n");
+    gl.enable(gl.DEPTH_TEST);
+    let rx = -0.9, rz = 0.6, zoom = 1, panX = 0, panY = 0;
+    const view = { top: [0, 0], front: [-Math.PI / 2, 0], iso: [-0.9, 0.6] };
+    function mats() {
+      const W = cv.clientWidth, H = cv.clientHeight, a = W / H, s = 1.7 / size * zoom;
+      const cx = Math.cos(rx), sx = Math.sin(rx), cz = Math.cos(rz), sz = Math.sin(rz);
+      const R = [cz, -sz * cx, sz * sx, sz, cz * cx, -cz * sx, 0, sx, cx];   // rows: Rx(rx) · Rz(rz)
+      const m = new Float32Array(16);
+      for (let i = 0; i < 3; i++) { m[i * 4] = R[i] * s / a; m[i * 4 + 1] = R[3 + i] * s; m[i * 4 + 2] = -R[6 + i] * s * 0.5; }
+      m[12] = -(m[0] * ctr[0] + m[4] * ctr[1] + m[8] * ctr[2]) + panX; m[13] = -(m[1] * ctr[0] + m[5] * ctr[1] + m[9] * ctr[2]) + panY;
+      m[14] = -(m[2] * ctr[0] + m[6] * ctr[1] + m[10] * ctr[2]); m[15] = 1;
+      return { m, r: new Float32Array([R[0], R[3], R[6], R[1], R[4], R[7], R[2], R[5], R[8]]) };
+    }
+    function draw() {
+      const W = cv.clientWidth * devicePixelRatio, H = cv.clientHeight * devicePixelRatio;
+      if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+      gl.viewport(0, 0, W, H); gl.clearColor(0.93, 0.945, 0.96, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      const { m, r } = mats();
+      gl.uniformMatrix4fv(gl.getUniformLocation(pr, "m"), false, m); gl.uniformMatrix3fv(gl.getUniformLocation(pr, "r"), false, r);
+      gl.uniform3f(gl.getUniformLocation(pr, "c"), 0.42, 0.56, 0.74);
+      const n = pos.length / 3;
+      if ($("edges").checked) for (let i = 0; i < n; i += 3) gl.drawArrays(gl.LINE_LOOP, i, 3); else gl.drawArrays(gl.TRIANGLES, 0, n);
+    }
+    let drag = null;
+    cv.addEventListener("contextmenu", (e) => e.preventDefault());
+    cv.addEventListener("pointerdown", (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener("pointermove", (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+      if (drag.pan) { panX += 2 * dx / cv.clientWidth; panY -= 2 * dy / cv.clientHeight; } else { rz += dx * 0.01; rx += dy * 0.01; } draw(); });
+    cv.addEventListener("pointerup", () => { drag = null; });
+    cv.addEventListener("wheel", (e) => { e.preventDefault(); zoom *= e.deltaY < 0 ? 1.12 : 1 / 1.12; draw(); }, { passive: false });
+    $("fit").onclick = () => { zoom = 1; panX = panY = 0; draw(); };
+    for (const k of Object.keys(view)) $(k).onclick = () => { [rx, rz] = view[k]; zoom = 1; panX = panY = 0; draw(); };
+    $("edges").onchange = draw; addEventListener("resize", draw); draw();
+    $("hint").textContent = `Drag to rotate · right-drag (or Shift) to move · wheel to zoom · size ${hi.map((v, d) => (v - lo[d]).toFixed(1)).join(" × ")} mm`;
+  }
+})();
+</script>
+</body>
+</html>

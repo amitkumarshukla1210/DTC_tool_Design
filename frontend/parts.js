@@ -654,7 +654,7 @@ function renderPart() {
   $("panelBody").innerHTML = `
     <div class="part-top" data-tab="input">
       <div>${p.thumbnail_file_id ? `<img class="thumb-lg" src="/api/files/${p.thumbnail_file_id}" alt="" />` : '<span class="thumb-lg">no 3D file</span>'}
-        ${p.file_id ? `<p class="note"><a class="link" href="/api/files/${p.file_id}">Download STEP (rev ${esc(p.rev)})</a></p>` : '<p class="note"><span class="badge missing">File missing</span></p>'}</div>
+        ${p.file_id ? `<p class="note"><a class="btn btn-primary small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/files/${p.file_id}`)}&type=step&name=${encodeURIComponent(`${p.part_code} rev ${p.rev} (3D)`)}">🧊 View part 3D</a> <a class="link" href="/api/files/${p.file_id}">Download STEP (rev ${esc(p.rev)})</a></p>` : '<p class="note"><span class="badge missing">File missing</span></p>'}</div>
       <div><h3>${esc(p.part_code)} · ${esc(p.name)}</h3>
         <p class="note">Project ${esc(p.project_code)} · current rev <b>${esc(p.rev ?? "—")}</b> · created ${esc(p.created_at.slice(0, 10))} by ${esc(p.created_by)}</p>
         <form id="partForm" class="grid2">
@@ -1338,7 +1338,7 @@ function sheetBlock(p) {
     ${s.blank?.options?.length ? `<h4>Blank (developed for the best material yield)</h4><div class="table-wrap"><table class="cost-table" data-nofilter>
       <thead><tr><th>Option</th><th class="num">Blank L × W (mm)</th><th class="num">Material yield</th><th>How</th></tr></thead><tbody>
       ${s.blank.options.map((o) => `<tr class="${o.name === s.blank.chosen ? "total" : ""}"><td>${o.name === s.blank.chosen ? "✔ " : ""}${esc(o.name)}</td>
-        <td class="num">${fmt(o.length, 1)} × ${fmt(o.width, 1)}</td><td class="num">${fmt(o.yield_pct, 1)} %</td><td>${esc(o.note)}</td></tr>`).join("")}</tbody></table></div>
+        <td class="num">${fmt(o.length, 1)} × ${fmt(o.width, 1)}</td><td class="num">${o.possible === false || o.yield_pct > 100.5 ? '<span class="note">not possible</span>' : `${fmt(o.yield_pct, 1)} %`}</td><td>${esc(o.note)}</td></tr>`).join("")}</tbody></table></div>
       <p class="note">The chosen blank is used for the gross weight, the RM cost, the nesting and the dies. Type other blank sizes under RM inputs if needed.</p>` : ""}
     ${s.problems.length ? `<h4>Formability</h4><ul>${s.problems.map((x) => `<li>${esc(x.message)}</li>`).join("")}</ul>` : '<p class="note">Formability checks passed.</p>'}
     <h4>Progressive die vs stage dies</h4>
@@ -1471,6 +1471,9 @@ function layoutBlock(p) {
       <tr><td>Stations · pilots</td><td class="calc num">${fmt(v.stations)} · ${fmt(v.pilots)} × Ø${fmt(v.pilot_dia_mm, 1)}</td></tr>
       <tr class="total"><td>Material utilisation (other feed direction ${fmt(o.utilisation_pct, 1)} %)</td><td class="calc num">${fmt(v.utilisation_pct, 1)} %</td></tr></tbody></table></div>
     ${l.strip.problems.map((x) => `<p class="note"><b>${esc(x)}</b></p>`).join("")}
+    <p class="downloads"><a class="btn btn-primary small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/strip.stl`)}&type=stl&name=${encodeURIComponent(`${p.part_code} strip layout (3D)`)}">🧊 View strip 3D</a>
+      <a class="btn btn-outline small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/strip.dxf`)}&type=dxf&name=${encodeURIComponent(`${p.part_code} strip layout (2D)`)}">View strip 2D</a>
+      <a class="btn btn-outline small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/blank.dxf`)}&type=dxf&name=${encodeURIComponent(`${p.part_code} blank (2D)`)}">View blank 2D</a></p>
     <p class="note">Download: <a class="link" href="/api/parts/${p.id}/sheet-layout/blank.dxf">Blank DXF</a> ·
       <a class="link" href="/api/parts/${p.id}/sheet-layout/strip.dxf">Strip DXF</a> ·
       <a class="link" href="/api/parts/${p.id}/sheet-layout/tool-pack.pdf">Tool pack PDF</a></p>`;
@@ -2007,6 +2010,7 @@ async function toolDesignLoad() {
         ${mouldSystemsHtml(t)}
         <p class="downloads"><a class="btn btn-outline small" href="/api/parts/${part.id}/tool-design.html${q}" target="_blank">🧊 Open 3D viewer</a> ·
           <a class="link" href="/api/parts/${part.id}/tool-design.stl${q}">⬇ Assembly STL</a> ·
+          <a class="link" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${part.id}/tool-design.stl${q}`)}&type=stl&name=${encodeURIComponent(`${part.part_code} tool assembly`)}">🧊 View assembly STL</a> ·
           <a class="link" href="/api/parts/${part.id}/tool-design.step${q}">⬇ Assembly 3D (STEP)</a> ·
           <a class="link dl-wait" href="/api/parts/${part.id}/tool-design.pdf${q}">⬇ Drawing set (PDF)</a> ·
           <a class="btn btn-primary small dl-wait" href="/api/parts/${part.id}/tool-design.zip${q}">⬇ Release pack (3D + PDF + DXF + BOM)</a>

@@ -5,6 +5,12 @@ window.OutputPacks = (function () {
   const KIND = { pdf: "PDF", xlsx: "Excel", zip: "ZIP", dxf: "DXF", step: "STEP", stp: "STEP", stl: "STL", html: "3D viewer",
     mp4: "Video", gif: "Video", png: "Picture", csv: "CSV" };
   const kindOf = (name) => KIND[(String(name).split(".").pop() || "").toLowerCase()] || "File";
+  // stage 74: 3D (STEP, STL) and 2D (DXF) files also open in the viewer, in a new window
+  const VIEW = { step: "step", stp: "step", stl: "stl", dxf: "dxf" };
+  const viewType = (name) => VIEW[(String(name).split(".").pop() || "").toLowerCase()];
+  const viewUrl = (href, name, label) => `/viewer?src=${encodeURIComponent(href)}&type=${viewType(name)}&name=${encodeURIComponent(label || name)}`;
+  const viewLink = (href, f, label, cls) => (viewType(f.filename) ? `<a class="${cls}" target="_blank" rel="noopener" title="Open ${esc(f.filename)} in the viewer"
+    href="${esc(viewUrl(href, f.filename, label))}">🧊 View</a>` : "");
   const kb = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} kB`);
   const when = (t) => (t ? String(t).slice(0, 16).replace("T", " ") : "");
 
@@ -17,8 +23,9 @@ window.OutputPacks = (function () {
       const files = it.files || (it.file_id ? [it] : []);
       let html = "";
       if (files.length) {
-        html = files.map((f, k) => `<a class="pk-link" title="${esc((f.label || it.label) + " · " + f.filename + " · " + kb(f.size || 0))}"
-          href="/api/parts/${pid}/output-packs/${p.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}">${esc(kindOf(f.filename))}</a>`).join("");
+        html = files.map((f, k) => { const href = `/api/parts/${pid}/output-packs/${p.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}`;
+          return `<a class="pk-link" title="${esc((f.label || it.label) + " · " + f.filename + " · " + kb(f.size || 0))}"
+          href="${href}">${esc(kindOf(f.filename))}</a>${viewLink(href, f, f.label || it.label, "pk-link")}`; }).join("");
       } else if (it.kind === "job") {
         html = it.reused ? `<span class="pk-ok" title="${esc(it.note || "")}">✓ ${esc(it.reused)}</span>` : { done: '<span class="pk-ok">✓</span>', running: '<span class="note">…</span>', waiting: "" }[it.status]
           ?? `<span class="pk-na" title="${esc(it.reason || it.status)}">${it.status === "failed" ? "failed" : "n/a"}</span>`;
@@ -89,8 +96,9 @@ window.OutputPacks = (function () {
     };
     const links = (it) => {
       const files = it.files || (it.file_id ? [it] : []);
-      return files.map((f, k) => `<a class="btn btn-outline small" href="/api/parts/${o.part_id}/output-packs/${latest.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}"
-        title="${esc(f.filename)} · ${kb(f.size || 0)}">⬇ ${esc(kindOf(f.filename))}</a>`).join(" ") || (it.reason ? `<span class="note">${esc(it.reason)}</span>` : "");
+      return files.map((f, k) => { const href = `/api/parts/${o.part_id}/output-packs/${latest.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}`;
+        return `${viewLink(href, f, f.label || it.label, "btn btn-primary small")} <a class="btn btn-outline small" href="${href}"
+        title="${esc(f.filename)} · ${kb(f.size || 0)}">⬇ ${esc(kindOf(f.filename))}</a>`; }).join(" ") || (it.reason ? `<span class="note">${esc(it.reason)}</span>` : "");
     };
     let group = "";
     return `<div class="toolbar" style="gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
@@ -123,5 +131,5 @@ window.OutputPacks = (function () {
     window.scrollTo(x, y);
   }
 
-  return { panelHtml, itemsHtml, rows, head, kindOf, swap, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
+  return { viewType, viewUrl, panelHtml, itemsHtml, rows, head, kindOf, swap, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
 })();
