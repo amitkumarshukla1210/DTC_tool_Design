@@ -3643,12 +3643,16 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
         sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]),
                                        float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None)
         plan = {p["key"]: p for p in die_cost.plan(res, {"strip": sl})}
+        fp_prog = sheet_layout.turned(fp) if sl["best"]["feed"] == "along the blank width" else fp   # progressive: as the strip feeds
         out = []
         for k, die in enumerate(tr["dies"], start=1):
             if key and die["key"] != key:
                 continue
             info = die | {f: plan.get(die["key"], {}).get(f) for f in ("progressive", "stations", "pitch", "strip_w")}
             lines = [x for x in tr["lines"] if x.get("die_key") == die["key"]]
+            fp_die = fp
+            if info.get("progressive"):
+                fp, fp_die = fp_prog, fp
             try:
                 drawn = bool(fp.get("drawn"))
                 if "draw" in die["ops"]:
@@ -3670,6 +3674,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                     des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
             except tool_design.DesignError as exc:
                 raise RegisterError(f"{die['name']}: {exc}") from None
+            finally:
+                fp = fp_die
             out.append((k, des | {"part_type": "sheet_metal"}))
         if key and not out:
             raise RegisterError(f"There is no die '{key}' in this tool cost.")

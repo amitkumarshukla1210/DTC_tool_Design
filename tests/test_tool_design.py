@@ -129,3 +129,33 @@ def test_correction_released_as_a_new_revision():
     sim = client.get(f"/api/parts/{pid}/sheet-tools").json()
     assert not [p for p in sim["problems"] if p["check"] == "bend_radius"]
     assert client.get(f"/api/parts/{pid}/correction").status_code == 400            # nothing more to correct
+
+
+def test_progressive_die_pierces_every_round_hole_pilots_the_strip_and_passes_its_review():
+    """Stage 74c (tool designer's audit): a round hole of a flat part was lost (the circle's end came back 1e-14 mm off its
+    start), so the die had no piercing punch. Now: piercing punch, pilots at the later stations, blanking punch with a head,
+    no clashing parts, and the design review passes."""
+    from backend.app import register, sheet_layout
+    from tests.test_rm_cost import add_part, project
+    pid = add_part(project("TD74C"), "plate_with_hole.step", "Mild steel CRCA / HR", "sheet_metal_progressive", "TD74C-1")
+    d, rev, shape, blank, res = register._sheet_context(pid)
+    fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])
+    assert len(fp["holes"]) == res["features"]["hole_count"] >= 1
+    _d, _rev, designs = register.tool_designs(pid)
+    des = designs[0][1]
+    names = [c.name for c in des["components"]]
+    assert any(n.startswith("Piercing punch") for n in names) and any(n.startswith("Pilot") for n in names)
+    blank_punch = next(c for c in des["components"] if c.name == "Blanking punch")
+    assert any("Head" in o["label"] for o in blank_punch.openings)
+    assert des["review"] and all(r["ok"] for r in des["review"]), des["review"]
+    assert des["notes"][0].startswith("Design review:")
+
+
+def test_turned_flat_pattern_is_a_rotation_not_a_mirror():
+    from backend.app import sheet_layout
+    fp = {"length_mm": 100.0, "width_mm": 40.0, "outline": [[0, 0], [100, 0], [100, 40], [0, 40], [0, 0]],
+          "holes": [[[10, 5], [12, 5], [12, 7], [10, 5]]], "area_mm2": 4000}
+    t = sheet_layout.turned(fp)
+    assert (t["length_mm"], t["width_mm"]) == (40.0, 100.0)
+    assert t["holes"][0][0] == [5, 90]                      # (x, y) -> (y, L - x): the hole near the start ends up at the far end
+    assert all(0 <= x <= 40 and 0 <= y <= 100 for x, y in t["outline"])
