@@ -52,3 +52,24 @@ def test_blank_smaller_than_the_flat_part_is_not_possible():
             assert o["note"].startswith("not possible")
     assert next(o for o in s["blank"]["options"] if o["name"] == s["blank"]["chosen"])["possible"]
     assert developed_blank  # imported for the options shape
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("f,proc", [("example_bracket_revA.step", "sheet_metal_multistage"), ("sheet_metal_bracket.step", "sheet_metal_progressive")])
+def test_strip_rows_match_the_rm_cost(f, proc):
+    """Stage 74: the Blank table shows the strip per part of a stage tool (no carrier) and a progressive die (carrier);
+    the row of the part's process gives the same material yield as the stored RM cost."""
+    pid = add_part(project("S" + proc[12:16]), f, "Mild steel CRCA / HR", proc, "S-" + proc[12:16])
+    client.post(f"/api/parts/{pid}/rm-cost", json={})
+    rows = register.sheet_tools_result(pid)["strip_rows"]
+    assert [r["progressive"] for r in rows] == [False, True]
+    stage, prog = rows
+    assert stage["carrier_mm"] == 0 and prog["strip_width_mm"] >= stage["strip_width_mm"]
+    used = next(r for r in rows if r["used"])
+    assert used["progressive"] == (proc == "sheet_metal_progressive")
+    assert used["rm"] and used["material_yield_pct"] == pytest.approx(used["rm"]["yield_pct"], abs=0.1)
+    assert used["material_yield_pct"] == pytest.approx(100 * used["net_area_mm2"] / (used["pitch_mm"] * used["strip_width_mm"]), abs=0.1)
+    lay = client.get(f"/api/parts/{pid}/sheet-layout").json()
+    assert lay["strip_rows"] == rows

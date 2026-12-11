@@ -68,10 +68,11 @@ def flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
             "outline": [[0, 0], [l, 0], [l, w], [0, w], [0, 0]], "holes": [], "length_mm": l, "width_mm": w, "area_mm2": l * w}
 
 
-def strip_variant(fp: dict, feed_len: float, across: float, ops: int, t: float, sheet: dict) -> dict:
+def strip_variant(fp: dict, feed_len: float, across: float, ops: int, t: float, sheet: dict, net_area: float | None = None) -> dict:
     params = master_data.parameters("sheet_metal")
     env = {k: float(v) for k, v in params.items() if isinstance(v, (int, float))}
-    env |= {"t": t, "feed_len": feed_len, "across_w": across, "part_area": fp["area_mm2"], "operation_count": ops,
+    # stage 74: utilisation = part net area (3D volume ÷ thickness) ÷ strip area per part, as the RM cost's material yield
+    env |= {"t": t, "feed_len": feed_len, "across_w": across, "part_area": net_area or fp["area_mm2"], "operation_count": ops,
             "blank_l": fp["length_mm"], "blank_w": fp["width_mm"]}
     steps = []
     for r in sorted(mould_db.tables()["strip_rules"], key=lambda r: r["step"]):
@@ -81,9 +82,9 @@ def strip_variant(fp: dict, feed_len: float, across: float, ops: int, t: float, 
     return {"feed": "along the blank length" if feed_len == fp["length_mm"] else "along the blank width", "values": env, "steps": steps}
 
 
-def strip_layout(fp: dict, t: float, ops: int) -> dict:
-    a = strip_variant(fp, fp["length_mm"], fp["width_mm"], ops, t, {})
-    b = strip_variant(fp, fp["width_mm"], fp["length_mm"], ops, t, {})
+def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None) -> dict:
+    a = strip_variant(fp, fp["length_mm"], fp["width_mm"], ops, t, {}, net_area)
+    b = strip_variant(fp, fp["width_mm"], fp["length_mm"], ops, t, {}, net_area)
     best, other = sorted((a, b), key=lambda v: -v["values"]["utilisation_pct"])
     mx = master_data.parameters("sheet_metal").get("strip_max_width_mm")
     problems = []
