@@ -2120,6 +2120,39 @@ PO pack. A piece-cost formula `utility_cost` was extended by `+ process_extra_co
 Files: `forging.py`, `forging_items.py`, `register._forging_compute`, `piece_cost` (process_extra_cost, die life), sample
 `samples/forged_flange.step`. Next (71b): forging die 3D, drawings, sequence drawing, fill simulation.
 
+## Forging die design: die set, drawings, sequence, fill check and die FEA (stage 71b)
+
+Part page → **Forging** box → *Forging die design*. The die set is built in 3D **from the die cost's sizes**, so design and cost agree.
+
+| Die | What is built (all sizes from *Cost formulas* scope `forging` and *Design rules* part type `forging`) |
+|---|---|
+| Finisher | top + bottom die blocks L × W × die_h ÷ 2; impression = part scaled to the forging volume × hot shrinkage (`hot_shrink_pct`); parting plane through the largest section; flash land + gutter rings; webs left in pierced holes; knock-out pin; dowels, clamp bolts, die holders |
+| Blocker | same blocks, impression spread by `blocker_spread_pct` (when the cost's check adds a blocker) |
+| Fuller | half-round groove (when the cost adds a fuller) |
+| Trim & pierce | trim die plate (opening = forging outline + `trim_clear_mm`), trim punch, one pierce punch per hole, holder, bolts |
+| Flat dies | open-die forging: flat top / bottom dies |
+
+**Design drives cost** (formulas changed only where still the 71a text): flash land width, gutter width / depth, land + gutter volume
+→ `impression_cm3`; die block L / W / H rounded up to `die_block_step_mm` from part + 2 × (land + gutter) + 2 × wall, height from the
+deeper die half (`deep_half_mm` from the 3D) + backing; sinking hours from the sunk volume + finished area.
+
+Downloads: forging drawing (with parting line, flash, weights), sequence drawing (billet → bust → fuller → blocker → finisher → trimmed,
+size + weight each), die drawings / STEP / STL / 3D viewer / release ZIP (holds the forging PDFs), production data, **fill check**
+(24 slices: does the preform bring enough metal within `flow_reach_mm`? fill %, underfill and lap risk, picture, video, PDF) and
+**die stress FEA** (CalculiX on the finisher top / bottom die, forging force; limits 700 MPa / 0.2 mm EXAMPLE).
+
+₹ effect, C45 flange, hot closed-die, 50,000 / yr, EXAMPLE rates:
+
+| Item | 71a | 71b | Change |
+|---|---:|---:|---:|
+| Die block (each half) | smaller, no gutter | 270 × 270 × 100 mm | land 7.5 mm + gutter 15.1 mm added |
+| Die set cost | ₹2.55 lakh | ₹3.94 lakh | +₹1.39 lakh |
+| Die CAPEX (programme, 9 sets) | ₹36.75 lakh | ₹56.67 lakh | +₹19.92 lakh |
+| Die amortisation per part | ₹8.50 | ₹13.12 | +₹4.62 per part (≈ ₹2.3 lakh / yr) |
+
+New master data, all **EXAMPLE**: 3 Parameters (`gutter_w_ratio`, `gutter_d_ratio`, `die_block_step_mm`), 7 new + 4 changed forging
+formulas, 4 inputs, 49 Design rules (part type forging) incl. die / trim / holder steels, fill-check and FEA limits.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

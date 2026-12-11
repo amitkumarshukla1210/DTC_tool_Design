@@ -292,6 +292,27 @@ def run_case(a: Audit, name, file, material, process, volume, ptype) -> dict:
         a.call(name, "get", f"{P}/process-parameters")
         a.call(name, "get", f"{P}/process-parameters.xlsx", file_kind="xlsx")
         a.call(name, "get", f"{P}/process-parameters.pdf", file_kind="pdf")
+    elif ptype == "forging":             # stage 71b: forging die design, drawings, sequence and fill check
+        td = a.call(name, "get", f"{P}/tool-design")
+        if td:
+            out["tools"] = len(td["tools"])
+            ttr = a.call(name, "get", f"{P}/tool-cost/trace") or {}
+            nm = ttr.get("named") or {}
+            for t in td["tools"]:
+                q = {"die": t["key"]}
+                a.call(name, "get", f"{P}/tool-design.pdf", params=q, file_kind="pdf")
+                a.call(name, "get", f"{P}/tool-design.step", params=q, file_kind="step")
+                top = next((c for c in t["components"] if c["name"] in ("Finisher top die", "Flat top die")), None)
+                if top and nm and top["size"][:2] != [nm["die_l_mm"], nm["die_w_mm"]]:
+                    a._find(name, "tool-design", "die block size differs from the die cost", f"{top['size']} vs {nm['die_l_mm']} × {nm['die_w_mm']}")
+            a.call(name, "get", f"{P}/tool-design.zip", file_kind="zip")
+        for k in ("drawing", "sequence", "fill"):
+            a.call(name, "get", f"{P}/forging/{k}.pdf", file_kind="pdf")
+        fill = a.call(name, "get", f"{P}/forging/fill")
+        if fill and not 0 < fill["fill_pct"] <= 100:
+            a._find(name, "forging fill", "fill % outside 0-100", repr(fill["fill_pct"]))
+        a.call(name, "get", f"{P}/production-data")
+        a.call(name, "get", f"{P}/fea")
     else:
         a.call(name, "get", f"{P}/tool-design", expect="any")
         a.call(name, "get", f"{P}/machine", expect="any")
