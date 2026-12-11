@@ -2418,6 +2418,19 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
   channel R6 on 3 mm = 20 % → green; deep-drawn tray corners ≈ 80 % of the limit → amber.
 - No ₹ change: the checks do not change any cost. Analytical estimate, not a finite-element forming simulation.
 
+## Perforated drawn parts: drawing die no longer stops (stage 76a)
+
+A drawn part with pierced holes (a 0.5 mm filter, a grille) stopped the stage tool design with
+"Die 3: Drawing: The drawn shape encloses no punch region (is the part open on one side?)". The holes link the inside of
+the part with the outside, so the punch could not be separated from the die.
+
+| What | Now |
+|---|---|
+| Drawing die, trimming die | pierced holes (wall no deeper than 2 t) are closed in the punch and die; the open side of the part stays open; note on the drawing |
+| Piercing die | gets the holes of the drawn part's flat bottom, placed on the blank about its centre (before: no punches) |
+| Part really open on one side | drawing die designed as a forming die, trim die as a cutting die from the flat pattern, with a note - no error |
+| Tool cost (₹) | unchanged - the cost already counted the holes from the part features (test filter tray: ₹7.96 L for 4 dies) |
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

@@ -19,6 +19,30 @@ from shapely.ops import polygonize, unary_union
 from . import formula, master_data, mould_db
 
 
+def _drawn_bottom_holes(shape, l: float, w: float) -> list:
+    """Holes of a drawn part's flat bottom (the largest face square to Z with holes), placed on the blank about its centre:
+    the bottom is hardly stretched, so the piercing die and its cost see them (a perforated filter, a grille)."""
+    try:
+        from .unfold import _wire_pts
+        bb = shape.BoundingBox()
+        faces = [f for f in shape.Faces() if f.geomType() == "PLANE" and abs(f.normalAt().z) > 0.99 and f.innerWires()]
+        if not faces:
+            return []
+        f = max(faces, key=lambda x: x.Area())
+        swap = (bb.xlen >= bb.ylen) != (l >= w)
+        out = []
+        for wi in f.innerWires():
+            pts = [((p[1] - bb.center.y, p[0] - bb.center.x) if swap else (p[0] - bb.center.x, p[1] - bb.center.y))
+                   for p in _wire_pts(wi)]
+            if len(pts) >= 3:
+                h = [[round(x + l / 2, 3), round(y + w / 2, 3)] for x, y in pts]
+                if all(0 < x < l and 0 < y < w for x, y in h):
+                    out.append(h if h[0] == h[-1] else h + [h[0]])
+        return out
+    except Exception:                       # noqa: BLE001 - no holes rather than no flat pattern
+        return []
+
+
 def flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
     """Outline and holes (mm, origin at the lower-left of the blank)."""
     b = geometry["bbox_mm"]
@@ -63,9 +87,11 @@ def flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
             pass
     l, w = blank["length"], blank["width"]
     if drawn:
-        return {"method": f"drawn part: {blank.get('method') or 'developed blank'} (blank before drawing; trimmed after)",
-                "outline": [[0, 0], [l, 0], [l, w], [0, w], [0, 0]], "holes": [], "length_mm": l, "width_mm": w, "area_mm2": l * w,
-                "drawn": True}
+        holes = _drawn_bottom_holes(shape, l, w)
+        return {"method": f"drawn part: {blank.get('method') or 'developed blank'} (blank before drawing; trimmed after)"
+                          + (f"; {len(holes)} holes of the flat bottom placed on the blank" if holes else ""),
+                "outline": [[0, 0], [l, 0], [l, w], [0, w], [0, 0]], "holes": holes, "length_mm": l, "width_mm": w,
+                "area_mm2": l * w - sum(Polygon(h).area for h in holes), "drawn": True}
     return {"method": f"bent part: {blank.get('method') or 'developed rectangle'} (no bend lines or hole positions drawn)",
             "outline": [[0, 0], [l, 0], [l, w], [0, w], [0, 0]], "holes": [], "length_mm": l, "width_mm": w, "area_mm2": l * w}
 

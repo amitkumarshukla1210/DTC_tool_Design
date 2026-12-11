@@ -909,6 +909,65 @@ def _outline_at(solid, z: float):
     return [list(c) for c in u.exterior.coords]
 
 
+def close_pierced_holes(shape, t: float):
+    """(shape with its pierced holes closed, number closed). A perforated drawn part (filter, grille) links inside and outside
+    through its holes, so the punch region could not be found; the holes are made by the piercing die anyway. A hole is an
+    inner opening of a face whose wall is no deeper than the sheet (wall area <= opening length x 2 t), so the open side of
+    a cup or tray (walls as deep as the part) is never closed."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.BRepTools import BRepTools, BRepTools_ReShape
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE, TopAbs_FORWARD
+    from OCP.TopExp import TopExp
+    from OCP.TopoDS import TopoDS
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    solids = shape.Solids() if hasattr(shape, "Solids") else []
+    if len(solids) != 1:
+        return shape, 0
+    s = solids[0]
+    m = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(s.wrapped, TopAbs_EDGE, TopAbs_FACE, m)
+    rs, n, gone = BRepTools_ReShape(), 0, []
+    for f in s.Faces():
+        keep, holes = [], []
+        for w in f.innerWires():
+            walls = []
+            for e in w.Edges():
+                for g in m.FindFromKey(e.wrapped):
+                    if not g.IsSame(f.wrapped) and not any(g.IsSame(x) for x in walls):
+                        walls.append(g)
+            area = sum(cq.Face(g).Area() for g in walls)
+            if walls and area <= w.Length() * 2 * t:
+                holes.append(walls)
+            else:
+                keep.append(w)
+        if not holes:
+            continue
+        fo = TopoDS.Face_s(f.wrapped.Oriented(TopAbs_FORWARD))
+        mk = BRepBuilderAPI_MakeFace(BRep_Tool.Surface_s(fo), BRepTools.OuterWire_s(fo), True)
+        for w in keep:
+            mk.Add(TopoDS.Wire_s(w.wrapped))
+        if not mk.IsDone():
+            continue
+        rs.Replace(f.wrapped, mk.Face().Oriented(f.wrapped.Orientation()))
+        for walls in holes:
+            for g in walls:
+                if not any(g.IsSame(x) for x in gone):
+                    rs.Remove(g)
+                    gone.append(g)
+            n += 1
+    if not n:
+        return shape, 0
+    try:
+        r = cq.Shape.cast(rs.Apply(s.wrapped)).fix()
+        sol = r.Solids()
+        if len(sol) == 1 and sol[0].isValid() and sol[0].Volume() >= s.Volume() * 0.999:
+            return sol[0], n // 2 or n
+    except Exception:                       # noqa: BLE001 - keep the part as it is
+        pass
+    return shape, 0
+
+
 def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: bool = False) -> dict:
     """Drawing die: punch (inside of the part) on the bottom shoe, blank holder round it on cushion pins, die (outside of
     the part) on the top shoe, guide pillars and bushes. Closed position.
@@ -924,8 +983,16 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
     DL, DW = float(die["die_plate"]["die_l"]), float(die["die_plate"]["die_w"])
     back = rules("draw_die_backing_mm", 60)
     sp = split_core_cavity(shape, "z", 0.0, DL, DW, back)
+    closed = 0
+    if sp["enclosed"] is None:              # perforated part: close the pierced holes and split again
+        filled, closed = close_pierced_holes(shape, t)
+        if closed:
+            sp = split_core_cavity(filled, "z", 0.0, DL, DW, back)
     s, bb, pl, cavity, ha = sp["part"], sp["bb"], sp["pl"], sp["cavity"], sp["ha"]
     notes = list(sp["notes"])
+    if closed and sp["enclosed"] is not None:
+        notes.append(f"Perforated part: {closed} pierced holes are closed in the punch and die (they link inside and outside); "
+                     "they are made by the piercing die.")
     if sp["enclosed"] is None:
         raise DesignError("The drawn shape encloses no punch region (is the part open on one side?).")
     outline = _outline_at(sp["enclosed"], pl)

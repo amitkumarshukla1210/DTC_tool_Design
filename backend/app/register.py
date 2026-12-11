@@ -3666,13 +3666,27 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                     except tool_design.DesignError as exc:
                         # an open part (L / U / channel) has no closed punch region: in a progressive or bending die the
                         # "draw" is formed by the forming stations of the strip, so the die is designed that way
-                        if not (info.get("progressive") or "bend" in die["ops"]):
-                            raise
-                        des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
-                        des["notes"] = [f"Draw station: {exc} The part is open, so the draw depth is formed in the forming "
-                                        "stations of the strip (designed as bending / forming stations)."] + list(des.get("notes") or [])
+                        # stage dies too: a part open on one side is formed, not drawn (no blank holder)
+                        try:
+                            des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
+                        except tool_design.DesignError:
+                            raise exc from None
+                        where = ("the forming stations of the strip (designed as bending / forming stations)"
+                                 if info.get("progressive") or "bend" in die["ops"] else
+                                 "this die, designed as a forming die (punch and die from the flat pattern; the die designer "
+                                 "shapes the forming faces to the part)")
+                        des["notes"] = [f"Draw station: {exc} The part is open, so the draw depth is formed in {where}."] + \
+                            list(des.get("notes") or [])
                 elif drawn and die["ops"] in (["trim"], ["pierce"], ["trim", "pierce"]) and "trim" in die["ops"]:
-                    des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines, trim=True)
+                    try:
+                        des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines, trim=True)
+                    except tool_design.DesignError as exc:
+                        try:                        # open part: trimmed flat, as a cutting die from the flat pattern
+                            des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
+                        except tool_design.DesignError:
+                            raise exc from None
+                        des["notes"] = [f"Trim die: {exc} The part is open, so the trim die is designed as a cutting die "
+                                        "from the flat pattern."] + list(des.get("notes") or [])
                 elif die["ops"] == ["bend"] and tool_design.u_shape(fp):
                     des = tool_design.u_die_design(d, fp, res["features"]["t"], info, lines)
                 else:
