@@ -164,6 +164,13 @@ def _states(part_id: int) -> tuple[dict, str, str]:
     return st, saved_files.state_hash(st), saved_files.state_hash({k: v for k, v in st.items() if k not in JOB_TABLES})
 
 
+def _same_auto(latest: dict, st: dict, auto_h: str) -> bool:
+    """The part's own data (without the pack's job tables) is as at the latest pack: software / master data alone do not
+    count (stage 74c; packs made before keep their old hash, so their stored state is compared)."""
+    from . import saved_files
+    return latest.get("auto_hash") == auto_h or saved_files.same_data(latest.get("state"), st, JOB_TABLES)
+
+
 def _row(r) -> dict:
     d = dict(r)
     for k in ("created_at", "started_at", "finished_at"):
@@ -219,9 +226,9 @@ def overview(part_id: int) -> dict:
     """What the part panel shows: the columns, every revision (newest first), auto on / off, out of date."""
     pt = part_type(part_id)
     ps = packs(part_id)
-    _st, _full, auto_h = _states(part_id)
+    st, _full, auto_h = _states(part_id)
     latest = ps[0] if ps else None
-    out_of_date = bool(latest and latest["status"] in ("done", "failed", "stopped") and latest["auto_hash"] != auto_h)
+    out_of_date = bool(latest and latest["status"] in ("done", "failed", "stopped") and not _same_auto(latest, st, auto_h))
     waiting = _PENDING.get(part_id)
     return {"part_id": part_id, "part_type": pt, "columns": columns(pt), "auto": auto_on(part_id), "out_of_date": out_of_date,
             "auto_in_s": max(0, round(AUTO_DELAY_S - (time.time() - waiting[1]))) if waiting and auto_on(part_id) else None,
@@ -241,7 +248,7 @@ def start(part_id: int, user: dict | None, auto: bool = False, force: bool = Fal
     latest = ps[0] if ps else None
     if latest and latest["status"] in ("queued", "running"):
         return _public(latest)
-    if latest and not force and latest["status"] == "done" and latest["auto_hash"] == auto_h:
+    if latest and not force and latest["status"] == "done" and _same_auto(latest, st, auto_h):
         return _public(latest)
     items = [dict(x, status="waiting") for x in catalogue(pt)]
     d = _detail(part_id)
@@ -553,7 +560,7 @@ def job_key(part_id: int, pt: str) -> str | None:
                                   _rounded(size)])
                 design[k] = {"comps": comps, **{f: _rounded(des.get(f)) for f in
                                                ("die_set", "shut_height", "gates", "cooling", "internals", "motion", "systems", "name")}}
-        blob = json.dumps(_rounded([part, rules, design, saved_files.software_stamp()]), default=str, sort_keys=True)
+        blob = json.dumps(_rounded([part, rules, design]), default=str, sort_keys=True)     # no software stamp (74c)
         return hashlib.sha1(blob.encode()).hexdigest()
     except Exception:  # noqa: BLE001 - no key = no reuse, the job simply runs
         return None
@@ -774,10 +781,10 @@ def watch_once(now: float | None = None) -> list[int]:
             _PENDING.pop(part_id, None)
             continue
         try:
-            _st, _full, auto_h = _states(part_id)
+            st, _full, auto_h = _states(part_id)
         except Exception:  # noqa: BLE001 - a deleted part
             continue
-        if auto_h == ps[0]["auto_hash"]:
+        if _same_auto(ps[0], st, auto_h):
             _PENDING.pop(part_id, None)
             continue
         seen = _PENDING.get(part_id)

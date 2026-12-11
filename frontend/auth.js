@@ -1,4 +1,23 @@
 // Release name (VERSION) in the page footer. Logged-in user in the page header: Admin (users, permissions, activity, backups), the user's name and Log out. The AI assistant panel when it is switched on.
+// A login that ended (12 h without use, or logged out in another tab): go to the login page and come back here,
+// instead of "Please log in." in every panel (stage 74c)
+(function () {
+  const plain = window.fetch.bind(window);
+  let gone = false;
+  window.fetch = async (...args) => {
+    const res = await plain(...args);
+    const url = String(args[0]?.url || args[0] || "");
+    if (res.status === 401 && !gone && url.includes("/api/") && !url.includes("/api/auth/") && !location.pathname.startsWith("/login")) {
+      const body = await res.clone().json().catch(() => ({}));
+      if (!body.setup) {
+        gone = true;
+        location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+      }
+    }
+    return res;
+  };
+})();
+
 (async function () {
   try {
     const me = await (await fetch("/api/auth/me")).json();

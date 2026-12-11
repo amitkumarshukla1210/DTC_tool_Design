@@ -959,12 +959,14 @@ async function savedFilesLoad() {
   try {
     const r = await api(`/api/parts/${part.id}/saved-files`);
     const kb = (b) => (b >= 1048576 ? `${fmt(b / 1048576, 1)} MB` : `${fmt(b / 1024, 0)} kB`);
-    out.innerHTML = r.files.length ? `<p class="note">${r.files.length} file(s), ${kb(r.total_bytes)} with all revisions. <b>Out of date</b> = the data changed
-      after it was made: the next revision is made when you download it again. Earlier revisions stay here.</p>
+    out.innerHTML = r.files.length ? `<p class="note">${r.files.length} file(s), ${kb(r.total_bytes)} with all revisions. <b>Out of date</b> = the part's data changed
+      after it was made: the next revision is made when you download it again. A software update or new master data alone does
+      not make a file again: use <b>Make again</b> when you want the new version. Earlier revisions stay here.</p>
       <div class="table-wrap"><table class="cost-table"><thead><tr><th>File</th><th>Rev</th><th>State</th><th>What changed</th><th>By / when</th><th class="num">Size</th></tr></thead><tbody>
       ${r.files.map((f) => f.revisions.map((v, i) => `<tr${i ? ' class="muted"' : ""}><td>${i ? "" : `<b>${esc(f.label)}</b><br/>`}
           <a class="link" href="/api/parts/${part.id}/saved-files/${v.id}">⬇ ${esc(v.filename)}</a></td><td>${v.rev_no}</td>
-        <td>${i ? '<span class="note">earlier</span>' : v.current ? '<span class="badge status">up to date</span>' : '<span class="badge missing">out of date</span>'}</td>
+        <td>${i ? '<span class="note">earlier</span>' : v.current ? '<span class="badge status">up to date</span>' : '<span class="badge missing">out of date</span>'}
+          ${!i && v.older ? `<br/><span class="note">made with older ${esc(v.older)}</span> <a class="link" href="${esc(f.make_again)}" target="_blank" rel="noopener">↻ Make again</a>` : ""}</td>
         <td>${esc(v.changed)}</td><td>${esc(v.created_by)} · ${esc(String(v.created_at).slice(0, 16).replace("T", " "))}</td>
         <td class="num">${kb(v.size_bytes)}</td></tr>`).join("")).join("")}</tbody></table></div>`
       : '<p class="note">No file made yet: every drawing, tool design, cost sheet, report or video you download is saved here.</p>';
@@ -1592,7 +1594,7 @@ function stripRowsHtml(rows, title) {
     <th class="num">Pitch × strip width (mm)</th><th class="num">Bridge / edge / carrier (mm)</th><th class="num">Strip area per part (mm²)</th>
     <th class="num">Material yield</th><th>Used</th></tr></thead><tbody>
     ${rows.map((r) => `<tr class="${r.used ? "total" : ""}"><td>${r.used ? "✔ " : ""}${esc(r.tool)}<br/><span class="note">${esc(r.feed)}</span></td>
-      <td class="num">${fmt(r.pitch_mm, 1)} × ${fmt(r.strip_width_mm, 1)}</td><td class="num">${fmt(r.bridge_mm, 1)} / ${fmt(r.edge_mm, 1)} / ${fmt(r.carrier_mm, 1)}${r.progressive && !r.carrier_mm ? '<br/><span class="note">carrier 0: Parameters → sheet_metal → carrier_mm</span>' : ""}</td>
+      <td class="num">${fmt(r.pitch_mm, 1)} × ${fmt(r.strip_width_mm, 1)}</td><td class="num">${fmt(r.bridge_mm, 1)} / ${fmt(r.edge_mm, 1)} / ${fmt(r.carrier_mm, 1)}${r.progressive ? '<br/><span class="note">carrier: Strip rules → carrier_mm (Parameters carrier_min_mm, carrier_t_factor)</span>' : ""}</td>
       <td class="num">${fmt(r.area_mm2, 0)}</td><td class="num">${fmt(r.material_yield_pct, 1)} %</td>
       <td>${r.used ? `in the RM cost${r.rm && r.rm.yield_pct != null ? ` (version ${r.rm.version}: ${fmt(r.rm.yield_pct, 1)} %${Math.abs(r.rm.yield_pct - r.material_yield_pct) > 0.15 ? " – RM inputs typed or the cost is older: recalculate" : ""})` : ""}` : '<span class="note">compare</span>'}</td></tr>`).join("")}
     </tbody></table></div><p class="note">Material yield = part net area (${fmt(rows[0].net_area_mm2, 0)} mm², 3D volume ÷ thickness) ÷ strip area per part

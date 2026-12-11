@@ -3019,7 +3019,8 @@ async def saved_part_files(request: Request, call_next):
     if request.method != "GET" or not m or not saved_files.is_saved_path(m.group(2)):
         return await call_next(request)
     pid, key = int(m.group(1)), saved_files.file_key(m.group(2), request.url.query)
-    hit = await run_in_threadpool(saved_files.find, pid, key)
+    fresh = "fresh=1" in (request.url.query or "").split("&")          # "Make again" (stage 74c)
+    hit = None if fresh else await run_in_threadpool(saved_files.find, pid, key)
     if hit:
         row, data = hit
         return Response(data, media_type=row["media_type"] or None, headers={

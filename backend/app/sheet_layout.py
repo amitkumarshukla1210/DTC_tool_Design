@@ -32,7 +32,9 @@ def flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
             lines = []
             for e in face.Edges():
                 pts = [e.positionAt(k / 24) for k in range(25)]
-                lines.append(LineString([(p.toTuple()[keep[0]], p.toTuple()[keep[1]]) for p in pts]))
+                # snapped to 0.0001 mm: the end of a closed circle comes back 1e-14 off its start, and an open ring makes
+                # polygonize drop the hole (no piercing punch / die opening for round holes)
+                lines.append(LineString([(round(p.toTuple()[keep[0]], 4) + 0.0, round(p.toTuple()[keep[1]], 4) + 0.0) for p in pts]))
             polys = sorted(polygonize(unary_union(lines)), key=lambda p: -p.area)
             if polys:
                 outer = Polygon(polys[0].exterior)          # polygonize returns the face with its holes cut out
@@ -73,7 +75,7 @@ def strip_variant(fp: dict, feed_len: float, across: float, ops: int, t: float, 
     env = {k: float(v) for k, v in params.items() if isinstance(v, (int, float))}
     # stage 74: utilisation = part net area (3D volume ÷ thickness) ÷ strip area per part, as the RM cost's material yield
     env |= {"t": t, "feed_len": feed_len, "across_w": across, "part_area": net_area or fp["area_mm2"], "operation_count": ops,
-            "blank_l": fp["length_mm"], "blank_w": fp["width_mm"]}
+            "blank_l": fp["length_mm"], "blank_w": fp["width_mm"], "progressive": 1.0}   # the strip layout is the progressive strip
     steps = []
     for r in sorted(mould_db.tables()["strip_rules"], key=lambda r: r["step"]):
         env[r["name"]] = float(formula.evaluate(r["formula"], env))
@@ -241,3 +243,18 @@ def pack_pdf(fp: dict, sl: dict, res: dict, part: dict, rev: str) -> bytes:
               "sheet_metal", "as shown", "1 / 1", f"{part['part_code']}-STRIP", rev, None, rel, hist)]
     doc.build(story)
     return buf.getvalue()
+
+
+def turned(fp: dict) -> dict:
+    """The flat pattern turned 90° (counter-clockwise; a rotation, not a mirror) so its width runs along the feed - for a
+    progressive die whose strip layout feeds the blank width first (stage 74c: the die design used the unturned blank,
+    so the stations overlapped)."""
+    L = fp["length_mm"]
+    rot = lambda p: [round(p[1], 3), round(L - p[0], 3)]
+    out = dict(fp, outline=[rot(p) for p in fp["outline"]], holes=[[rot(p) for p in h] for h in fp.get("holes") or []],
+               length_mm=fp["width_mm"], width_mm=L)
+    if fp.get("bends"):
+        out["bends"] = [dict(b, line=[rot(p) for p in b["line"]], far_side=rot(b["far_side"])) if b.get("line") else dict(b)
+                        for b in fp["bends"]]
+    out["turned"] = True
+    return out

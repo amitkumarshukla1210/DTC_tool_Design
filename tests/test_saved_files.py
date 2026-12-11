@@ -73,3 +73,39 @@ def test_saved_for_every_part_type_and_cache_busters_do_not_make_new_files():
     assert client.get(f"/api/parts/{pid}/rm-cost").status_code == 200
     assert client.get(f"/api/parts/{pid}/tool-design.xyz").status_code == 404
     assert [f["key"] for f in client.get(f"/api/parts/{pid}/saved-files").json()["files"]] == ["drawing.pdf"]
+
+
+def test_a_software_update_alone_does_not_make_files_again_make_again_does(monkeypatch):
+    """Stage 74c: after an update (new software / merged master data) the saved file stays current; 'Make again' (?fresh=1)
+    makes the next revision; a change of the part's own data still does."""
+    from backend.app import output_pack, saved_files
+    pid = add_part(project("SF4"), "plastic_cover.step", "ABS", "injection_moulding", "SF4-1")
+    first = client.get(f"/api/parts/{pid}/rm-cost/export.pdf")
+    assert first.headers["x-dtc-saved"] == "rev 1 (new)"
+    monkeypatch.setattr(saved_files, "software_stamp", lambda: "f" * 40)          # the app was updated
+    again = client.get(f"/api/parts/{pid}/rm-cost/export.pdf")
+    assert again.headers["x-dtc-saved"].startswith("rev 1 of") and again.content == first.content
+    f = next(x for x in client.get(f"/api/parts/{pid}/saved-files").json()["files"] if x["key"] == "rm-cost/export.pdf")
+    assert f["up_to_date"] and f["older"] == "software version" and f["make_again"] == f"/api/parts/{pid}/rm-cost/export.pdf?fresh=1"
+    fresh = client.get(f["make_again"])
+    assert fresh.status_code == 200 and fresh.headers["x-dtc-saved"].endswith("(new)")     # made again (same file: same rev)
+    f = next(x for x in client.get(f"/api/parts/{pid}/saved-files").json()["files"] if x["key"] == "rm-cost/export.pdf")
+    assert f["up_to_date"] and not f["older"]
+    # an output pack made before (its hash still had the software / master stamps) is not out of date after the update
+    st = saved_files.part_state(pid)
+    old = {"auto_hash": "made-by-an-older-version", "state": dict(st, software="old", master="old")}
+    assert output_pack._same_auto(old, st, "now")
+    assert not output_pack._same_auto({"auto_hash": "x", "state": dict(st, part="changed")}, st, "now")
+    # the part's own data changed: out of date as before
+    assert client.put(f"/api/parts/{pid}", json={"name": "Cover changed"}).status_code == 200
+    n = f["revisions"][0]["rev_no"]
+    assert client.get(f"/api/parts/{pid}/rm-cost/export.pdf").headers["x-dtc-saved"] == f"rev {n + 1} (new)"
+
+
+def test_same_data_ignores_new_groups_and_update_stamps():
+    from backend.app import saved_files
+    old = {"part": "a", "master": "m1", "software": "s1"}
+    assert saved_files.same_data(old, {"part": "a", "master": "m2", "software": "s2", "new_table": "x"})
+    assert not saved_files.same_data(old, {"part": "b", "master": "m1", "software": "s1"})
+    assert not saved_files.same_data(None, {"part": "a"})
+    assert saved_files.older_made(old, {"part": "a", "master": "m2", "software": "s1"}) == "master data / rates"
