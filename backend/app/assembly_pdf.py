@@ -134,7 +134,28 @@ def build(tr: dict, part: dict, procs: dict) -> bytes:
     story.append(P(f"Takt = working days × shifts × hours × 3600 × OEE ÷ annual volume = {a['takt_s']:,.1f} s. A station whose work "
                    "is longer than the takt runs in parallel; the line cycle is the slowest station.", note))
 
-    story.append(Paragraph("6. Basis (where each mark-up comes from)", h2))
+    story.append(Paragraph("6. Weld / assembly fixtures", h2))
+    fx = a.get("fixtures") or []
+    if fx:
+        rows = [["Station", "Machine", "Parts held", "Plate mm", "Pads", "Locators", "Clamps", "Copies", f"One set {cur}", f"Total {cur}"]]
+        for f in fx:
+            lay = f["layout"]
+            pl = lay["plate"]
+            rows.append([str(f["no"]), lay["machine_id"] + (" (robot)" if lay["robotic"] else ""), P(", ".join(lay["names"])),
+                         f"{pl[3] - pl[0]:.0f} × {pl[4] - pl[1]:.0f}", str(len(lay["pads"])), str(len(lay["locators"])),
+                         str(len(lay["clamps"])), f"{f['copies']:g}", f"{f['each']:,.0f}", f"{f['total']:,.0f}"])
+        rows.append(["Fixtures", "", "", "", "", "", "", "", "", f"{sum(f['total'] for f in fx):,.0f}"])
+        story.append(_table(rows, th, [W * .07, W * .14, W * .22, W * .1, W * .06, W * .08, W * .07, W * .07, W * .09, W * .1],
+                            total_rows=(len(rows) - 1,)))
+    used = n.get("in:fixture_cost") or n.get("fixtures_cost")
+    story.append(P(("No station holds two or more parts: no fixture. " if not fx else
+                    "Each fixture is designed from the 3D (base plate, rest pads, locators, clamps) and costed from its BOM: plate steel, "
+                    "machining, standard parts, design / build / try-out hours, robotic factor, tool overhead and profit (scope fixture). ")
+                   + (f"A typed fixture cost of {cur} {a.get('fixture_cost') or 0:,.0f} replaces them. " if a.get("fixture_typed") else "")
+                   + (f"Amortised over {v('in:lifetime_volume'):,.0f} assemblies: {cur} {v('calc:fixture_amortisation'):,.4f} per piece; "
+                      "each station fixture is also a line of the project CAPEX plan." if used else ""), note))
+
+    story.append(Paragraph("7. Basis (where each mark-up comes from)", h2))
     rows = [["Item", "Value", "Comes from"]]
     for i in tr.get("inputs", []):
         if i["variable"] in BASIS and i["node"] in n:

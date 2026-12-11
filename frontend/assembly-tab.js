@@ -1,5 +1,5 @@
 // Assembly part page (stage 72a): Joints (editable, Excel, from the 3D), Line (takt, stations, layout) and the landed cost
-// build-up (children by group, value-add, R&D, overhead, profit, packing, logistics). Every number opens its trace.
+// build-up (children by group; stage 72b: Fixtures, one per station, with 3D / drawing / BOM, value-add, R&D, overhead, profit, packing, logistics). Every number opens its trace.
 window.AssyTab = (function () {
   const $ = (id) => document.getElementById(id);
   const api = (...a) => window.DTC.api(...a);
@@ -16,6 +16,7 @@ window.AssyTab = (function () {
   const blocks = () => `
     <div class="card" id="assyJoints" data-tab="joints"><p class="note">Loading joints…</p></div>
     <div class="card" id="assyLine" data-tab="line"><p class="note">Loading the line…</p></div>
+    <div class="card" id="assyFix" data-tab="fixture"><p class="note">Loading the fixtures…</p></div>
     <div class="card" id="assyCost" data-tab="costing"><p class="note">Loading the assembly cost…</p></div>`;
 
   async function load(p) {
@@ -28,6 +29,7 @@ window.AssyTab = (function () {
     rows = view ? view.joints.map((x) => ({ ...x })) : [];
     jointsBox(p, j.problem);
     lineBox(p);
+    fixBox(p);
     costBox(p);
     window.PartTabs?.header();
   }
@@ -64,7 +66,7 @@ window.AssyTab = (function () {
       </tbody></table></div>
       <div class="grid2" style="margin-top:8px">
         <label>Fixture cost (${esc(t?.currency || "INR")}, all weld / assembly fixtures) <input type="number" min="0" step="any" name="fixture_cost"
-          value="${view.fixture_cost ?? ""}" placeholder="0 (stage 72b: fixture rules)" /></label></div>
+          value="${view.fixture_cost ?? ""}" placeholder="blank = fixture rules (Fixtures tab)" /></label></div>
       <div class="dialog-actions"><button type="button" class="btn btn-outline small" id="assyAdd">Add joint</button>
         ${view.saved ? '<button type="button" class="btn btn-outline small" id="assyFrom3d">Use the joints from the 3D</button>' : ""}
         <span class="spacer"></span><button type="submit" class="btn btn-primary small">Save joints and calculate</button></div>
@@ -100,6 +102,42 @@ window.AssyTab = (function () {
         <tr class="total"><td colspan="7">Joining / assembly line per piece</td><td class="calc num">${tv(t, "joining_cost", num(t.nodes.joining_cost?.value, 2))}</td></tr></tbody></table></div>
       <p class="note downloads"><b>Assembly costing report</b> (build-up, child parts by group, joints, line and station layout):
         <a class="link" href="/api/parts/${p.id}/part-costing.pdf">PDF</a></p>`;
+  }
+
+  function fixBox(p) {
+    const box = $("assyFix"), t = tr(p), a = t?.assembly;
+    if (!box) return;
+    const title = '<h3 class="block-title" style="margin-top:0">Weld / assembly fixtures <span class="note">(one per station)</span></h3>';
+    if (!a) { box.innerHTML = `${title}<p class="note">${esc(p.piece?.problem || "Calculate the assembly cost first.")}</p>`; return; }
+    const fx = a.fixtures || [], cur = t.currency, lat = p.piece?.latest, stored = !!lat;
+    const base = `/api/parts/${p.id}/fixtures`;
+    const dl = (f) => stored ? `<a class="link" href="${base}/${f.no}/step">STEP</a> · <a class="link" href="${base}/${f.no}/pdf">PDF</a> · <a class="link" href="${base}/${f.no}/dxf">DXF</a>` : "store first";
+    const used = t.nodes["fixtures_cost"] || t.nodes["in:fixture_cost"];
+    box.innerHTML = `${title}
+      <div class="pp-tiles" style="margin-bottom:8px">
+        <span class="pp-tile"><span>Fixtures (${a.fixture_typed ? "typed" : "rules"})</span><b>${used ? tv(t, t.nodes["fixtures_cost"] ? "fixtures_cost" : "in:fixture_cost", num(a.fixture_cost, 0) + " " + esc(cur)) : "—"}</b></span>
+        <span class="pp-tile"><span>Per assembly (amortised)</span><b>${tv(t, "calc:fixture_amortisation", num(t.nodes["calc:fixture_amortisation"]?.value, 4))}</b></span>
+        <span class="pp-tile"><span>Stations with a fixture</span><b>${fx.length} of ${a.stations.length}</b></span></div>
+      <p class="note">Each station that holds two or more parts gets a fixture designed from the 3D: base plate (parts outline + margin), rest pads under the
+        parts at the base level, locators on two sides, toggle clamps on the outer side (pneumatic on robotic stations) — clamp arms only reach over the
+        outer edge, so the joints stay clear for the torch. Its BOM drives the cost (scope fixture: plate steel, machining, standard parts, design /
+        build / try-out hours, robotic factor, tool overhead and profit) × copies for stations in parallel. Each station is also a line of the
+        project CAPEX plan.${a.fixture_typed ? " <b>The fixture cost typed on the Joints tab replaces the rules.</b>" : ""}</p>
+      <div class="table-wrap"><table class="cost-table" data-nofilter><thead><tr><th>Station</th><th>Parts held</th><th class="num">Plate mm</th>
+        <th class="num">Pads</th><th class="num">Locators</th><th class="num">Clamps</th><th class="num">Copies</th><th class="num">One set</th><th class="num">Total</th><th>Files</th></tr></thead><tbody>
+        ${fx.map((f) => { const l = f.layout, pl = l.plate; return `<tr><td>S${f.no} · ${esc(l.machine_id)}${l.robotic ? ' <span class="badge">robot</span>' : ""}</td>
+          <td>${esc(l.names.join(", "))}${l.notes.length ? `<div class="note">${l.notes.map(esc).join("; ")}</div>` : ""}</td>
+          <td class="num">${num(pl[3] - pl[0], 0)} × ${num(pl[4] - pl[1], 0)}</td><td class="num">${l.pads.length}</td><td class="num">${l.locators.length}</td>
+          <td class="num">${l.clamps.length}</td><td class="num">${num(f.copies, 0)}</td><td class="calc num">${tv(t, `fx${f.no}:calc:fixture_each`, num(f.each, 0))}</td>
+          <td class="calc num">${tv(t, f.node, num(f.total, 0))}${f.is_example ? " •" : ""}</td><td>${dl(f)}</td></tr>`; }).join("")
+          || '<tr><td colspan="10" class="empty">No station holds two or more parts: no fixture.</td></tr>'}
+        ${fx.length ? `<tr class="total"><td colspan="8">Σ station fixtures (${esc(cur)})</td><td class="calc num">${tv(t, "fixtures_cost", num(fx.reduce((s, f) => s + f.total, 0), 0))}</td><td></td></tr>` : ""}</tbody></table></div>
+      ${fx.map((f) => `<details><summary class="note">S${f.no} fixture BOM (${f.bom.length} lines)</summary><div class="table-wrap"><table class="cost-table" data-nofilter>
+        <thead><tr><th>#</th><th>Item</th><th>Specification</th><th>Code / make</th><th class="num">Qty</th><th class="num">Price each</th></tr></thead><tbody>
+        ${f.bom.map((r) => `<tr><td>${r.item}</td><td>${esc(r.name)}</td><td>${esc(r.spec)}</td><td>${esc((r.code + " " + r.make).trim() || "made")}</td><td class="num">${r.qty}</td>
+          <td class="num">${r.price != null ? `${num(r.price, 0)} ${esc(r.currency)}${r.is_example ? " · EXAMPLE" : ""}` : "—"}</td></tr>`).join("")}</tbody></table></div></details>`).join("")}
+      ${fx.length ? `<p class="note downloads"><b>All fixtures</b>: ${stored ? `<a class="link" href="${base}/pack.zip">release pack (ZIP: STEP, drawings, BOM)</a> ·
+        <a class="link" href="${base}/bom.xlsx">BOM and cost (Excel)</a>` : "store the assembly cost (Part costing tab) to download the files"}</p>` : ""}`;
   }
 
   function costBox(p) {

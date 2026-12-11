@@ -668,7 +668,31 @@ def run_assembly_case(a: Audit, name, which) -> dict:
             a.call(name, "get", f"{sub}/part-costing.pdf", file_kind="pdf")
             a.call(name, "get", f"{sub}/piece-cost/export.xlsx", file_kind="xlsx")
             a.call(name, "get", f"{sub}/piece-cost/export.pdf", file_kind="pdf")
+            # stage 72b: station fixtures - Σ stations, each fixture = one set × copies, files open
+            st = a.call(name, "get", f"{sub}/piece-cost/trace") or {}
+            sa, sn = st.get("assembly") or {}, st.get("nodes", {})
+            fx = sa.get("fixtures") or []
+            for f in fx:
+                if abs(f["total"] - f["each"] * f["copies"]) > 1e-6 * max(1, f["total"]):
+                    a._find(name, f"{sub} fixture S{f['no']}", "fixture total is not one set × copies", f"{f['total']} vs {f['each']} × {f['copies']}")
+                _positive(a, name, f"fixture S{f['no']}", f["each"])
+                for k in ("step", "pdf", "dxf"):
+                    a.call(name, "get", f"{sub}/fixtures/{f['no']}/{k}", file_kind=k)
+            if fx and not sa.get("fixture_typed"):
+                got = sn.get("fixtures_cost", {}).get("value", 0.0)
+                if abs(got - sum(f["total"] for f in fx)) > 1e-6 * max(1, got):
+                    a._find(name, f"{sub}/piece-cost/trace", "fixture cost is not Σ station fixtures", f"{got}")
+                a.call(name, "get", f"{sub}/fixtures/pack.zip", file_kind="zip")
+                a.call(name, "get", f"{sub}/fixtures/bom.xlsx", file_kind="xlsx")
     a.call(name, "put", f"{P}/joints", expect="any", json={"joints": [{"process": "no_such"}]})
+    a.call(name, "get", f"{P}/fixtures/99/pdf", expect="any")
+    proj = (a.call(name, "get", P) or {}).get("project_id")
+    if proj:                                       # stage 72b: fixture lines in the CAPEX plan
+        a.call(name, "post", f"/api/projects/{proj}/capex/build")
+        lead = a.call(name, "get", f"/api/projects/{proj}/leader") or {}
+        lines = [i for i in (lead.get("plan") or {}).get("items", []) if i["kind"] == "fixture"]
+        if not lines:
+            a._find(name, f"/api/projects/{proj}/leader", "no fixture line in the CAPEX plan", "")
     return {"case": name, "part_id": root, "ok": True, "piece_inr": tr.get("value_inr")}
 
 

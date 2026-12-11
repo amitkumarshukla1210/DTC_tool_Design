@@ -66,6 +66,7 @@ function renderLeader() {
       ${tile("CAPEX budget", inr(c.budget_inr), `SOP ${esc(pl.sop_date || "not set")}`)}
       ${tile("Tools & moulds", inr(c.tool_inr), "stored tool CAPEX")}
       ${tile("Machines", inr(c.machine_inr), `${l.machines.rows.reduce((a, m) => a + m.machines, 0)} machine(s) from capacity`)}
+      ${c.fixture_inr ? tile("Weld / assembly fixtures", inr(c.fixture_inr), "one per station (assemblies)") : ""}
       ${tile("Total CAPEX", inr(c.total_inr), c.left_inr != null ? `${c.left_inr < 0 ? "over by " + inr(-c.left_inr) : inr(c.left_inr) + " left"}` : "", c.over_budget)}
       ${tile("Open corrections", fmt(l.corrections.length), l.corrections.slice(0, 3).map((x) => esc(x.part_code)).join(", "), l.corrections.length > 0)}
     </div>

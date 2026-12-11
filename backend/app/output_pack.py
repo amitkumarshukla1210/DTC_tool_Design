@@ -113,6 +113,10 @@ CATALOGUE = {
                 {"group": "fea", "kind": "fea", "path": "fea", "label": "FEA results (Excel, pictures)", "weight": 1.0},
                 *COSTS, _get("po", "po-pack.zip", "PO pack (ZIP)", 2), _get("po", "production-data.xlsx", "Production data (Excel)"),
                 _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],
+    "assembly": [_get("design", "fixtures/pack.zip", "Fixture release pack: 3D, drawings, BOM per station (ZIP)", 3),   # stage 72b
+                 _get("rm", "fixtures/bom.xlsx", "Fixture BOM and cost (Excel)"),
+                 _get("part_cost", "part-costing.pdf", "Assembly costing report – landed cost (PDF)"),
+                 _get("part_cost", "piece-cost/export.xlsx", "Assembly cost (Excel)")],
 }
 
 _LOCK = threading.Lock()
@@ -135,6 +139,8 @@ def rev_label(n: int) -> str:
 def part_type(part_id: int) -> str:
     from . import register, register_setup
     d = register.part_detail(part_id, with_rm=False)
+    if d.get("is_assembly"):                        # stage 72b: assemblies have a pack of their own (costing + fixtures)
+        return "assembly"
     proc = register_setup.processes().get(d.get("process") or "")
     return (proc or {}).get("part_type") or ""
 

@@ -2238,7 +2238,49 @@ An assembly (a part with child parts) now has its own cost, built up to the **la
 
 The 3D files are `samples/dc_motor.step` and `samples/sofa_3_seater.step`. Every buy price, process, machine and rate is **EXAMPLE** until you replace it.
 
-Stage 72b adds fixture cost rules and the 3D fixture design (until then, type the fixture cost on the Joints tab).
+Stage 72b adds the fixtures (next section); a fixture cost typed on the Joints tab still replaces them.
+
+## Weld and assembly fixtures: one per station, designed and costed from its BOM (stage 72b)
+
+Every station of the assembly line that holds **two or more parts** gets a fixture (welding and assembly stations; loading, labelling,
+inspection, test and balancing stations have none). Open the assembly → **Fixtures** tab.
+
+**The design** (from the 3D of the assembly, Z up):
+
+| Element | Rule (Master data → Parameters, part type assembly) |
+|---|---|
+| Base plate | parts outline + `fixture_margin_mm` each side, at least `fixture_min_plate_mm`, `fixture_plate_t_mm` thick, C45 / S50C |
+| Rest pads | `fixture_pads_per_part` under each part at the base level (3-2-1); parts sitting on other parts rest on them |
+| Locators | `fixture_locators_per_part` on two sides of each part (a part on top of others: a post outside the outline with an arm in) |
+| Clamps | `fixture_clamps_per_part` on the outer side of each part + `fixture_clamps_per_weld_joint`; arms reach only `fixture_clamp_reach_mm` over the outer edge, so the joints stay clear for the torch / gun; pneumatic clamps on robotic stations |
+
+Pieces of one part touching each other (a lamination stack, two magnets) are held as one stack; a part inside another (a bearing in
+its housing) is located by that part and has no pads, locators or clamps of its own. A part not placed in the assembly 3D uses its own
+3D size, laid beside the others (the note says so).
+
+**The cost** (Master data → Cost formulas, scope `fixture`, run per station on the design's BOM):
+
+| Line | Formula |
+|---|---|
+| Plate steel | plate L × W × t × density × Rates tool_material **C45 / S50C** |
+| Machining | (`fixture_mach_base_h` + plate m² × `fixture_mach_h_per_m2` + items × `fixture_mach_h_per_item`) × process_hour **CNC milling** |
+| Standard parts | pads, locators, clamps × Mould & die database → Standard parts (elements *Fixture rest pad / locator / clamp / clamp (pneumatic)*) |
+| Design, build, try-out | hours from Parameters × process_hour **Design**, **Fitting & assembly**, **Tryout** |
+| Robotic factor | direct cost × `fixture_robot_factor` on a robotic station |
+| Overhead, profit | Rates tool_commercial **tool_overhead_pct**, **tool_profit_pct** |
+| Station fixtures | one set × **copies** (a station running in parallel needs a copy each) |
+
+Σ station fixtures = the assembly's fixture cost → **amortised** over annual volume × programme years in the landed cost, and each
+station fixture is a **'fixture' line of the project CAPEX plan** (Project dashboard → Build CAPEX plan; tile "Weld / assembly fixtures").
+A fixture cost typed on the Joints tab replaces the rules (one CAPEX line).
+
+**Outputs** per station: 3D (STEP), drawing (PDF with top / front view, BOM, cost, 3D picture; DXF); for all stations: the fixture
+BOM and cost (Excel) and the release pack (ZIP). The assembly's **Output pack** now holds the fixture pack, the BOM, the assembly
+costing report (new section 6 "Weld / assembly fixtures") and the assembly cost Excel.
+
+EXAMPLE values shipped (replace with your fixture maker's numbers): 19 Parameters `fixture_*`, 4 standard parts (toggle clamp ₹1,800,
+pneumatic clamp ₹9,500, locating pin ₹650, rest pad ₹450). Effect on the examples: DC motor ₹484.28 → ₹485.28 per motor
+(fixtures ≈ ₹19.7 lakh over 25 lakh motors); couch ₹8,550.55 → ₹8,592.02 (fixtures ≈ ₹8.3 lakh over 25,000 couches).
 
 ## User guide
 

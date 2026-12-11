@@ -13,6 +13,9 @@ The line: joints in sequence, a new station when the machine changes or the takt
 runs on stations in parallel. Cycle = slowest station. Station cost = (MHR + operators × labour rate) × parallel stations ×
 line cycle ÷ 3600 (Parameters charge_idle_time = 1, a dedicated line), or × its own time (0, a shared shop).
 
+Fixtures (stage 72b, fixture.py): one per station that holds parts, designed and costed from its BOM; a typed fixture
+cost replaces them.
+
 The assembly cost shows three figures: value-add (joining + consumables + fixture), roll-up (children + value-add) and the
 full should-cost (roll-up + rejection, overhead, profit, packing, logistics; overhead and profit on the value-add only unless
 markup_on_children = 1).
@@ -301,7 +304,8 @@ def params() -> dict:
 def master_hash() -> str:
     setup = costing_setup.tables()
     data = {"formulas": [r for k in ("cost_formulas", "formula_inputs") for r in setup[k]
-                         if r["scope"] in (JOIN_SCOPE, ASSY_SCOPE, "mhr", "labour")],
+                         if r["scope"] in (JOIN_SCOPE, ASSY_SCOPE, "fixture", "mhr", "labour")],
+            "fixture_parts": [r for r in mould_db.tables()["standard_parts"] if str(r.get("element") or "").startswith("Fixture")],
             "machines": setup["machines"], "grades": setup["labour_grades"], "parameters": params(),
             "processes": processes(), "rules": rules()}
     return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
@@ -676,11 +680,29 @@ def run(part_id: int, country: str | None = None) -> dict:
               names={**{f"w{st['no']}": f"st{st['no']}:time" for st in stations}, **{f"p{st['no']}": f"st{st['no']}:parallel" for st in stations},
                      "cycle": "line:cycle_s"}, description="Work time ÷ (stations × line cycle)")
 
-    # the roll-up (scope assembly)
+    # the fixtures: one per station that holds parts (fixture.py), unless a fixture cost is typed
+    from . import fixture as fixture_mod
+    try:
+        fixtures = fixture_mod.for_assembly(t, d, stations, child_rows, country, cur, as_of, setup, fx_cur)
+    except (fixture_mod.FixtureError, rates.RateError) as exc:
+        raise AssemblyError(f"Fixtures: {exc}") from None
+    for f in fixtures:
+        missing += f["missing"]
     fixture = typed.get("fixture_cost")
+    if fixture is not None:
+        fix_item = (float(fixture), cur, you | {"note": you["note"] + " - replaces the fixture rules"}, True)
+    elif fixtures:
+        fn = {f"f{f['no']}": f["node"] for f in fixtures}
+        t.compute("fixtures_cost", "Fixtures (Σ station fixtures)", " + ".join(fn), cur, money=True, names=fn,
+                  description="One fixture per station that holds parts, × copies for stations in parallel (Fixture tab)")
+        fix_item = "fixtures_cost"
+    else:
+        fix_item = (0.0, cur, reg("No station holds parts (no welding / assembly joint between two parts): no fixture"), True)
+
+    # the roll-up (scope assembly)
     items = {
         "children_cost": "children_cost", "joining_cost": "joining_cost", "consumables_cost": "consumables_cost",
-        "fixture_cost": (fixture or 0.0, cur, you if fixture else reg("No fixture cost typed (stage 72b adds the fixture rules)"), True),
+        "fixture_cost": fix_item,
         "lifetime_volume": ((volume or 0) * (years or 0), "pcs", reg(f"{vnote} × {years} programme years"), False),
         "total_weight_kg": (weight, "kg", reg("Σ child weight × quantity (3D volume × density; sub-assemblies: their weight)"), False),
     }
@@ -733,6 +755,9 @@ def run(part_id: int, country: str | None = None) -> dict:
                       "time_s": t.value(f"st{st['no']}:time"), "parallel": t.value(f"st{st['no']}:parallel"),
                       "cycle_s": t.value(f"st{st['no']}:cycle"), "operators": st["operators"], "cost": t.value(f"st{st['no']}:cost"),
                       "node": f"st{st['no']}:cost"} for st in stations],
+        "fixtures": [{k: f[k] for k in ("no", "node", "each", "total", "copies", "inr", "plate_kg", "is_example", "layout", "bom")}
+                     for f in fixtures],
+        "fixture_typed": fixture is not None, "fixture_cost": t.value(names["fixture_cost"]) if "fixture_cost" in names else None,
         "takt_s": takt, "cycle_s": t.value("line:cycle_s"), "balance_pct": t.value("line:balance_pct"), "annual_volume": volume,
         "figures": {"value_add": t.value("calc:value_add"), "rollup": t.value("calc:rollup_cost"), "ex_works": t.value("calc:ex_works"),
                     "full": t.value(result)},
@@ -743,7 +768,7 @@ def run(part_id: int, country: str | None = None) -> dict:
                   "overrides": (d.get("trace_overrides") or {}).get("piece") or {}, "volume": volume,
                   "rates": sorted(x["id"] for x in out["rates_used"]), "as_of": as_of, "master": master_hash()}
     out["is_example"] = (any(x.get("is_example") for x in out["rates_used"]) or example_kids
-                         or any(j["is_example"] for j in jrows))
+                         or any(j["is_example"] for j in jrows) or any(f["is_example"] for f in fixtures))
     return out
 
 
