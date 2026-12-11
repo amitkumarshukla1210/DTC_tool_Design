@@ -14,6 +14,7 @@ FORGING_ITEMS = {
     "slenderness": "Longest ÷ second size of the part (L/D): high = fullering / rolling first",
     "part_l": "Part length across the press stroke (mm)", "part_w": "Part width across the press stroke (mm)",
     "part_h": "Part height along the press stroke (mm)",
+    "deep_half_mm": "Depth of the deeper die half from the parting plane (mm, stage 71b)",
     "hot_flow_mpa": "Flow stress at forging temperature (Forging data)", "cold_flow_mpa": "Flow stress cold (Forging data)",
     "heating_kwh_kg": "Heating energy per kg of billet (Forging data)", "die_life_parts": "Die life of a hot closed die (Forging data)",
     "heated": "1 if the billet is heated (Forging processes)", "has_flash": "1 if the die makes flash (Forging processes)",

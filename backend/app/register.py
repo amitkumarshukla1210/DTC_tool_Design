@@ -3568,6 +3568,19 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
         from . import drawing_data
         return d, rev, drawing_data.attach(part_id, out)
     part_type = (register_setup.processes().get(d["process"]) or {}).get("part_type")
+    if part_type == "forging":                 # stage 71b: finisher, blocker, fuller, trim & pierce dies
+        from . import forging_die
+        d, rev, shape = _revision_shape(part_id)
+        try:
+            out = forging_die.designs(d, rev, shape, tr)
+        except tool_design.DesignError as exc:
+            raise RegisterError(str(exc)) from None
+        if key:
+            out = [(k, des) for k, des in out if des["key"] == key]
+            if not out:
+                raise RegisterError(f"There is no die '{key}' in this forging die set.")
+        from . import drawing_data
+        return d, rev, drawing_data.attach(part_id, out)
     if part_type not in ("plastic", "die_casting", "eps", "blow", "foundry"):
         raise RegisterError(f"A detailed tool design is made for sheet-metal dies and for moulds (plastic, die casting, EPS, "
                             f"blow moulding); this part's process is {d['process']}.")
@@ -3743,6 +3756,14 @@ def _tool_design_file_build(part_id: int, kind: str, key: str | None = None) -> 
         extra = {f"T{k:02d}_{tool_drawings._safe(des['name'])}/{code}_T{k:02d}_{tool_drawings._safe(des['key'])}_3D_viewer.html":
                  outputs3d.viewer_html(outputs3d.viewer_data(d, des, rev["rev"], prod.get(des["key"]))).encode("utf-8") for k, des in designs}
         pdfs = {k: _drawing_set(part_id, d, des, k, rev) for k, des in designs}
+        if designs and designs[0][1].get("part_type") == "forging":     # stage 71b: forging, sequence and fill check sheets
+            from . import forging_draw, forging_sim
+            for build in (forging_draw.forging_pdf, forging_draw.sequence_pdf, forging_sim.pdf):
+                try:
+                    data, fname = build(part_id)
+                except (tool_design.DesignError, ValueError):
+                    continue
+                extra[f"Forging/{fname}"] = data
         return tool_drawings.release_zip(d, designs, rev["rev"], extra, pdfs), "application/zip", f"{code}_tool_design{tag}.zip"
     k, des = designs[0]
     stem = f"{code}_T{k:02d}_{tool_drawings._safe(des['key'])}"

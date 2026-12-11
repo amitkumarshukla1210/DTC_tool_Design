@@ -431,7 +431,20 @@ function forgingBlock(p) {
     <p class="note">${stored ? "" : "<b>Live preview, not stored yet.</b> "}Country ${esc(tr.country)} · rates of ${esc(tr.as_of)}. Click any value for its formula,
       inputs, sources and rate versions. The part cost uses this cycle, the MHR of ${esc(m.machine_id)}, the process extra and the die life.
       ${stored ? `Stored ${esc(v.created_at.slice(0, 16).replace("T", " "))} by ${esc(v.created_by)} · ${esc(v.reason)}.
-      <a class="link" href="/api/parts/${p.id}/tool-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/tool-cost/export.pdf">PDF</a>` : ""}</p>`;
+      <a class="link" href="/api/parts/${p.id}/tool-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/tool-cost/export.pdf">PDF</a>` : ""}</p>
+    <div class="card"><h4>Forging drawings and fill check</h4>
+      <p class="downloads"><a class="link" href="/api/parts/${p.id}/forging/drawing.pdf">⬇ Forging drawing (PDF)</a> ·
+        <a class="link" href="/api/parts/${p.id}/forging/sequence.pdf">⬇ Sequence drawing (PDF)</a> ·
+        <a class="link" href="/api/parts/${p.id}/forging/fill.pdf">⬇ Fill check (PDF)</a> ·
+        <a class="link" href="/api/parts/${p.id}/forging/fill.video">⬇ Fill check video</a>
+        <button type="button" class="btn btn-outline small" id="fgFill">Show the fill check</button></p>
+      <div id="fgFillOut"></div></div>
+    <details class="card add-insert" id="tdBox"><summary class="btn btn-outline small">Forging die design: 3D die set, drawings (PDF / DXF), FEA</summary>
+      <p class="note">Finisher (impression, flash land and gutter), blocker / fuller when the part needs one, trim &amp; pierce die and die holders,
+        designed in 3D with the die block sizes of the die cost above; a drawing of every made part, release pack, die stress FEA.
+        A first-cut design by the Design rules (Master data, part type forging) for your die designer to check and release.</p>
+      <button type="button" class="btn btn-primary small" id="tdRun">Make the die design</button> <span class="status" id="tdStatus"></span>
+      <div id="cvBox"></div><div id="mcBox"></div><div id="tdOut"></div></details>`;
   }
   const typed = p.tool_inputs || {};
   const onoff = (name, label) => `<label>${label} <select name="${name}"><option value="">Parameters</option>
@@ -1037,6 +1050,7 @@ $("panelBody").addEventListener("click", async (e) => {
     return;
   }
   if (e.target.id === "tdRun") return cavitiesFirst();
+  if (e.target.id === "fgFill") return forgingFillLoad();
   if (e.target.id === "tdCavities") return cavitiesForm(false);
   if (e.target.id === "tdMachine") return machineForm(false);
   if (e.target.id === "fixOpen") return fixPreview(true);
@@ -1847,6 +1861,28 @@ async function machineCheck() {
 }
 
 // detailed tool design: every die stage / the mould in 3D with drawings (stage 27)
+// forged parts (stage 71b): fill check of the preform against the finisher die
+async function forgingFillLoad() {
+  const out = $("fgFillOut");
+  out.innerHTML = '<p class="note">Checking the fill… (a few seconds)</p>';
+  try {
+    const r = await api(`/api/parts/${part.id}/forging/fill`);
+    const lab = { ok: "fills", watch: "little reserve", underfill: "under-fill risk", lap: "lap / fold risk" };
+    out.innerHTML = `<p class="${r.ok ? "note" : "warn"}"><b>${esc(r.summary)}</b> · ${fmt(r.fill_pct, 1)} % filled ·
+        preform ${esc(r.preform.name)} ${esc(r.preform.size)} brings ${fmt(r.brings_cm3, 1)} cm³ for ${fmt(r.needs_cm3, 1)} cm³
+        (forging + flash)${r.is_example ? ' · <span class="badge badge-example">EXAMPLE rules</span>' : ""}</p>
+      <img src="/api/parts/${part.id}/forging/fill.png?t=${Date.now()}" alt="Forging coloured by fill" style="display:block;max-width:560px;width:100%;border:1px solid #e3e6ea" />
+      <div class="table-wrap"><table class="cost-table"><thead><tr><th>Slice</th><th>From–to (mm)</th><th class="num">Needs cm³</th>
+        <th class="num">Brings cm³</th><th class="num">Filled %</th><th>Result</th></tr></thead><tbody>
+        ${r.rows.map((x) => `<tr><td>${x.slice}</td><td>${fmt(x.from_mm, 1)} – ${fmt(x.to_mm, 1)}</td><td class="num">${fmt(x.needs_cm3, 2)}</td>
+          <td class="num">${fmt(x.brings_cm3, 2)}</td><td class="num">${fmt(x.fill_pct, 1)}</td>
+          <td>${x.status === "ok" ? lab.ok : `<b>${lab[x.status]}</b>`}</td></tr>`).join("")}</tbody></table></div>
+      <p class="note">Volume-distribution check (Design rules: fill_slices, flow_reach_mm, underfill_pct, lap_ratio), not a finite-element flow simulation.</p>`;
+  } catch (err) {
+    out.innerHTML = `<p class="status error">${esc(err.message)}</p>`;
+  }
+}
+
 async function toolDesignLoad() {
   const out = $("tdOut");
   status($("tdStatus"), "Designing the tool(s) in 3D… (a few seconds per tool)");

@@ -103,8 +103,15 @@ CATALOGUE = {
     "machined": [*PART_2D, _get("design", "tool-design.zip", "Fixture release pack (ZIP)", 2),
                  _get("3d", "tool-design.step", "3D fixture (STEP)", 2), *COSTS,
                  _get("po", "production-data.xlsx", "Production data (Excel)"), _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],
-    "forging": [*PART_2D, *COSTS, _get("po", "production-data.xlsx", "Production data (Excel)"),
-                _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],   # stage 71a; the forging die design follows in 71b
+    "forging": [_job("fea", "fea", "FEA of the finisher dies", weight=10.0),                       # stage 71a cost, 71b die design
+                _get("design", "tool-design.zip", "Forging die release pack (ZIP)", 3), _get("design", "tool-design.png", "Finisher die picture (PNG)"),
+                _get("2d", "forging/drawing.pdf", "Forging drawing (PDF)"), _get("2d", "forging/sequence.pdf", "Forging sequence (PDF)"), *PART_2D,
+                _get("3d", "tool-design.step", "3D finisher die (STEP)", 2), _get("3d", "tool-design.stl", "3D finisher die (STL)", 2),
+                _get("3d", "tool-design.html", "3D viewer (HTML)", 2),
+                _get("sim", "forging/fill.pdf", "Fill check (PDF)"), _get("sim", "forging/fill.video", "Fill check video", 2),
+                {"group": "fea", "kind": "fea", "path": "fea", "label": "FEA results (Excel, pictures)", "weight": 1.0},
+                *COSTS, _get("po", "po-pack.zip", "PO pack (ZIP)", 2), _get("po", "production-data.xlsx", "Production data (Excel)"),
+                _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],
 }
 
 _LOCK = threading.Lock()

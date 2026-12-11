@@ -457,6 +457,21 @@ def outline(path: str, axis: str) -> dict:
             "holes": len(holes), "hole_area_mm2": round(sum(h.area for h in holes), 3)}
 
 
+def parting(path: str, axis: str) -> dict:
+    """Parting plane of the dies (stage 71b): square to the press stroke, through the largest cross-section of the part (the middle
+    of the band of sections within 2 % of the largest). parting_mm from the lower end, deep_half_mm = the deeper die half."""
+    from .geometry import load_step
+    from .mould_design import _orient, _section_area
+    s = _orient(load_step(path), axis)
+    bb = s.BoundingBox()
+    zs = [bb.zmin + bb.zlen * (k + 0.5) / 9 for k in range(9)]
+    areas = [_section_area(s, z) for z in zs]
+    top = max(areas) or 1.0
+    band = [z for z, a in zip(zs, areas) if a >= 0.98 * top]
+    pz = sum(band) / len(band) - bb.zmin
+    return {"parting_mm": round(pz, 3), "height_mm": round(bb.zlen, 3), "deep_half_mm": round(max(pz, bb.zlen - pz), 3)}
+
+
 def stroke_axis(g: dict, proc: dict) -> str:
     """Press stroke: across the largest projected area (closed / open die, parting plane), or along the part's length
     (cold heading, extrusion, upsetting: Forging processes → stroke_axis = length)."""
@@ -473,7 +488,7 @@ def features_of(rev: dict, proc: dict) -> dict:
     from . import projects_db as db
     g = rev["geometry"] or {}
     axis = stroke_axis(g, proc)
-    key = f"v1:{axis}"
+    key = f"v2:{axis}"
     cached = (g.get("forging") or {}).get(key)
     if cached:
         return cached
@@ -482,7 +497,7 @@ def features_of(rev: dict, proc: dict) -> dict:
     path = file_store.path_of(dict(row)) if row else None
     if not path or not path.exists():
         raise ForgingError("The 3D file of this revision is not in the storage folder, so the forging cannot be measured.")
-    f = outline(str(path), axis)
+    f = outline(str(path), axis) | parting(str(path), axis)
     geo = dict(g)
     geo["forging"] = dict(g.get("forging") or {}) | {key: f}
     with db.engine().begin() as conn:
@@ -621,6 +636,8 @@ def run(part_id: int, country: str | None = None) -> dict:
         "part_l": (across[0], "mm", cad | {"note": f"Bounding box across the stroke ({pull.upper()})"}),
         "part_w": (across[1], "mm", cad | {"note": f"Bounding box across the stroke ({pull.upper()})"}),
         "part_h": (g["bbox_axes_mm"][pull], "mm", cad | {"note": f"Bounding box along the stroke ({pull.upper()})"}),
+        "deep_half_mm": (f["deep_half_mm"], "mm", cad | {"note": f"Parting plane through the largest section, {f['parting_mm']:g} mm "
+                                                               f"from the lower end of {f['height_mm']:g} mm: the deeper die half"}),
         "hot_flow_mpa": (float(mat["hot_flow_mpa"]), "MPa", dsrc("hot_flow_mpa")),
         "cold_flow_mpa": (float(mat["cold_flow_mpa"]), "MPa", dsrc("cold_flow_mpa")),
         "heating_kwh_kg": (float(mat["heating_kwh_kg"]), "kWh/kg", dsrc("heating_kwh_kg")),

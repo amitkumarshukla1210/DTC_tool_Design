@@ -170,7 +170,14 @@ def part(part_id: int, made: tuple | None = None) -> dict:
     out = []
     for k, des in designs:
         pt = des.get("part_type", tr.get("part_type", ""))
-        if tr.get("dies"):
+        if tr.get("part_type") == "forging":          # stage 71b: the forging die set cost split over its dies
+            from . import forging_die
+            split = forging_die.cost_lines(tr, [x["key"] for _, x in designs])
+            if des["key"] not in split:
+                continue
+            lines, value = split[des["key"]]
+            fx = tr["value_inr"] / tr["value"] if tr["value"] else 1.0
+        elif tr.get("dies"):
             die = next((x for x in tr["dies"] if x["key"] == des["key"]), None)
             if not die:
                 continue
