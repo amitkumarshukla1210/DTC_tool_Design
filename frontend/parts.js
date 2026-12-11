@@ -959,12 +959,14 @@ async function savedFilesLoad() {
   try {
     const r = await api(`/api/parts/${part.id}/saved-files`);
     const kb = (b) => (b >= 1048576 ? `${fmt(b / 1048576, 1)} MB` : `${fmt(b / 1024, 0)} kB`);
-    out.innerHTML = r.files.length ? `<p class="note">${r.files.length} file(s), ${kb(r.total_bytes)} with all revisions. <b>Out of date</b> = the data changed
-      after it was made: the next revision is made when you download it again. Earlier revisions stay here.</p>
+    out.innerHTML = r.files.length ? `<p class="note">${r.files.length} file(s), ${kb(r.total_bytes)} with all revisions. <b>Out of date</b> = the part's data changed
+      after it was made: the next revision is made when you download it again. A software update or new master data alone does
+      not make a file again: use <b>Make again</b> when you want the new version. Earlier revisions stay here.</p>
       <div class="table-wrap"><table class="cost-table"><thead><tr><th>File</th><th>Rev</th><th>State</th><th>What changed</th><th>By / when</th><th class="num">Size</th></tr></thead><tbody>
       ${r.files.map((f) => f.revisions.map((v, i) => `<tr${i ? ' class="muted"' : ""}><td>${i ? "" : `<b>${esc(f.label)}</b><br/>`}
           <a class="link" href="/api/parts/${part.id}/saved-files/${v.id}">⬇ ${esc(v.filename)}</a></td><td>${v.rev_no}</td>
-        <td>${i ? '<span class="note">earlier</span>' : v.current ? '<span class="badge status">up to date</span>' : '<span class="badge missing">out of date</span>'}</td>
+        <td>${i ? '<span class="note">earlier</span>' : v.current ? '<span class="badge status">up to date</span>' : '<span class="badge missing">out of date</span>'}
+          ${!i && v.older ? `<br/><span class="note">made with older ${esc(v.older)}</span> <a class="link" href="${esc(f.make_again)}" target="_blank" rel="noopener">↻ Make again</a>` : ""}</td>
         <td>${esc(v.changed)}</td><td>${esc(v.created_by)} · ${esc(String(v.created_at).slice(0, 16).replace("T", " "))}</td>
         <td class="num">${kb(v.size_bytes)}</td></tr>`).join("")).join("")}</tbody></table></div>`
       : '<p class="note">No file made yet: every drawing, tool design, cost sheet, report or video you download is saved here.</p>';

@@ -12,6 +12,10 @@ to the part (revisions, tool costs, inserts, drawing data, reviews, machine, cav
 the linked insert parts, the master data and rates files, the drawing settings (company, logo, checked / approved by) and
 the software version. Each group is hashed on its own, so a new revision says what changed.
 
+Stage 74c: a software update or a master-data merge ALONE does not make a file again (NOT_AUTO): the saved file stays the
+current one until the part's own data changes (a recalculated cost is a new row of the part, so new rates show that way),
+or until "Make again" (?fresh=1) asks for it. Saved files says when a file was made with older software / master data.
+
 Applies to every part type (plastic, die casting, foundry, sheet metal, EPS, blow moulding, machined): it works on the
 download path, not on the process.
 
@@ -40,7 +44,8 @@ FILE_PATHS = ("simulation/video",)                      # files without a file s
 NOT_SAVED = (re.compile(r"^fea/\d+\.png$"), re.compile(r"^sim-runs/"), re.compile(r"^saved-files"), re.compile(r"^output-packs"),
              re.compile(r"^files/"))                    # already saved runs and uploads, and the saved files themselves
 OWN_TABLES_SKIPPED = {"saved_files", "output_packs", "output_pack_auto"}   # the files made, not their inputs
-CACHE_BUSTERS = ("t", "_")                              # query parameters a page adds only to get a fresh picture
+CACHE_BUSTERS = ("t", "_", "fresh")                     # query parameters a page adds only to get a fresh picture / file
+NOT_AUTO = ("software", "master")                       # groups that alone do not make a file again (stage 74c)
 GROUP_LABELS = {"part": "part data", "project": "project", "inserts": "insert parts", "master": "master data / rates",
                 "brand": "drawing settings (logo, company)", "software": "software version", "revisions": "part revision (3D)",
                 "tool_costs": "tool cost", "part_inserts": "inserts", "tool_drawing_data": "drawing data",
@@ -120,7 +125,28 @@ def part_state(part_id: int, conn=None) -> dict:
 
 
 def state_hash(state: dict) -> str:
-    return _h(state)
+    """Hash of the groups that make a file out of date (software / master data alone do not: NOT_AUTO)."""
+    return _h({k: v for k, v in state.items() if k not in NOT_AUTO})
+
+
+def same_data(old: dict | None, new: dict, skip=()) -> bool:
+    """The part's own data is the same as when `old` was taken (groups in NOT_AUTO and skip left out; a group the old
+    state did not have yet, e.g. a table a newer version added, is not a change)."""
+    if not old:
+        return False
+    ign = set(NOT_AUTO) | set(skip)
+    return all(old[k] == v for k, v in new.items() if k not in ign and k in old)
+
+
+def older_made(old: dict | None, new: dict) -> str:
+    """'' or which of software / master data is newer now than when the file was made."""
+    if not old:
+        return ""
+    return ", ".join(GROUP_LABELS[k] for k in NOT_AUTO if k in old and old[k] != new.get(k))
+
+
+def is_current(row: dict, now_state: dict, now_hash: str | None = None) -> bool:
+    return row["state_hash"] == (now_hash or state_hash(now_state)) or same_data(row.get("state"), now_state)
 
 
 def what_changed(old: dict | None, new: dict) -> str:
@@ -160,7 +186,7 @@ def find(part_id: int, key: str) -> tuple[dict, bytes] | None:
         row = latest(part_id, key, conn)
         if not row:
             return None
-        if row["state_hash"] != state_hash(part_state(part_id, conn)):
+        if not is_current(row, part_state(part_id, conn)):
             return None
         data = read(row, conn)
     return (row, data) if data is not None else None
@@ -210,7 +236,8 @@ def label(key: str) -> str:
 def listing(part_id: int) -> dict:
     """Every saved file of the part, newest revision first, with 'current' = made from the data as it is now."""
     with db.engine().connect() as conn:
-        now = state_hash(part_state(part_id, conn))
+        now_state = part_state(part_id, conn)
+        now = state_hash(now_state)
         rows = [dict(r) for r in conn.execute(select(db.saved_files).where(db.saved_files.c.part_id == part_id)
                                               .order_by(db.saved_files.c.file_key, db.saved_files.c.rev_no.desc())).mappings()]
     files: dict = {}
@@ -218,10 +245,13 @@ def listing(part_id: int) -> dict:
         f = files.setdefault(r["file_key"], {"key": r["file_key"], "label": label(r["file_key"]), "revisions": []})
         f["revisions"].append({"id": r["id"], "rev_no": r["rev_no"], "filename": r["filename"], "size_bytes": r["size_bytes"],
                                "changed": r["changed"], "created_by": r["created_by"], "created_at": r["created_at"],
-                               "current": not f["revisions"] and r["state_hash"] == now})
+                               "current": not f["revisions"] and is_current(r, now_state, now),
+                               "older": "" if f["revisions"] else older_made(r.get("state"), now_state)})
     out = sorted(files.values(), key=lambda f: f["label"])
     for f in out:
         f["up_to_date"] = f["revisions"][0]["current"]
+        f["older"] = f["revisions"][0]["older"]
+        f["make_again"] = f"/api/parts/{part_id}/{f['key']}{'&' if '?' in f['key'] else '?'}fresh=1"
     return {"part_id": part_id, "files": out, "total_bytes": sum(r["size_bytes"] or 0 for r in rows)}
 
 
