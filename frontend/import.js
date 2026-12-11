@@ -127,6 +127,9 @@ function renderTree() {
     }).join("") + "</tbody>";
   $("preview").hidden = false;
   status($("commitStatus"), "");
+  $("famOn").checked = false;
+  $("famRows").dataset.pt = "";
+  famRefresh();
 }
 
 // Ask the server again (material first, then geometry and inserts) when the material or the inserts change.
@@ -163,6 +166,73 @@ $("tree").addEventListener("change", (e) => {
   }
 });
 
+// ---------- family tool (stage 71c): process first, then the family tick asks for the 2nd-4th part drawing ----------
+const FAM_MODES = { plastic: ["same_shot"], eps: ["same_shot"], die_casting: ["same_shot"], blow: ["same_shot"], foundry: ["same_shot"],
+  sheet_metal: ["same_shot", "swap_inserts"] };
+const FAM_LABEL = { same_shot: "Same shot / same stroke (all parts every shot)", swap_inserts: "Common die set, swap inserts" };
+let famCands = [];
+function famLead() {                                // the first ticked part (not an assembly) and its process type
+  const tr = [...document.querySelectorAll("#tree tr[data-key]")].find((r) => r.querySelector(".reg")?.checked && !manifest.defs[r.dataset.key].is_assembly);
+  if (!tr) return null;
+  const proc = tr.querySelector("[name=process]").value;
+  const pt = (meta.processes.find((x) => x.code === proc) || {}).part_type;
+  return { tr, proc, pt, material: tr.querySelector("[name=material]").value };
+}
+async function famRefresh() {
+  if (!manifest) return;
+  const lead = famLead();
+  const ok = lead && FAM_MODES[lead.pt];
+  $("famCard").hidden = !ok;
+  if (!ok) { $("famOn").checked = false; $("famBody").hidden = true; return; }
+  $("famBody").hidden = !$("famOn").checked;
+  const cur = $("famMode").value;
+  $("famMode").innerHTML = FAM_MODES[lead.pt].map((m) => `<option value="${m}" ${m === cur ? "selected" : ""}>${esc(FAM_LABEL[m])}</option>`).join("");
+  if (!$("famOn").checked) return;
+  if ($("famRows").dataset.pt !== lead.pt) {
+    famCands = await api(`/api/families/candidates?part_type=${lead.pt}`).catch(() => []);
+    const opts = famCands.filter((c) => !c.family_id).map((c) => `<option value="${c.id}">${esc(c.part_code)} · ${esc(c.name)}</option>`).join("");
+    $("famRows").innerHTML = `<tr><td>1</td><td colspan="2" class="note">The part above (${esc(lead.tr.querySelector("[name=name]").value)})</td><td class="note">its material</td>
+        <td class="num"><input type="number" min="1" max="64" step="1" style="width:70px" name="fcav1" ${lead.pt === "sheet_metal" ? "disabled" : ""} /></td>
+        <td class="num"><input type="number" min="0" max="100" step="0.01" style="width:80px" name="fpct1" placeholder="auto" /></td></tr>` +
+      [2, 3, 4].map((n) => `<tr data-fam="${n}"><td>${n}</td>
+        <td><input type="file" accept=".step,.stp" name="ffile${n}" aria-label="Part ${n} STEP" />
+          <div class="note">or <select name="fpart${n}"><option value="">— a registered part —</option>${opts}</select></div></td>
+        <td><input name="fcode${n}" placeholder="auto" style="width:120px" /></td>
+        <td><select name="fmat${n}">${materialOptions("")}</select></td>
+        <td class="num"><input type="number" min="1" max="64" step="1" style="width:70px" name="fcav${n}" ${lead.pt === "sheet_metal" ? "disabled" : ""} /></td>
+        <td class="num"><input type="number" min="0" max="100" step="0.01" style="width:80px" name="fpct${n}" placeholder="auto" /></td></tr>`).join("");
+    $("famRows").dataset.pt = lead.pt;
+  }
+  $("famRows").querySelectorAll("select[name^=fmat]").forEach((sel) => { if (!sel.value && lead.material) sel.value = lead.material; });
+}
+$("famOn").addEventListener("change", famRefresh);
+$("tree").addEventListener("change", (e) => { if (["process", "material"].includes(e.target.name) || e.target.classList.contains("reg")) famRefresh(); });
+const famVal = (n) => $("famRows").querySelector(`[name="${n}"]`);
+
+// register the 2nd-4th part (its own STEP, same process) and make the family tool of all of them
+async function famCommit(firstId, lead, body) {
+  const members = [{ part_id: firstId, cavities: Number(famVal("fcav1")?.value) || null, share_pct: famVal("fpct1")?.value === "" ? null : Number(famVal("fpct1").value) }];
+  for (const n of [2, 3, 4]) {
+    const file = famVal(`ffile${n}`)?.files?.[0], existing = famVal(`fpart${n}`)?.value;
+    let pid = existing ? Number(existing) : null;
+    if (file) {
+      const fd = new FormData();
+      fd.append("file", file);
+      const m = await api("/api/import/step", { method: "POST", body: fd });
+      const r = await api(`/api/import/${m.token}/commit`, { method: "POST", body: JSON.stringify({ project_id: body.project_id, variant_id: body.variant_id,
+        rev: body.rev, change_note: body.change_note, items: { [m.root]: { material: famVal(`fmat${n}`).value || lead.material, process: lead.proc,
+          part_code: famVal(`fcode${n}`).value.trim(), sourcing: lead.tr.querySelector("[name=sourcing]").value } } }) });
+      pid = r.part_ids[0];
+    }
+    if (pid) members.push({ part_id: pid, cavities: Number(famVal(`fcav${n}`)?.value) || null,
+      share_pct: famVal(`fpct${n}`)?.value === "" ? null : Number(famVal(`fpct${n}`).value) });
+  }
+  if (members.length < 2) throw new Error("Family tool: add the 2nd part drawing (or choose a registered part).");
+  const code = $("famCode").value.trim() || `FAM-${lead.tr.querySelector("[name=part_code]").value.trim() || firstId}`;
+  const f = await api("/api/families", { method: "POST", body: JSON.stringify({ code, name: "", mode: $("famMode").value, members }) });
+  return { f, members };
+}
+
 // ---------- STEP: commit ----------
 $("commitForm").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -183,6 +253,19 @@ $("commitForm").addEventListener("submit", async (e) => {
     status($("commitStatus"), `Done: ${r.created} new parts, ${r.new_revisions} new revisions, ${r.unchanged} unchanged (already up to date)` +
       (r.inserts_linked ? `, ${r.inserts_linked} insert link${r.inserts_linked === 1 ? "" : "s"}.` : "."), "ok");
     $("commitStatus").insertAdjacentHTML("beforeend", ` <a class="link" href="/parts?project=${body.project_id}">Open the parts →</a>`);
+    const lead = famLead();
+    if ($("famOn").checked && lead && FAM_MODES[lead.pt]) {
+      const key = lead.tr.dataset.key;
+      const first = r.part_ids_by_key?.[key] ?? r.part_ids[0];
+      try {
+        status($("commitStatus"), "Registering the family parts and making the family tool…");
+        const { f, members } = await famCommit(first, lead, body);
+        status($("commitStatus"), `Done: family tool ${f.code} with ${members.length} parts. Calculate each part's RM and tool cost, then the family on the part page (Tool / mould cost).`, "ok");
+        $("commitStatus").insertAdjacentHTML("beforeend", ` <a class="link" href="/part?id=${first}&tab=tool" target="_blank">Open the part →</a>`);
+      } catch (err) {
+        status($("commitStatus"), `The parts are registered; the family tool was not made: ${err.message}`, "error");
+      }
+    }
     manifest = null;
     $("tree").querySelectorAll("input, select").forEach((x) => (x.disabled = true));
   } catch (err) {

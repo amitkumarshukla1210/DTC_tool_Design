@@ -5,6 +5,8 @@ let offset = 0;
 let meta, projects, rmMeta;
 let part = null;
 const LIST = !!$("filters");                       // Parts list (parts.html) or the part page (part.html, stage 71c)
+// the part blocks listen here: the side panel, or on the part page the whole page (its blocks are moved into tabs)
+const ROOT = LIST ? $("panelBody") : document.querySelector("main");
 
 const filters = () => {
   const f = new FormData($("filters"));
@@ -845,17 +847,44 @@ async function famLoad(p = part) {
   if (!out || !p || p.is_assembly) return;
   const f = await api(`/api/parts/${p.id}/family`).catch(() => ({}));
   if (part !== p || !$("famOut")) return;
+  const pt = (meta.processes.find((x) => x.code === p.process) || {}).part_type;
+  const MODES = { plastic: ["same_shot"], eps: ["same_shot"], die_casting: ["same_shot"], blow: ["same_shot"], foundry: ["same_shot"],
+    sheet_metal: ["same_shot", "swap_inserts"] };
   if (!f.family_id) {
-    out.innerHTML = `<p class="note">Family tool: none · <a class="link" href="/family-tools">make one mould / die for 2–4 parts</a></p>`;
+    if (!MODES[pt]) { out.innerHTML = ""; return; }     // family tools: moulds and sheet-metal dies only
+    const cands = await api(`/api/families/candidates?part_type=${pt}`).catch(() => []);
+    const opts = cands.filter((c) => c.id !== p.id && !c.family_id).map((c) => `<option value="${c.id}">${esc(c.part_code)} · ${esc(c.name)}</option>`).join("");
+    out.innerHTML = `<details class="card add-insert"><summary class="btn btn-outline small">Family tool: none · share one mould / die with 1–3 other parts</summary>
+      <p class="note">Usually set in <a class="link" href="/import">Import</a> (tick <i>Family tool</i> and add the 2nd–4th part drawing). Or choose parts already registered:</p>
+      <form id="famNewForm" class="grid2">
+        <label>Family code <input name="code" value="FAM-${esc(p.part_code)}" required /></label>
+        <label>Mode <select name="mode">${MODES[pt].map((m) => `<option value="${m}">${m === "same_shot" ? "Same shot / same stroke" : "Common die set, swap inserts"}</option>`).join("")}</select></label>
+        ${[2, 3, 4].map((n) => `<label>Part ${n} <select name="m${n}"><option value="">${n === 2 ? "— choose —" : "— none —"}</option>${opts}</select></label>`).join("")}
+        <div class="span2 dialog-actions"><button type="submit" class="btn btn-primary small">Make the family tool</button></div>
+        <p class="status span2" id="famNewStatus"></p></form></details>`;
     return;
   }
   const s = f.share;
-  out.innerHTML = `<div class="card"><b>Family tool <a class="link" href="/family-tools?id=${f.family_id}">${esc(f.code)}</a></b> · ${esc(f.mode_label)}
-    ${s ? ` · share ${fmt(s.pct, 2)} % = tool INR ${fmt(s.cost_inr, 0)} · CAPEX INR ${fmt(s.capex_inr, 0)} (version ${f.version})` : " · not calculated yet"}
+  out.innerHTML = `<div class="card"><h3 class="block-title" style="margin-top:0">Family tool ${esc(f.code)} <span class="note">${esc(f.mode_label)}</span></h3>
+    ${s ? `This part's share ${fmt(s.pct, 2)} % = tool INR ${fmt(s.cost_inr, 0)} · CAPEX INR ${fmt(s.capex_inr, 0)} (version ${f.version})` : "Not calculated yet."}
     <div><label class="choice"><input type="radio" name="famUse" value="1" ${f.use_family ? "checked" : ""}/> part cost &amp; CAPEX use the family tool</label>
-    <label class="choice"><input type="radio" name="famUse" value="0" ${f.use_family ? "" : "checked"}/> use the part's own tool (above)</label></div></div>`;
+    <label class="choice"><input type="radio" name="famUse" value="0" ${f.use_family ? "" : "checked"}/> use the part's own tool</label></div></div>
+    <div id="famDetail"></div>`;
   out.dataset.family = f.family_id;
+  window.FamilyTools?.open(f.family_id);
 }
+document.addEventListener("submit", async (e) => {
+  if (e.target.id !== "famNewForm") return;
+  e.preventDefault();
+  const fd = new FormData(e.target);
+  const members = [{ part_id: part.id }, ...[2, 3, 4].map((n) => fd.get(`m${n}`)).filter(Boolean).map((id) => ({ part_id: Number(id) }))];
+  status($("famNewStatus"), "Saving the family tool…");
+  try {
+    const f = await api("/api/families", { method: "POST", body: JSON.stringify({ code: fd.get("code"), name: "", mode: fd.get("mode"), members }) });
+    await api(`/api/families/${f.id}/calculate`, { method: "POST", body: "{}" }).catch(() => null);
+    famLoad();
+  } catch (err) { status($("famNewStatus"), err.message, "error"); }
+});
 document.addEventListener("change", async (e) => {
   if (e.target.name !== "famUse" || !part) return;
   await api(`/api/families/${$("famOut").dataset.family}/parts/${part.id}/use`, { method: "PUT", body: JSON.stringify({ use_family: e.target.value === "1" }) }).catch(() => null);
@@ -945,7 +974,7 @@ function historyText(d) {
     v && typeof v === "object" && "old" in v ? `${esc(k)}: ${esc(v.old ?? "—")} → <b>${esc(v.new ?? "—")}</b>` : `${esc(k)}: ${esc(v)}`).join("<br/>");
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (e.target.id === "partForm") {
     const f = new FormData(e.target);
@@ -1022,7 +1051,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-trace]");
   if (t) {
     try {
@@ -1212,7 +1241,7 @@ $("panelBody").addEventListener("click", async (e) => {
 });
 
 // shape picked: show its dimension inputs; code typed: offer matching part codes
-$("panelBody").addEventListener("input", async (e) => {
+ROOT.addEventListener("input", async (e) => {
   if (e.target.name === "insert_part_code" && e.target.value.length >= 2) {
     const res = await api(`/api/parts?q=${encodeURIComponent(e.target.value)}&limit=15`).catch(() => null);
     if (res) $("codeList").innerHTML = res.rows.filter((r) => r.id !== part.id && !r.is_assembly)
@@ -1265,7 +1294,7 @@ function renderCompare(res) {
       <a class="link" href="/api/parts/${part.id}/country-comparison/export.xlsx?${q}">Excel</a> · <a class="link" href="/api/parts/${part.id}/country-comparison/export.pdf?${q}">PDF</a></p>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "cmpForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
@@ -1282,7 +1311,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", (e) => {
+ROOT.addEventListener("click", (e) => {
   const b = e.target.closest("[data-cmpall]");
   if (!b) return;
   b.closest("fieldset").querySelectorAll('input[name="country"]').forEach((c) => (c.checked = b.dataset.cmpall === "1"));
@@ -1376,7 +1405,7 @@ function compareHtml(c) {
     ${sweep}
     <button type="button" class="btn btn-outline small" data-cmp="1">Recalculate the comparison</button>`;
 }
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const t = e.target.closest("[data-cmptrace]");
   if (t && sheetCompare) return window.TracePanel.open(sheetCompare.modes[t.dataset.cmptrace], t.dataset.node);
   if (!e.target.closest("[data-cmp]")) return;
@@ -1406,7 +1435,7 @@ function opsEditor(s) {
       <button type="button" class="btn btn-outline small" data-op="reset" title="Forget your sequence and use the suggested one">Reset to suggested</button>
       ${sheetOps || sheetOpsReset ? '<span class="note"><b>Not saved yet</b>: click Save and recalculate.</span>' : ""}</div>`;
 }
-$("panelBody").addEventListener("click", (e) => {
+ROOT.addEventListener("click", (e) => {
   const b = e.target.closest("[data-op]");
   if (!b || !part?.sheet || part.sheet.problem) return;
   const codes = sheetOps ?? part.sheet.operations.map((o) => o.code);
@@ -1444,7 +1473,7 @@ function layoutBlock(p) {
       <a class="link" href="/api/parts/${p.id}/sheet-layout/tool-pack.pdf">Tool pack PDF</a></p>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "sheetForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
@@ -1500,7 +1529,7 @@ function pieceBlock(p) {
   return html;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "pieceForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
@@ -1515,7 +1544,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const n = e.target.closest("[data-piecetrace]");
   if (n) window.TracePanel.open(part.piece.live, n.dataset.piecetrace, traceCtx("piece"));
   const pv = e.target.closest("[data-pieceversion]");
@@ -1604,7 +1633,7 @@ function bomEditor(p, tr) {
     </details>`;
 }
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const tr = e.target.closest("tr[data-bomkey]");
   if (!tr || !(e.target.matches("[data-bomsave]") || e.target.matches("[data-bomreset]"))) return;
   const line = {};
@@ -1631,7 +1660,7 @@ $("panelBody").addEventListener("click", async (e) => {
     status($("bomStatus"), err.message, "error");
   }
 });
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "newGrade" && e.target.id !== "newStd") return;
   e.preventDefault();
   const data = Object.fromEntries(new FormData(e.target).entries());
@@ -1646,7 +1675,7 @@ $("panelBody").addEventListener("submit", async (e) => {
 });
 
 // remove the part from the project BOM, or delete it from the register
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "partRemoveBom") {
     if (!confirm(`Remove ${part.part_code} from the BOM of every variant of its project?\n\nThe part stays in the parts list with its files and costs.`)) return;
     try {
@@ -1734,7 +1763,7 @@ function suppliersBlock(p) {
       <p class="status" id="supStatus"></p></form>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "supAdd") return;
   e.preventDefault();
   const data = Object.fromEntries([...new FormData(e.target).entries()].filter(([, v]) => v !== ""));
@@ -1746,7 +1775,7 @@ $("panelBody").addEventListener("submit", async (e) => {
     status($("supStatus"), err.message, "error");
   }
 });
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   const tr = e.target.closest("tr[data-link]");
   if (!tr) return;
   const url = `/api/parts/${part.id}/suppliers/${tr.dataset.link}`;
@@ -2273,7 +2302,7 @@ function loopBlock(p) {
         : e.action === "revision_added" ? `Revision <b>${esc(e.rev)}</b> ${esc(e.change_note || "")}` : "Created"}</td></tr>`).join("")}</tbody></table></div></details>`;
 }
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id === "fixForm") {
     e.preventDefault();
     const f = e.target.elements;
@@ -2304,7 +2333,7 @@ $("panelBody").addEventListener("submit", async (e) => {
 });
 
 // side-by-side compare of two revisions
-$("panelBody").addEventListener("change", (e) => {
+ROOT.addEventListener("change", (e) => {
   if (e.target.dataset.dims != null) {
     const prefix = e.target.dataset.dims;
     const shape = meta.insert_shapes.find((s) => s.code === e.target.value);
@@ -2434,11 +2463,11 @@ function flowResult(r) {
       ${r.video_file_id ? ` · <a class="link" href="/api/parts/${part.id}/sim-runs/${r.id}/video">▶ Video</a>` : ""}</p>`;
 }
 
-$("panelBody").addEventListener("toggle", (e) => {
+ROOT.addEventListener("toggle", (e) => {
   if (e.target.id === "flowBox" && e.target.open) loadRuns();
 }, true);
 
-$("panelBody").addEventListener("submit", async (e) => {
+ROOT.addEventListener("submit", async (e) => {
   if (e.target.id === "flowForm") {
     e.preventDefault();
     const f = e.target.elements;
@@ -2470,7 +2499,7 @@ $("panelBody").addEventListener("submit", async (e) => {
   }
 });
 
-$("panelBody").addEventListener("click", async (e) => {
+ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "simVideo") {
     await runJob(`/api/parts/${part.id}/simulation/video-job`, $("simVideoJob"), (j) => {
       $("simVideoJob").innerHTML = `<p>Video ready: <a class="link" href="/api/parts/${part.id}/sim-runs/${j.run_id}/video">▶ open / download</a>

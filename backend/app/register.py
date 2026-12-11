@@ -3085,7 +3085,8 @@ def import_commit(token: str, project_id: int, variant_id: int | None, items: di
     shutil.rmtree(folder, ignore_errors=True)
     refresh_costs([i for i in ids.values() if i], "imported from a 3D file")
     return {"created": len(created), "new_revisions": len(revised), "unchanged": len(set(unchanged)),
-            "inserts_linked": linked, "part_ids": [i for i in ids.values() if i]}
+            "inserts_linked": linked, "part_ids": [i for i in ids.values() if i],
+            "part_ids_by_key": {k: i for k, i in ids.items() if i}}
 
 
 def _same_as_current(conn, part_id, metrics, step) -> bool:

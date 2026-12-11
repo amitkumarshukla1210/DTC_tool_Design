@@ -1,6 +1,6 @@
-// Family tools page (stage 68): list, create / change a family (2-4 parts), calculate it, share % and the switch per part,
+// Family tool editor (stage 68; stage 71c: shown on the part page, Tool / mould cost tab; families are made in Import): list, create / change a family (2-4 parts), calculate it, share % and the switch per part,
 // common / per-part ticks of the BOM lines, downloads (layout + split PDF, tool cost PDF / Excel, pack ZIP) and versions.
-(function () {
+window.FamilyTools = (function () {
   const { $, esc, fmt, api, status } = window.DTC;
   const form = $("famForm");
   const MODES = { plastic: ["same_shot"], eps: ["same_shot"], die_casting: ["same_shot"], blow: ["same_shot"], foundry: ["same_shot"],
@@ -79,13 +79,13 @@
 
   async function open(id) {
     const f = await api(`/api/families/${id}`);
-    await fresh(f);
-    loadList();
+    if (form) { await fresh(f); loadList(); } else editing = f;
     detail(f);
   }
 
   async function detail(f) {
-    const box = $("detail");
+    const box = $("detail") || $("famDetail");
+    if (!box) return;
     box.innerHTML = `<div class="card"><p class="note">Working out family tool ${esc(f.code)} (each part's tool engine, then the family)…</p></div>`;
     let st;
     try { st = await api(`/api/families/${f.id}/status`); }
@@ -105,12 +105,17 @@
       html += `<div class="table-wrap"><table class="cost-table"><thead><tr><th>Part</th><th class="num">Cavities</th><th class="num">Weight (g)</th>
         <th class="num">Share %</th><th class="num">Share of tool cost</th><th class="num">Share of CAPEX</th><th class="num">Own tool CAPEX</th>
         <th>Part cost &amp; CAPEX use</th></tr></thead><tbody>${lv.shares.map((s) => `<tr><td><a class="link" href="/parts?part=${s.part_id}"><b>${esc(s.part_code)}</b></a> · ${esc(s.name)}</td>
-        <td class="num">${s.cavities}</td><td class="num">${fmt(s.weight_g, 1)}</td><td class="num">${fmt(s.pct, 2)}${s.typed ? " <span class='note'>typed</span>" : ""}</td>
+        <td class="num">${s.cavities}</td><td class="num">${fmt(s.weight_g, 1)}</td><td class="num">${fmt(s.pct, 2)}${s.typed ? " <span class='note'>typed</span>" : ""}
+          <div><input type="number" min="0" max="100" step="0.01" style="width:84px" data-share="${s.part_id}" value="${s.typed ? fmt(s.pct, 2) : ""}"
+            placeholder="auto" title="Type a share %, or leave blank for weight × cavities" aria-label="Share % of ${esc(s.part_code)}" /></div></td>
         <td class="num">${lakh(s.cost_inr)}</td><td class="num">${lakh(s.capex_inr)}</td>
         <td class="num">${s.own ? lakh(s.own.capex_inr) + ` <span class="note">${s.own.cavities} cav</span>` : "—"}</td>
         <td><label class="choice"><input type="radio" name="use_${s.part_id}" data-use="${s.part_id}" value="1" ${s.use_family ? "checked" : ""}/> family tool</label>
             <label class="choice"><input type="radio" name="use_${s.part_id}" data-use="${s.part_id}" value="0" ${s.use_family ? "" : "checked"}/> own tool</label></td></tr>`).join("")}
-        </tbody></table></div>`;
+        </tbody></table></div>
+        <p><button type="button" class="btn btn-outline small" id="saveShares">Save share %</button>
+          <span class="note">Blank = by weight × cavities (worked out and traced); a typed % is traced as typed. Typed shares must add up to 100 % with the others.</span>
+          <span class="status" id="shareStatus"></span></p>`;
       const lines = lv.lines.filter((l) => !l.family_base && (l.line_key || l.family_key));
       const seen = new Map();
       lines.forEach((l) => { const k = l.line_key || l.family_key; if (!seen.has(k)) seen.set(k, { key: k, l, rows: [] }); seen.get(k).rows.push(l); });
@@ -142,8 +147,8 @@
     box.innerHTML = html + "</div>";
   }
 
-  form.part_type.addEventListener("change", async () => { modes(); await loadCands(); memberRows(); });
-  form.addEventListener("submit", async (e) => {
+  if (form) form.part_type.addEventListener("change", async () => { modes(); await loadCands(); memberRows(); });
+  if (form) form.addEventListener("submit", async (e) => {
     e.preventDefault();
     $("famSave").disabled = true;
     try {
@@ -153,11 +158,20 @@
     } catch (err) { status($("formStatus"), err.message, "error"); }
     $("famSave").disabled = false;
   });
-  $("famNew").addEventListener("click", () => { fresh(null); $("detail").innerHTML = ""; loadList(); });
+  if (form) $("famNew").addEventListener("click", () => { fresh(null); $("detail").innerHTML = ""; loadList(); });
 
   document.addEventListener("click", async (e) => {
     const t = e.target.closest("[data-open]") || e.target;
-    if (t.dataset?.open) return open(t.dataset.open);
+    if (form && t.dataset?.open) return open(t.dataset.open);
+    if (e.target.id === "saveShares" && editing) {
+      const members = (editing.members || []).map((m) => {
+        const i = document.querySelector(`[data-share="${m.part_id}"]`);
+        return { ...m, share_pct: i && i.value !== "" ? Number(i.value) : null };
+      });
+      try { await api(`/api/families/${editing.id}`, { method: "PUT", body: JSON.stringify({ members }) }); await open(editing.id); }
+      catch (err) { status($("shareStatus"), err.message, "error"); }
+      return;
+    }
     if (e.target.id === "famCalc" && editing) {
       e.target.disabled = true;
       status($("calcStatus"), "Calculating…");
@@ -169,6 +183,7 @@
     } else if (e.target.id === "famDelete" && editing) {
       if (!confirm(`Delete family tool ${editing.code}? Its parts use their own tools again.`)) return;
       await api(`/api/families/${editing.id}`, { method: "DELETE" });
+      if (!form) { location.reload(); return; }
       fresh(null); $("detail").innerHTML = ""; loadList();
     } else if (e.target.id === "saveCommon" && editing) {
       const common = { ...(editing.common || {}) };
@@ -185,9 +200,10 @@
     open(editing.id);
   });
 
-  fresh(null).then(() => {
+  if (form) fresh(null).then(() => {
     loadList();
     const id = new URLSearchParams(location.search).get("id");
     if (id) open(id);
   });
+  return { open };
 })();
