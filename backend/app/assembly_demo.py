@@ -108,10 +108,11 @@ def build(which: str) -> dict:
     items = {}
     for key, d in m["defs"].items():
         spec = ex["parts"].get(_base(d["name"]))
+        pc = {"part_code": f"{code}-{_base(d['name']).upper().replace('_', '-')}"[:40]}     # fixed codes: a re-run updates the same parts
         if d["is_assembly"]:
-            items[key] = {"process": "assembly"}
+            items[key] = {"process": "assembly"} | pc
         elif spec:
-            items[key] = {k: spec[k] for k in ("material", "process", "sourcing") if k in spec}
+            items[key] = {k: spec[k] for k in ("material", "process", "sourcing") if k in spec} | pc
     r = register.import_commit(m["token"], pid, var["id"], items)
     by_key = r["part_ids_by_key"]
     rows, problems = [], []

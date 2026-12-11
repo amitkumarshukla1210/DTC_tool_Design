@@ -50,11 +50,26 @@ def variant_costs(variant: dict, parts: dict, visible: set | None = None) -> dic
     """visible: the part ids the user may see (None = all); lines of other tool groups are left out (stage 40)."""
     lines, total, missing, example = [], 0.0, 0, False
     for b in register.variant_bom(variant["id"]):
-        if b["kind"] != "bom" or b["is_assembly"]:
+        if b["kind"] != "bom":
             continue
         if visible is not None and b["child_part_id"] not in visible:
             continue
         p = parts.get(b["child_part_id"], {})
+        if b["is_assembly"]:
+            # stage 72a: a costed assembly adds its own share (landed cost - its children: joining, mark-ups, R&D, logistics),
+            # so the variant total is the landed cost of the product; its children are lines of their own
+            tr = (p.get("piece") or {}).get("trace") or {}
+            if not tr.get("assembly") or p.get("piece_cost_inr") is None:
+                continue
+            k = tr["value_inr"] / tr["value"] if tr.get("value") else 1.0
+            unit = p["piece_cost_inr"] - tr["nodes"]["children_cost"]["value"] * k
+            cost = unit * b["total_quantity"]
+            total += cost
+            example = example or bool(tr.get("is_example"))
+            lines.append({"part_id": b["child_part_id"], "part_code": b["part_code"], "name": b["name"], "quantity": b["total_quantity"],
+                          "unit_cost_inr": unit, "cost_inr": cost, "basis": "assembly: joining + mark-ups + R&D + logistics",
+                          "is_example": bool(tr.get("is_example"))})
+            continue
         unit, basis, ex = None, "", False
         if p.get("piece_cost_inr") is not None:
             unit, basis, ex = p["piece_cost_inr"], "part cost", bool((p.get("piece") or {}).get("trace", {}).get("is_example"))

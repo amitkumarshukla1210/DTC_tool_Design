@@ -179,6 +179,9 @@ def test_motor_example_complete_landed_cost():
     again = client.post("/api/assembly-examples", json={"which": "motor"}).json()["motor"]     # idempotent: same project, same cost
     assert again["project_id"] == m["project_id"] and again["summary"]["value_inr"] == pytest.approx(s["value_inr"])
     assert client.post("/api/assembly-examples", json={"which": "boat"}).status_code == 400
+    lead = client.get(f"/api/projects/{m['project_id']}/leader").json()                       # project dashboard: variant = product
+    var = lead["variants"][0]
+    assert var["bom_cost_inr"] == pytest.approx(s["value_inr"], rel=1e-6) and var["parts_missing"] == 0
 
 
 def test_couch_example_frame_joints_from_the_3d():
