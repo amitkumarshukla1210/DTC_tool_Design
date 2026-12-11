@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 import cadquery as cq
 from shapely.geometry import Point, Polygon
 
+from . import station_plan
+
 COLORS = {"shoe": (0.55, 0.6, 0.66), "plate": (0.35, 0.55, 0.8), "hard": (0.85, 0.45, 0.2), "std": (0.85, 0.75, 0.2),
           "ref": (0.2, 0.75, 0.35), "screw": (0.25, 0.25, 0.25)}
 
@@ -188,53 +190,135 @@ class Rules:
         return (self.steels.get(grade) or {}).get("hardness") or ""
 
 
-def _forming_station(dp, hp, fp, t, rules, lines, x_st, DL, DW, z_die, DH, z_holder, holder_h, die_mat):
-    """V-forming insert (pocketed in the die plate, flush with its top) and forming punch (in the punch holder) for the first
-    bend of the part, at station x_st of a progressive die."""
-    b = fp["bends"][0]
-    (x1, y1), (x2, y2) = b["line"]
-    blen = math.hypot(x2 - x1, y2 - y1)
-    horiz = abs(x2 - x1) > abs(y2 - y1)
-    v_open = rules("v_die_open_factor") * t
-    inc = math.radians(180 - b["angle_deg"] - rules("overbend_deg"))
-    depth_v = (v_open / 2) / math.tan(inc / 2)
-    vw = v_open * rules("v_die_w_factor")
-    il, iw = (blen + 10, vw) if horiz else (vw, blen + 10)
-    ih = DH
-    cx = (x1 + x2) / 2 - fp["length_mm"] / 2 + x_st
-    cy = (y1 + y2) / 2 - fp["width_mm"] / 2
-    blk = cq.Workplane("XY").box(il, iw, ih, centered=False)
-    if horiz:
-        prof = cq.Workplane("YZ").polyline([(iw / 2 - v_open / 2, ih + 0.01), (iw / 2, ih - depth_v), (iw / 2 + v_open / 2, ih + 0.01)]).close().extrude(il)
-    else:
-        prof = cq.Workplane("XZ").polyline([(il / 2 - v_open / 2, ih + 0.01), (il / 2, ih - depth_v), (il / 2 + v_open / 2, ih + 0.01)]).close().extrude(-iw)
-    blk = blk.cut(prof)
-    pocket = [[cx - il / 2 + DL / 2, cy - iw / 2 + DW / 2], [cx + il / 2 + DL / 2, cy - iw / 2 + DW / 2],
-              [cx + il / 2 + DL / 2, cy + iw / 2 + DW / 2], [cx - il / 2 + DL / 2, cy + iw / 2 + DW / 2],
-              [cx - il / 2 + DL / 2, cy - iw / 2 + DW / 2]]
-    dp.opening(pocket, "Pocket for the forming insert", rules.text("fit_insert", "H7"))
-    vm, vh = _mat(rules, _line(lines, "Bending die", "Die plate"), die_mat)
-    out = [Comp("Forming insert (V)", blk.val(), [(cx - il / 2, cy - iw / 2, z_die)], material=vm, hardness=vh, color="hard",
-                size=(il, iw, ih), drawing="solid", notes=[f"V opening {v_open:g} mm, included angle {math.degrees(inc):.1f}°",
-                                                           rules.text("heat_treat_note")])]
-    r_tip = max(b["inner_radius_mm"], 0.2)
-    ph = z_holder + holder_h - (z_die + DH - depth_v + t)
-    tw = max(2 * ph * math.tan(inc / 2) * 0.5, 2 * r_tip + 4)
-    pts = [(-r_tip, 0.0), (-tw / 2, ph), (tw / 2, ph), (r_tip, 0.0)]
-    blade = (cq.Workplane("YZ").polyline(pts).close().extrude(blen) if horiz else cq.Workplane("XZ").polyline(pts).close().extrude(-blen))
-    loc = (cx - blen / 2, cy, z_die + DH - depth_v + t) if horiz else (cx, cy - blen / 2, z_die + DH - depth_v + t)
-    sl = [[cx - blen / 2 + DL / 2, cy - tw / 2 + DW / 2], [cx + blen / 2 + DL / 2, cy - tw / 2 + DW / 2],
-          [cx + blen / 2 + DL / 2, cy + tw / 2 + DW / 2], [cx - blen / 2 + DL / 2, cy + tw / 2 + DW / 2],
-          [cx - blen / 2 + DL / 2, cy - tw / 2 + DW / 2]] if horiz else \
-         [[cx - tw / 2 + DL / 2, cy - blen / 2 + DW / 2], [cx + tw / 2 + DL / 2, cy - blen / 2 + DW / 2],
-          [cx + tw / 2 + DL / 2, cy + blen / 2 + DW / 2], [cx - tw / 2 + DL / 2, cy + blen / 2 + DW / 2],
-          [cx - tw / 2 + DL / 2, cy - blen / 2 + DW / 2]]
-    hp.opening(sl, "Forming punch seat", rules.text("fit_punch"))
-    bm, bh = _mat(rules, _line(lines, "Bending punch"), die_mat)
-    bb = blade.val().BoundingBox()
-    out.append(Comp("Forming punch (V)", blade.val(), [loc], material=bm, hardness=bh, color="hard", size=(bb.xlen, bb.ylen, bb.zlen),
-                    drawing="solid", notes=[f"Tip radius R{r_tip:g}", rules.text("heat_treat_note")]))
-    return out
+def _rect(u0, u1, v0, v1, orient):
+    """Closed rectangle; u along the bend line, v across it (orient 'x': u = x)."""
+    u0, u1, v0, v1 = min(u0, u1), max(u0, u1), min(v0, v1), max(v0, v1)
+    pts = [(u0, v0), (u1, v0), (u1, v1), (u0, v1), (u0, v0)]
+    return [[u, v] if orient == "x" else [v, u] for u, v in pts]
+
+
+def _pts_of(poly):
+    return [[round(x, 4), round(y, 4)] for x, y in poly.exterior.coords]
+
+
+def _pieces(geom, min_area=1.0):
+    gs = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    return [g for g in gs if g.geom_type == "Polygon" and g.area > min_area]
+
+
+def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) -> tuple[list, list]:
+    """One wipe-forming station (stage 75) at x_st: per bend a hardened die steel under the web (bend edge with the inside
+    radius), a wiping punch that pushes the flange down past it, a spring-loaded pressure pad that clamps the web first,
+    and the relief for the flange (through the die plate, backing plate and, for a long flange, the bottom shoe) here and
+    at every later station. Returns (components, notes)."""
+    rules, t, fl = k["rules"], k["t"], k["flanges"]
+    DL, DW, SL, SW = k["DL"], k["DW"], k["SL"], k["SW"]
+    gap = rules("stripper_opening_mm")
+    wc = rules("wipe_clearance_pct") / 100
+    comps, notes, pads = [], [], []
+    deep = k["DH"] + k["back_h"]
+    for i in bend_ids:
+        f = next(r for r in fl if r["i"] == i)
+        o = f["orient"]
+        b = k["fp"]["bends"][i]
+        du, dv = (k["ox"] + x_st, k["oy"]) if o == "x" else (k["oy"], k["ox"] + x_st)
+        at, s = f["at"] + dv, f["side"]
+        u0, u1 = f["span"][0] + du, f["span"][1] + du
+        r_in, dev, Lf = f["radius_mm"], float(b.get("developed_mm") or 0), f["length_mm"]
+        v_e = at - s * dev / 2                                 # die edge: start of the bend zone on the web side
+        v_face = v_e + s * (r_in + t * (1 + wc))               # wiping punch face: inside radius + t + wiping clearance
+        room = Lf + k["edge"] + dev / 2 - (r_in + t * (1 + wc))  # the wiper stays inside the strip (clear of the stock guide)
+        ww = max(min(rules("wiper_w_mm"), room), rules("wiper_w_min_mm"))
+        ds_w = rules("forming_steel_w_mm")
+        steel = _rect(u0, u1, v_e - s * ds_w, v_e, o)
+        wiper = _rect(u0, u1, v_face, v_face + s * ww, o)
+        relief = _rect(u0 - gap, u1 + gap, v_e, max(v_e + s * (Lf + dev / 2 + gap), v_face + s * (ww + gap), key=lambda v: s * v), o)
+        lift = Lf - dev / 2 + r_in + t                         # depth of the formed flange below the die top
+        k["dp"].opening(_move(steel, DL / 2, DW / 2), f"Pocket for the forming die steel (bend {i + 1})", rules.text("fit_insert", "H7"))
+        for pl, (ox_, oy_), lab in ((k["dp"], (DL, DW), "die plate"), (k["bp"], (DL, DW), "backing plate")):
+            pl.opening(_move(relief, ox_ / 2, oy_ / 2), f"Flange relief (bend {i + 1}): the flange swings down here")
+        if lift + gap > deep:
+            k["bshoe"].opening(_move(relief, SL / 2, SW / 2), f"Flange relief (bend {i + 1}) through the bottom shoe")
+            if lift + gap > deep + k["shoe_h"]:
+                notes.append(f"Bend {i + 1}: the {lift:.0f} mm flange goes below the bottom shoe: the press bolster needs an "
+                             "opening under it (or bend it up with a cam).")
+        # the formed flange travels on to the cut-off: a channel (bend line along the feed) or a pocket at each later station
+        wall = lambda d_: _rect(u0 - gap, u1 + gap, v_e, v_e + s * (r_in + t * (1 + wc) + gap), o) if o == "x" else \
+            _rect(u0 - gap, u1 + gap, v_e + d_, v_e + d_ + s * (r_in + t * (1 + wc) + gap), o)
+        if later:
+            if o == "x":
+                ch = _rect(u0 - gap, DL / 2 + 1, v_e, v_e + s * (r_in + t * (1 + wc) + gap), "x")
+                chans = [ch]
+            else:
+                chans = [wall(xl - x_st) for xl in later]
+            for c_ in chans:
+                k["dp"].opening(_move(c_, DL / 2, DW / 2), f"Channel for the formed flange (bend {i + 1})")
+                k["bp"].opening(_move(c_, DL / 2, DW / 2), f"Channel for the formed flange (bend {i + 1})")
+                if lift + gap > deep:
+                    k["bshoe"].opening(_move(c_, SL / 2, SW / 2), f"Channel for the formed flange (bend {i + 1})")
+        sm, sh = _mat(rules, _line(k["lines"], "Forming die steel", "Bending die", "Die plate"), k["die_mat"])
+        sp_ = Polygon(steel)
+        x0, y0 = sp_.bounds[0], sp_.bounds[1]
+        blk = _prism(_move(steel, -x0, -y0), 0, k["DH"])
+        comps.append(Comp(f"Forming die steel (bend {i + 1})", blk.val(), [(x0, y0, k["z_die"])], material=sm, hardness=sh, color="hard",
+                          size=(sp_.bounds[2] - x0, sp_.bounds[3] - y0, k["DH"]), drawing="solid",
+                          notes=[f"Bend edge radius R{r_in:g} = inside radius of the part; {f['angle_deg']:g}° bend",
+                                 "Pocketed in the die plate, on the backing plate; 2 screws from below + 2 dowels",
+                                 rules.text("heat_treat_note"), f"Working faces {rules.text('finish_working')}"]))
+        z_tip = k["die_top"] - lift - 1
+        wl = k["z_pback"] - z_tip
+        wp_ = Polygon(wiper)
+        x0, y0 = wp_.bounds[0], wp_.bounds[1]
+        body = _prism(_move(wiper, -x0, -y0), 0, wl)
+        k["hp"].opening(_move(wiper, DL / 2, DW / 2), f"Wiping punch seat (bend {i + 1})", rules.text("fit_punch"))
+        k["st"].opening(_move(_offset(wiper, gap), DL / 2, DW / 2), f"Wiping punch opening + gap (bend {i + 1})")
+        wm, wh = _mat(rules, _line(k["lines"], "Bending punch"), k["die_mat"])
+        comps.append(Comp(f"Wiping punch (bend {i + 1})", body.val(), [(x0, y0, z_tip)], material=wm, hardness=wh, color="hard",
+                          size=(wp_.bounds[2] - x0, wp_.bounds[3] - y0, wl), drawing="solid",
+                          notes=[f"Face {r_in + t * (1 + wc):.2f} mm from the die edge = R{r_in:g} + t × (1 + {wc * 100:g} %)",
+                                 f"Wipes the {Lf:.1f} mm flange down {lift:.1f} mm: tip {lift + 1:.1f} mm below the die top",
+                                 "Held in the punch holder seat, backed by the punch backing plate; 2 screws + 2 dowels",
+                                 rules.text("heat_treat_note")]))
+        web_room = max(abs(v - v_e) for v in (k["web"].bounds[1], k["web"].bounds[3])) if o == "x" else \
+            max(abs(v - v_e) for v in (k["web"].bounds[0] + x_st, k["web"].bounds[2] + x_st))
+        pw = max(min(rules("pad_w_mm"), web_room - gap), rules("wiper_w_min_mm"))
+        pads.append(Polygon(_rect(u0, u1, v_e - s * 0.5, v_e - s * (0.5 + pw), o)))
+        notes.append(f"Station {no}: bend {i + 1} wiped down {lift:.1f} mm (flange {Lf:.1f} mm, R{r_in:g})"
+                     + ("" if not later else "; bend line along the feed: the formed flange runs in a channel to the cut-off"
+                        if o == "x" else "; bend line across the feed: strip lifters lift the strip clear of the pockets"))
+    # pressure pad(s): clamp the web on the die steel before the wiper touches the flange
+    from shapely.ops import unary_union
+    sod, sl_ = rules("spring_od_mm"), rules("spring_len_mm")
+    pad_bot = k["die_top"] + t
+    # pad top above the fixed stripper: the springs stand free between the pad and the punch holder
+    pad_top = max(k["z_pback"] - rules("spring_closed_factor") * sl_, pad_bot + rules("pad_h_min_mm"), k["z_str_top"] + 1)
+    if k["z_pback"] - pad_top < 0.5 * sl_:
+        notes.append(f"Station {no}: pad springs closed to {k['z_pback'] - pad_top:.1f} mm of {sl_:g} mm: use shorter springs or a "
+                     "longer punch (Sizing rules → punch_len_mm).")
+    pm, ph = _mat(rules, _line(k["lines"], "Pressure pad", "Stripper plate"), k["die_mat"])
+    for n_, pad in enumerate(_pieces(unary_union(pads)), start=1):
+        pts = _pts_of(pad)
+        x0, y0, x1, y1 = pad.bounds
+        comps.append(Comp(f"Pressure pad (station {no}" + (f", {n_})" if len(pads) > 1 else ")"),
+                          _prism(_move(pts, -x0, -y0), 0, pad_top - pad_bot).val(), [(x0, y0, pad_bot)], material=pm, hardness=ph,
+                          color="plate", size=(x1 - x0, y1 - y0, pad_top - pad_bot), drawing="solid",
+                          notes=["Spring loaded: clamps the web on the die steel before the wiping punch touches the flange",
+                                 "Retained by stripper bolts in the punch holder"]))
+        k["st"].opening(_move(_offset(pts, gap), DL / 2, DW / 2), f"Pressure pad opening + gap (station {no})")
+        long_ = (x1 - x0) >= (y1 - y0)
+        c_ = pad.representative_point()
+        span = (x1 - x0) if long_ else (y1 - y0)
+        n_sp = max(min(int(rules("pad_springs")), int(span // (sod + 5))), 1)      # springs side by side, not touching
+        spots = [(x0 + span * (j + 0.5) / n_sp, c_.y) if long_ else (c_.x, y0 + span * (j + 0.5) / n_sp) for j in range(n_sp)]
+        spots = [p for p in spots if pad.buffer(-0.2 * sod).contains(Point(p))] or [(c_.x, c_.y)]
+        for (x, y) in spots:
+            k["hp"].hole(x + DL / 2, y + DW / 2, sod + 1, "thru", f"Ø{sod + 1:g} spring pocket (pressure pad)")
+        comps.append(Comp(f"Die spring Ø{sod:g} × {sl_:g} (pad, station {no})",
+                          cq.Workplane("XY").circle(sod / 2).circle(sod / 2 - 4).extrude(k["z_pback"] - pad_top).val(),
+                          [(x, y, pad_top) for x, y in spots], kind="std", std=f"Die spring ISO 10243 Ø{sod:g} × {sl_:g}",
+                          size=(sod, sod, sl_), color="std", drawing="none",
+                          notes=[f"Closed length {k['z_pback'] - pad_top:.1f} mm of {sl_:g}"]))
+    return comps, notes
 
 
 def _round_up(x, step):
@@ -295,7 +379,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
     ox, oy = -fp["length_mm"] / 2, -fp["width_mm"] / 2
     outline = _move(fp["outline"], ox, oy)
     holes = [_move(h, ox, oy) for h in fp["holes"]]
-    bending = bool(ops & {"bend"}) and not ops & {"blank", "pierce", "trim"}
+    if "bend" in ops and not fp.get("bends") and not die.get("progressive"):
+        raise DesignError("The flat pattern has no bend line for the bending die.")
     if ops & {"draw"}:
         notes.append("Drawing operation: punch, die ring and blank holder are sized in the tool cost only - model them from the part.")
 
@@ -310,356 +395,321 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
 
     # stack heights (closed position, bottom of stroke)
     z_bshoe = 0.0
-    if bending:
-        v_open = rules("v_die_open_factor") * t
-        v_h = rules("v_die_h_mm")
-        z_die = shoe_h
-        die_top = z_die + v_h
-    else:
-        z_back = shoe_h
-        z_die = z_back + back_h
-        die_top = z_die + DH
+    z_back = shoe_h
+    z_die = z_back + back_h
+    die_top = z_die + DH
     # ----- lower half -----
     bshoe = Plate(SL, SW, shoe_h)
     for (x, y) in pillars:
         bshoe.hole(x + SL / 2, y + SW / 2, pd, "fit", f"Ø{pd:g} {rules.text('fit_bush', 'H7')} pillar seat")
     lower_screws = []
-    if not bending:
-        # die plate + backing screwed and doweled to the bottom shoe
-        dp = Plate(DL, DW, DH)
-        bp = Plate(DL, DW, back_h)
-        corners = [(se, se), (DL - se, se), (se, DW - se), (DL - se, DW - se)]
-        dowels = [(se, DW / 2), (DL - se, DW / 2)]
-        for (x, y) in corners:
-            dp.hole(x, y, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
-            bp.hole(x, y, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
-            bshoe.hole(x - DL / 2 + SL / 2, y - DW / 2 + SW / 2, sd * 0.85, "tap", f"M{sd:g} tapped", depth=2 * sd)
-            lower_screws.append((x - DL / 2, y - DW / 2))
-        for (x, y) in dowels:
-            for p in (dp, bp):
-                p.hole(x, y, dd, "fit", f"Ø{dd:g} {tol['fit_dowel']} dowel")
-            bshoe.hole(x - DL / 2 + SL / 2, y - DW / 2 + SW / 2, dd, "fit", f"Ø{dd:g} {tol['fit_dowel']} dowel", depth=1.5 * dd)
-        # stripper (fixed) screws into the die plate: tapped holes in the die plate between the corner screws
-        sx = [(DL / 2, se), (DL / 2, DW - se)]
-        for (x, y) in sx:
-            dp.hole(x, y, sd * 0.85, "tap", f"M{sd:g} tapped (stripper)", depth=2 * sd)
-        relief = rules("slug_relief_mm")
-        cut_open, punch_pts = [], []
-        # stations: one (multi-stage) or along the strip at the pitch (progressive: piercing first, cut-off last)
-        if die.get("progressive"):
-            n_st = max(int(die.get("stations") or 1), 1)
-            pitch = float(die.get("pitch") or fp["length_mm"])
-            xs = [-(n_st - 1) * pitch / 2 + i * pitch for i in range(n_st)]
-            st_pierce, st_blank = xs[0], xs[-1]
-            forming = ops - {"blank", "pierce", "trim"}
-            st_form = xs[len(xs) // 2] if len(xs) >= 3 else None
-            if forming - {"bend"} or ("bend" in forming and (st_form is None or not fp.get("bends"))):
-                notes.append(f"Progressive die: forming stations ({', '.join(sorted(forming))}) need a station between piercing and "
-                             "cut-off: the die designer adds them.")
-        else:
-            st_pierce = st_blank = 0.0
-        if ops & {"blank", "trim"}:
-            o = _move(outline, st_blank, 0)
-            dp.opening(_move(o, DL / 2, DW / 2), "Die opening = blank outline (wire cut)", tol["die_opening_tol"])
-            cut_open.append(o)
-            punch_pts.append(("blank", _offset(o, -c)))
-        if "pierce" in ops:
-            for h in holes:
-                h = _move(h, st_pierce, 0)
-                dp.opening(_move(_offset(h, c), DL / 2, DW / 2), "Piercing die opening = hole + clearance", tol["die_opening_tol"])
-                cut_open.append(_offset(h, c))
-                punch_pts.append(("pierce", h))
-        # pilots (progressive): bullet-nose pins in the holes pierced at station 1, at every later station, so each stroke
-        # sets the strip on the pitch before the punches cut (the stop pin only gives the first position)
-        pilots = []
-        if die.get("progressive") and "pierce" in ops:
+    # die plate + backing screwed and doweled to the bottom shoe
+    dp = Plate(DL, DW, DH)
+    bp = Plate(DL, DW, back_h)
+    corners = [(se, se), (DL - se, se), (se, DW - se), (DL - se, DW - se)]
+    dowels = [(se, DW / 2), (DL - se, DW / 2)]
+    for (x, y) in corners:
+        dp.hole(x, y, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
+        bp.hole(x, y, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
+        bshoe.hole(x - DL / 2 + SL / 2, y - DW / 2 + SW / 2, sd * 0.85, "tap", f"M{sd:g} tapped", depth=2 * sd)
+        lower_screws.append((x - DL / 2, y - DW / 2))
+    for (x, y) in dowels:
+        for p in (dp, bp):
+            p.hole(x, y, dd, "fit", f"Ø{dd:g} {tol['fit_dowel']} dowel")
+        bshoe.hole(x - DL / 2 + SL / 2, y - DW / 2 + SW / 2, dd, "fit", f"Ø{dd:g} {tol['fit_dowel']} dowel", depth=1.5 * dd)
+    # stripper (fixed) screws into the die plate: tapped holes in the die plate between the corner screws
+    sx = [(DL / 2, se), (DL / 2, DW - se)]
+    for (x, y) in sx:
+        dp.hole(x, y, sd * 0.85, "tap", f"M{sd:g} tapped (stripper)", depth=2 * sd)
+    relief = rules("slug_relief_mm")
+    cut_open, punch_pts = [], []
+    # stations (stage 75, station_plan): progressive = pierce (+ pilot holes in the carrier), notch (formed part: the scrap is
+    # cut, the part stays on a tab to the carrier), idle, one wipe-forming station per bend group, cut-off (formed) or
+    # blank-through (flat); a stage die has its one station at the die centre
+    sp, y_c, y_car, carrier = None, 0.0, 0.0, 0.0
+    edge = float((strip or {}).get("edge_mm") or max(2.0, 1.5 * t))
+    bridge = float((strip or {}).get("bridge_mm") or max(1.5, 1.2 * t))
+    forms, xs = [], [0.0]
+    if die.get("progressive"):
+        n_st = max(int(die.get("stations") or 1), 1)
+        pitch = float(die.get("pitch") or fp["length_mm"])
+        sp = station_plan.progressive(fp, die["ops"])
+        sp = station_plan.progressive(fp, die["ops"], idle=max(n_st - sp["count"], 0))
+        if sp["count"] != n_st:
+            notes.append(f"Progressive die: the station plan has {sp['count']} stations, the strip layout {n_st:g}: designed with "
+                         f"{sp['count']}.")
+        n_st = sp["count"]
+        xs = [-(n_st - 1) * pitch / 2 + i * pitch for i in range(n_st)]
+        st_pierce, st_blank = xs[0], xs[-1]
+        forms = [(xs[i], s_["bends"], s_["no"]) for i, s_ in enumerate(sp["stations"]) if "bend" in s_["ops"] and s_.get("bends")]
+        st_notch = next((xs[i] for i, s_ in enumerate(sp["stations"]) if "notch" in s_["ops"]), None)
+        carrier = float((strip or {}).get("carrier_mm") or 0)
+        side = sp["carrier_side"] or -1
+        y_c = side * carrier / 2                    # strip centre: the carrier band lies beyond the part on one side
+        y_car = side * (fp["width_mm"] / 2 + edge + carrier / 2)
+        if "bend" in ops and not forms:
+            notes.append("Progressive die: the flat pattern has no bend lines, so the forming station is not designed: "
+                         "load the 3D model with its bends (unfold).")
+        if sp["carrier_side"] == 0 and sp["formed"]:
+            notes.append("Progressive die: the flat web reaches neither strip edge: the carrier tab crosses a flange - check "
+                         "the strip layout (centre carrier).")
+        notes.append("Progressive die stations: " + "; ".join(f"{s_['no']} {s_['name']}" for s_ in sp["stations"]) + ".")
+    else:
+        st_pierce = st_blank = 0.0
+        if "bend" in ops and fp.get("bends"):
+            forms = [(0.0, list(range(len(fp["bends"]))), 1)]
+    formed = bool(sp and sp["formed"])
+    if ops & {"blank", "trim"} and not formed:
+        o = _move(outline, st_blank, 0)
+        dp.opening(_move(o, DL / 2, DW / 2), "Die opening = blank outline (wire cut)", tol["die_opening_tol"])
+        cut_open.append(o)
+        punch_pts.append(("blank", _offset(o, -c)))
+    if "pierce" in ops:
+        for h in holes:
+            h = _move(h, st_pierce, 0)
+            dp.opening(_move(_offset(h, c), DL / 2, DW / 2), "Piercing die opening = hole + clearance", tol["die_opening_tol"])
+            cut_open.append(_offset(h, c))
+            punch_pts.append(("pierce", h))
+    # pilots (progressive): bullet-nose pins at every station after the first, so each stroke sets the strip on the pitch
+    # before the punches cut (the stop pin only gives the first position). A flat part is piloted in its own round holes;
+    # a formed part (it hangs on a tab after the notch) or a part without a round hole in pilot holes pierced in the carrier.
+    pilots = []
+    if sp:
+        part_pilot = not formed and "pierce" in ops and any(_circle_of(h) for h in holes)
+        if part_pilot:
             for h in holes:
                 circ = _circle_of(h)
                 if circ:
                     hx, hy, hr = circ
                     pdia = 2 * hr - 2 * rules("pilot_clearance_mm")
                     pilots += [(hx + x, hy, pdia) for x in xs[1:]]
-            if not pilots:
-                notes.append("Progressive die: no round pierced hole to pilot in: pierce pilot holes in the carrier (Strip rules → "
-                             "carrier_mm) and add pilots there.")
-            for (x, y, pdia) in pilots:
-                dp.hole(x + DL / 2, y + DW / 2, pdia + 2 * rules("pilot_die_relief_mm"), "thru", "Pilot relief")
-        elif die.get("progressive"):
-            notes.append("Progressive die without piercing: pierce pilot holes in the carrier and add pilots.")
-        for o in cut_open:
-            bp.opening(_move(_offset(o, relief), DL / 2, DW / 2), "Slug relief")
-            bshoe.opening(_move(_offset(o, 2 * relief), SL / 2, SW / 2), "Slug escape")
-        comps.append(dp.comp("Die plate", [(-DL / 2, -DW / 2, z_die)], live=True, material=die_mat, hardness=die_hard, color="hard",
-                             notes=plate_notes + hard_notes + [f"Die opening {tol['die_opening_tol']} mm, land "
-                                                               f"{rules('die_land_mm'):g} mm then {rules('die_relief_deg'):g}° relief",
-                                                               f"Cutting clearance {c:.3f} mm per side ({rules('cut_clearance_pct'):g} % of t)"]))
-        g, hd = _mat(rules, _line(lines, "Backing plate"), die_mat)
-        comps.append(bp.comp("Backing plate (die)", [(-DL / 2, -DW / 2, z_back)], material=g, hardness=hd, color="hard",
-                             notes=plate_notes + [tol["heat_treat_note"]]))
-        # strip / blank location
-        guide_line = _line(lines, "Stock guides")
-        gm, gh = _mat(rules, guide_line, base_mat)
-        if ops & {"blank", "trim"}:
-            edge = (strip or {}).get("edge_mm") or max(2.0, 1.5 * t)
-            sw = float(die.get("strip_w")) if die.get("progressive") and die.get("strip_w") else fp["width_mm"] + 2 * edge
-            gw = min(rules("stock_guide_w_mm"), max(5.0, (DW - sw) / 2 - gap))
-            gp = Plate(DL, gw, guide_h)
-            for x in (se, DL - se):
-                gp.hole(x, gw / 2, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
-            comps.append(gp.comp("Stock guide", [(-DL / 2, sw / 2 + gap, die_top), (-DL / 2, -(sw / 2 + gap) - gw, die_top)],
-                                 material=gm, hardness=gh, color="plate",
-                                 notes=plate_notes + [f"Strip width {sw:.2f} mm + {gap:g} mm gap per side"]))
-            loc_note = f"strip {sw:.1f} mm wide between the stock guides"
-            # stop pin: the web of the strip comes against it after each stroke (sets the pitch)
-            spd = rules("gauge_pin_d_mm")
-            bridge = (strip or {}).get("bridge_mm") or max(1.5, 1.2 * t)
-            xs_ = max(q[0] for q in outline) + (st_blank if die.get("progressive") else 0) + bridge + spd / 2
-            if xs_ + spd / 2 < DL / 2 - 2:
-                dp.hole(xs_ + DL / 2, DW / 2, spd, "fit", f"Ø{spd:g} {tol['fit_dowel']} stop pin", depth=1.5 * spd)
-                comps.append(Comp(f"Stop pin Ø{spd:g}", cq.Workplane("XY").circle(spd / 2).extrude(1.5 * spd + guide_h - 0.5).val(),
-                                  [(xs_, 0.0, die_top - 1.5 * spd)], kind="std",
-                                  std=f"Stop pin ISO 8734 Ø{spd:g} m6 × {_round_up(1.5 * spd + guide_h - 0.5, 1):g}",
-                                  size=(spd, spd, 1.5 * spd + guide_h), color="std", drawing="none",
-                                  notes=["The strip web stops against it: sets the pitch"]))
-            else:
-                notes.append("No room for a stop pin on the die plate: use a finger stop or a pitch notch.")
         else:
-            nest = Plate(DL, DW, guide_h)
-            nest.opening(_move(_offset(outline, gap), DL / 2, DW / 2), "Nest pocket = blank + gap", f"+{gap:g} per side")
-            for (x, y) in sx:
-                nest.hole(x, y, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
-            comps.append(nest.comp("Nest plate", [(-DL / 2, -DW / 2, die_top)], material=gm, hardness=gh, color="plate",
-                                   notes=plate_notes))
-            loc_note = "blank located in the nest plate"
-        # fixed stripper on the guides / nest
-        z_str = die_top + guide_h
-        st = Plate(DL, DW, strip_h)
-        for kind, pts in punch_pts:
-            st.opening(_move(_offset(pts, rules("stripper_opening_mm")), DL / 2, DW / 2), "Punch opening + gap")
+            ph_d = float((strip or {}).get("pilot_dia_mm") or max(3.0, 2 * t))
+            ring = [[st_pierce + ph_d / 2 * math.cos(2 * math.pi * j / 48), y_car + ph_d / 2 * math.sin(2 * math.pi * j / 48)]
+                    for j in range(49)]
+            dp.opening(_move(_offset(ring, c), DL / 2, DW / 2), "Pilot-hole piercing die opening = hole + clearance", tol["die_opening_tol"])
+            cut_open.append(_offset(ring, c))
+            punch_pts.append(("pierce", ring))
+            pilots = [(x, y_car, ph_d - 2 * rules("pilot_clearance_mm")) for x in xs[1:]]
+            lig = (carrier - ph_d) / 2
+            if lig < rules("pilot_ligament_t_factor") * t:
+                notes.append(f"Carrier {carrier:g} mm holds a Ø{ph_d:g} pilot hole with {lig:.2f} mm each side (less than "
+                             f"{rules('pilot_ligament_t_factor'):g} × t): widen the carrier (Parameters → carrier_t_factor).")
         for (x, y, pdia) in pilots:
-            st.hole(x + DL / 2, y + DW / 2, pdia + 2 * rules("stripper_opening_mm"), "thru", "Pilot opening + gap")
-        for (x, y) in sx:
-            st.hole(x, y, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
-        sm, shd = _mat(rules, _line(lines, "Stripper plate"), base_mat)
-        comps.append(st.comp("Stripper plate (fixed)", [(-DL / 2, -DW / 2, z_str)], live=True, material=sm, hardness=shd, color="plate",
-                             notes=plate_notes + [f"Punch openings + {rules('stripper_opening_mm'):g} mm per side"]))
-        # ----- upper half: punch holder, punch backing, top shoe -----
-        plen = rules("punch_len_mm")
-        need = holder_h + rules("closed_gap_min_mm") + strip_h + guide_h + entry
-        if plen < need:
-            notes.append(f"Punch length {plen:g} mm (Sizing rules) is short for this stack: made {need:g} mm.")
-            plen = need
-        z_ptip = die_top - entry
-        z_holder = z_ptip + plen - holder_h
-        z_pback = z_holder + holder_h
-        z_tshoe = z_pback + pback_h
-        hp = Plate(DL, DW, holder_h)
-        pb = Plate(DL, DW, pback_h)
-        ts = Plate(SL, SW, shoe_h)
-        punches = []
-        ph_extra = rules("punch_head_extra_mm")
-        pm, phd = _mat(rules, _line(lines, "Blanking", "Piercing punch"), die_mat)
-        for kind, pts in punch_pts:
-            circ = _circle_of(pts)
-            hp.opening(_move(pts, DL / 2, DW / 2), "Punch seat", tol["fit_punch"])
-            if circ and kind == "pierce":
-                cx, cy, r = circ
-                hd = 2 * r + ph_extra
-                hp.hole(cx + DL / 2, cy + DW / 2, 2 * r, "cbore", "punch head", cb_d=hd, cb_h=ph_extra * 1.5)
-                punches.append(("round", cx, cy, r))
-            else:
-                head = _offset(pts, ph_extra / 2)
-                hp.pocket(_move(head, DL / 2, DW / 2), ph_extra * 1.5, "Punch head seat", tol["fit_punch"])
-                punches.append(("profile", pts, head, kind))
-        for (x, y, pdia) in pilots:
-            hp.hole(x + DL / 2, y + DW / 2, pdia, "cbore", "pilot head", cb_d=pdia + ph_extra, cb_h=ph_extra * 1.5)
-        for (x, y) in corners:
-            ts.hole(x - DL / 2 + SL / 2, y - DW / 2 + SW / 2, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
-            pb.hole(x, y, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
-            hp.hole(x, y, sd * 0.85, "tap", f"M{sd:g} tapped", depth=2 * sd, from_top=True)
-        for (x, y) in dowels:
-            for p in (hp, pb):
-                p.hole(x, y, dd, "fit", f"Ø{dd:g} {tol['fit_dowel']} dowel")
-        for (x, y) in pillars:
-            ts.hole(x + SL / 2, y + SW / 2, bush_od, "fit", f"Ø{bush_od:g} {rules.text('fit_bush', 'H7')} bush seat")
-        hm, hhd = _mat(rules, _line(lines, "Punch holder"), base_mat)
-        comps.append(hp.comp("Punch holder plate", [(-DL / 2, -DW / 2, z_holder)], live=True, material=hm, hardness=hhd, color="plate",
-                             notes=plate_notes + [f"Punch seats {tol['fit_punch']}"]))
-        g, hd = _mat(rules, _line(lines, "Backing plate"), die_mat)
-        comps.append(pb.comp("Backing plate (punch)", [(-DL / 2, -DW / 2, z_pback)], material=g, hardness=hd, color="hard",
-                             notes=plate_notes + [tol["heat_treat_note"]]))
-        # punches
-        pline = _line(lines, "Piercing punch")
-        for p in punches:
-            if p[0] == "round":
-                _, cx, cy, r = p
-                hd = 2 * r + ph_extra
-                body = cq.Workplane("XY").circle(r).extrude(plen).union(
-                    cq.Workplane("XY").workplane(offset=plen - ph_extra * 1.5).circle(hd / 2).extrude(ph_extra * 1.5))
-                std = " ".join(x for x in (pline.get("std_part") or "", pline.get("part_number") or "") if x)
-                name = f"Piercing punch Ø{2 * r:.2f}"
-                same = next((k for k in comps if k.name == name), None)
-                if same:
-                    same.locs.append((cx, cy, z_ptip))
-                    continue
-                comps.append(Comp(name, body.val(), [(cx, cy, z_ptip)], kind="std" if std else "made",
-                                  material=pline.get("grade") or pm, hardness=rules.hardness(pline.get("grade") or pm),
-                                  make=pline.get("make") or "", std=(std + f" - order Ø{2 * r:.2f} × {plen:g}") if std else "",
-                                  size=(hd, hd, plen), color="hard", drawing="solid",
-                                  notes=[f"Ø{2 * r:.3f} {tol['punch_tol']} (piercing: punch = hole size)", tol["heat_treat_note"]]))
-            else:
-                pts, head, pkind = p[1], p[2], p[3]
-                x0, y0 = min(q[0] for q in head), min(q[1] for q in head)
-                local, hlocal = _move(pts, -x0, -y0), _move(head, -x0, -y0)
-                hh = ph_extra * 1.5
-                body = _prism(local, 0, plen).union(_prism(hlocal, plen - hh, hh))
-                bpil = [(x - x0, y - y0, d_) for (x, y, d_) in pilots if Polygon(pts).contains(Point(x, y))]
-                for (lx, ly, d_) in bpil:          # a pilot through the blanking punch (blank station), head in a counterbore
-                    body = body.cut(cq.Workplane("XY").workplane(offset=-0.5).center(lx, ly)
-                                    .circle(d_ / 2 + rules("stripper_opening_mm")).extrude(plen + 1))
-                    body = body.cut(cq.Workplane("XY").workplane(offset=plen - hh).center(lx, ly)
-                                    .circle((d_ + ph_extra) / 2 + rules("stripper_opening_mm")).extrude(hh + 1))
-                pname = "Blanking punch" if pkind == "blank" else f"Piercing punch (profile) {max(q[0] for q in local):.1f} × {max(q[1] for q in local):.1f}"
-                comps.append(Comp(pname, body.val(), [(x0, y0, z_ptip)], material=pm, hardness=phd,
-                                  size=(max(q[0] for q in hlocal), max(q[1] for q in hlocal), plen), color="hard", drawing="solid",
-                                  openings=[{"pts": local, "label": "Punch profile = blank − clearance" if pkind == "blank"
-                                             else "Punch profile = hole size", "tol": tol["punch_tol"]},
-                                            {"pts": hlocal, "label": f"Head {ph_extra / 2:g} mm per side × {hh:g} (held in the punch holder)",
-                                             "tol": tol["punch_tol"]}],
-                                  notes=[f"Profile = blank outline − {c:.3f} mm per side, {tol['punch_tol']} mm" if pkind == "blank"
-                                         else f"Profile = hole outline (piercing: punch = hole size), {tol['punch_tol']} mm",
-                                         f"Head {ph_extra / 2:g} mm per side × {hh:g} mm: held between the punch holder and the backing plate",
-                                         tol["heat_treat_note"], f"Working faces {tol['finish_working']}"]
-                                  + ([f"{len(bpil)} pilot(s) pass through the punch"] if bpil else [])))
-        if pilots:
-            lead = rules("pilot_lead_t_factor") * t
-            pl_len = plen + lead
-            for pdia in sorted({round(d_, 3) for *_, d_ in pilots}):
-                r_ = pdia / 2
-                nose = min(r_, max(1.0, 1.5 * t))
-                body = (cq.Workplane("XY").workplane(offset=nose).circle(r_).extrude(pl_len - nose)
-                        .union(cq.Workplane("XY").add(cq.Solid.makeCone(max(r_ * 0.3, 0.3), r_, nose)))
-                        .union(cq.Workplane("XY").workplane(offset=pl_len - ph_extra * 1.5).circle((pdia + ph_extra) / 2).extrude(ph_extra * 1.5)))
-                locs = [(x, y, z_ptip - lead) for (x, y, d_) in pilots if round(d_, 3) == pdia]
-                comps.append(Comp(f"Pilot Ø{pdia:.2f}", body.val(), locs, kind="made", material=pm, hardness=phd, size=(pdia + ph_extra, pdia + ph_extra, pl_len),
-                                  color="hard", drawing="solid",
-                                  notes=[f"Ø{pdia:.3f} = pierced hole − {2 * rules('pilot_clearance_mm'):g} mm, bullet nose; "
-                                         f"tip {lead:.1f} mm below the punch faces: enters the strip before the punches cut",
-                                         tol["heat_treat_note"]]))
-        if die.get("progressive") and "bend" in ops and fp.get("bends") and st_form is not None:  # noqa: SIM102
-            fs = _forming_station(dp, hp, fp, t, rules, lines, st_form, DL, DW, z_die, DH, z_holder, holder_h, die_mat)
-            comps += fs
-            for fc in fs:
-                if fc.name.startswith("Forming punch"):      # the forming punch passes the stripper: opening + gap
-                    bb = fc.shape.translate(cq.Vector(*fc.locs[0])).BoundingBox()
-                    g_ = rules("stripper_opening_mm")
-                    st.opening([[bb.xmin - g_ + DL / 2, bb.ymin - g_ + DW / 2], [bb.xmax + g_ + DL / 2, bb.ymin - g_ + DW / 2],
-                                [bb.xmax + g_ + DL / 2, bb.ymax + g_ + DW / 2], [bb.xmin - g_ + DL / 2, bb.ymax + g_ + DW / 2],
-                                [bb.xmin - g_ + DL / 2, bb.ymin - g_ + DW / 2]], "Forming punch opening + gap")
-            notes.append(f"Progressive die: forming station at {st_form:+.1f} mm (V-forming insert in the die plate, forming punch "
-                         "in the punch holder); check carrier, pilots and lifters with the strip layout.")
-        top_screws = [(x - DL / 2, y - DW / 2) for x, y in corners]
+            dp.hole(x + DL / 2, y + DW / 2, pdia + 2 * rules("pilot_die_relief_mm"), "thru", "Pilot relief")
+    # notch and cut-off (formed part): the scrap round the part is cut at the notch station, the part rides on a tab to the
+    # carrier through the forming stations, and the cut-off punch cuts the tab at the last station
+    tab = None
+    if formed and st_notch is not None:
+        from shapely.geometry import box as _sbox
+        W2, L2 = fp["width_mm"] / 2, fp["length_mm"] / 2
+        side = sp["carrier_side"] or -1
+        web = station_plan.web(fp)
+        yy = fp["width_mm"] if side > 0 else 0.0                    # the part edge on the carrier side
+        band = web.intersection(_sbox(-1e5, yy - 0.5, 1e5, yy + 0.5))
+        if band.is_empty:
+            band = web
+        a0, a1 = band.bounds[0] + ox, band.bounds[2] + ox
+        tw = min(station_plan.tab_width(t, rules), a1 - a0)
+        tx = (a0 + a1) / 2
+        tab = (tx, tw)
+        y_in, y_out = side * W2, side * (W2 + edge)
+        tab_poly = Polygon(_rect(tx + st_notch - tw / 2, tx + st_notch + tw / 2, y_in - side * 0.5, y_out + side * 0.01, "x"))
+        cell = _sbox(st_notch - L2 - bridge, -W2 - edge, st_notch + L2, W2 + edge)
+        scrap = cell.difference(Polygon(_move(outline, st_notch, 0))).difference(tab_poly)
+        for pc in _pieces(scrap, 0.5):
+            pts = _pts_of(pc)
+            dp.opening(_move(_offset(pts, c), DL / 2, DW / 2), "Notching die opening = scrap + clearance", tol["die_opening_tol"])
+            cut_open.append(_offset(pts, c))
+            punch_pts.append(("notch", _offset(pts, -0.0)))
+        if min(edge, bridge) < rules("notch_wall_t_factor") * t:
+            notes.append(f"Notching punch wall {min(edge, bridge):.2f} mm (edge / bridge of the strip) is thinner than "
+                         f"{rules('notch_wall_t_factor'):g} × t: widen the bridge or edge (Parameters → bridge_t_factor, edge_t_factor).")
+        cut = _rect(tx + st_blank - tw / 2 - 1, tx + st_blank + tw / 2 + 1, y_in, y_out, "x")
+        dp.opening(_move(_offset(cut, c), DL / 2, DW / 2), "Cut-off die opening = tab + clearance", tol["die_opening_tol"])
+        cut_open.append(_offset(cut, c))
+        punch_pts.append(("cutoff", cut))
+        notes.append(f"Carrier tab {tw:.1f} mm wide on the {'lower' if side < 0 else 'upper'} strip edge; the cut-off punch cuts it "
+                     "at the last station and the part slides off the die (chute).")
+    for o in cut_open:
+        bp.opening(_move(_offset(o, relief), DL / 2, DW / 2), "Slug relief")
+        bshoe.opening(_move(_offset(o, 2 * relief), SL / 2, SW / 2), "Slug escape")
+    comps.append(dp.comp("Die plate", [(-DL / 2, -DW / 2, z_die)], live=True, material=die_mat, hardness=die_hard, color="hard",
+                         notes=plate_notes + hard_notes + [f"Die opening {tol['die_opening_tol']} mm, land "
+                                                           f"{rules('die_land_mm'):g} mm then {rules('die_relief_deg'):g}° relief",
+                                                           f"Cutting clearance {c:.3f} mm per side ({rules('cut_clearance_pct'):g} % of t)"]))
+    g, hd = _mat(rules, _line(lines, "Backing plate"), die_mat)
+    comps.append(bp.comp("Backing plate (die)", [(-DL / 2, -DW / 2, z_back)], live=True, material=g, hardness=hd, color="hard",
+                         notes=plate_notes + [tol["heat_treat_note"]]))
+    # strip / blank location
+    guide_line = _line(lines, "Stock guides")
+    gm, gh = _mat(rules, guide_line, base_mat)
+    if ops & {"blank", "trim"}:
+        sw = float(die.get("strip_w")) if die.get("progressive") and die.get("strip_w") else fp["width_mm"] + 2 * edge
+        gw = min(rules("stock_guide_w_mm"), max(5.0, DW / 2 - abs(y_c) - sw / 2 - gap))
+        gp = Plate(DL, gw, guide_h)
+        for x in (se, DL - se):
+            gp.hole(x, gw / 2, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
+        comps.append(gp.comp("Stock guide", [(-DL / 2, y_c + sw / 2 + gap, die_top), (-DL / 2, y_c - (sw / 2 + gap) - gw, die_top)],
+                             material=gm, hardness=gh, color="plate",
+                             notes=plate_notes + [f"Strip width {sw:.2f} mm + {gap:g} mm gap per side"]))
+        loc_note = f"strip {sw:.1f} mm wide between the stock guides"
+        # stop pin: the web of the strip comes against it after each stroke (sets the pitch)
+        spd = rules("gauge_pin_d_mm")
+        xs_ = max(q[0] for q in outline) + (st_blank if die.get("progressive") else 0) + bridge + spd / 2
+        if formed:
+            notes.append("Formed part on a carrier: the pilots set the pitch; the first stroke uses a manual starting stop.")
+        elif xs_ + spd / 2 < DL / 2 - 2:
+            dp.hole(xs_ + DL / 2, DW / 2, spd, "fit", f"Ø{spd:g} {tol['fit_dowel']} stop pin", depth=1.5 * spd)
+            comps.append(Comp(f"Stop pin Ø{spd:g}", cq.Workplane("XY").circle(spd / 2).extrude(1.5 * spd + guide_h - 0.5).val(),
+                              [(xs_, 0.0, die_top - 1.5 * spd)], kind="std",
+                              std=f"Stop pin ISO 8734 Ø{spd:g} m6 × {_round_up(1.5 * spd + guide_h - 0.5, 1):g}",
+                              size=(spd, spd, 1.5 * spd + guide_h), color="std", drawing="none",
+                              notes=["The strip web stops against it: sets the pitch"]))
+        else:
+            notes.append("No room for a stop pin on the die plate: use a finger stop or a pitch notch.")
     else:
-        # ----- bending: V-die block and punch blade -----
-        bend = (fp.get("bends") or [None])[0]
-        if not bend:
-            raise DesignError("The flat pattern has no bend line for the bending die.")
-        ang = bend["angle_deg"]
-        inc = math.radians(180 - ang - rules("overbend_deg"))
-        half = inc / 2
-        (x1, y1), (x2, y2) = bend["line"]
-        blen = math.hypot(x2 - x1, y2 - y1)
-        horizontal = abs(x2 - x1) > abs(y2 - y1)
-        vl = blen + 20
-        vw = v_open * rules("v_die_w_factor")
-        depth_v = (v_open / 2) / math.tan(half)
-        if depth_v > v_h - 10:
-            notes.append("V-die is shallow for this opening: check v_die_h_mm.")
-        # V block: length along the bend line (Y if the bend line runs along Y)
-        VX, VY = (vl, vw) if horizontal else (vw, vl)
-        vb = cq.Workplane("XY").box(VX, VY, v_h, centered=False)
-        if horizontal:
-            prof = cq.Workplane("YZ").polyline([(vw / 2 - v_open / 2, v_h + 0.01), (vw / 2, v_h - depth_v), (vw / 2 + v_open / 2, v_h + 0.01)]).close().extrude(VX)
+        nest = Plate(DL, DW, guide_h)
+        nest.opening(_move(_offset(outline, gap), DL / 2, DW / 2), "Nest pocket = blank + gap", f"+{gap:g} per side")
+        for (x, y) in sx:
+            nest.hole(x, y, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
+        comps.append(nest.comp("Nest plate", [(-DL / 2, -DW / 2, die_top)], material=gm, hardness=gh, color="plate",
+                               notes=plate_notes))
+        loc_note = "blank located in the nest plate"
+    # fixed stripper on the guides / nest
+    z_str = die_top + guide_h
+    st = Plate(DL, DW, strip_h)
+    for kind, pts in punch_pts:
+        st.opening(_move(_offset(pts, rules("stripper_opening_mm")), DL / 2, DW / 2), "Punch opening + gap")
+    for (x, y, pdia) in pilots:
+        st.hole(x + DL / 2, y + DW / 2, pdia + 2 * rules("stripper_opening_mm"), "thru", "Pilot opening + gap")
+    for (x, y) in sx:
+        st.hole(x, y, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
+    sm, shd = _mat(rules, _line(lines, "Stripper plate"), base_mat)
+    comps.append(st.comp("Stripper plate (fixed)", [(-DL / 2, -DW / 2, z_str)], live=True, material=sm, hardness=shd, color="plate",
+                         notes=plate_notes + [f"Punch openings + {rules('stripper_opening_mm'):g} mm per side"]))
+    # ----- upper half: punch holder, punch backing, top shoe -----
+    plen = rules("punch_len_mm")
+    need = holder_h + rules("closed_gap_min_mm") + strip_h + guide_h + entry
+    if plen < need:
+        notes.append(f"Punch length {plen:g} mm (Sizing rules) is short for this stack: made {need:g} mm.")
+        plen = need
+    z_ptip = die_top - entry
+    z_holder = z_ptip + plen - holder_h
+    z_pback = z_holder + holder_h
+    z_tshoe = z_pback + pback_h
+    hp = Plate(DL, DW, holder_h)
+    pb = Plate(DL, DW, pback_h)
+    ts = Plate(SL, SW, shoe_h)
+    punches = []
+    ph_extra = rules("punch_head_extra_mm")
+    pm, phd = _mat(rules, _line(lines, "Blanking", "Piercing punch"), die_mat)
+    for kind, pts in punch_pts:
+        circ = _circle_of(pts)
+        hp.opening(_move(pts, DL / 2, DW / 2), "Punch seat", tol["fit_punch"])
+        if circ and kind == "pierce":
+            cx, cy, r = circ
+            hd = 2 * r + ph_extra
+            hp.hole(cx + DL / 2, cy + DW / 2, 2 * r, "cbore", "punch head", cb_d=hd, cb_h=ph_extra * 1.5)
+            punches.append(("round", cx, cy, r))
         else:
-            prof = cq.Workplane("XZ").polyline([(vw / 2 - v_open / 2, v_h + 0.01), (vw / 2, v_h - depth_v), (vw / 2 + v_open / 2, v_h + 0.01)]).close().extrude(-VY)
-        vb = vb.cut(prof)
-        vmat, vhard = _mat(rules, _line(lines, "Bending die"), die_mat)
-        vholes = []
-        for (x, y) in ((10, 10), (VX - 10, VY - 10)) if horizontal else ((10, 10), (VX - 10, VY - 10)):
-            vb = vb.cut(cq.Workplane("XY").center(x, y).circle(sd * 0.425).extrude(2 * sd))
-            vholes.append({"x": x, "y": y, "d": sd * 0.85, "kind": "tap", "label": f"M{sd:g} tapped from below", "depth": 2 * sd, "top": False})
-        cxv = (x1 + x2) / 2 + ox
-        cyv = (y1 + y2) / 2 + oy
-        comps.append(Comp("V-die block", vb.val(), [(cxv - VX / 2, cyv - VY / 2, z_die)], material=vmat, hardness=vhard, color="hard",
-                          size=(VX, VY, v_h), holes=vholes, drawing="solid",
-                          notes=[f"V opening {v_open:g} mm ({rules('v_die_open_factor'):g} × t), included angle "
-                                 f"{math.degrees(inc):.1f}° (bend {ang:g}° with {rules('overbend_deg'):g}° overbend)",
-                                 tol["heat_treat_note"], f"V faces {tol['finish_working']}"]))
-        # gauge pins at the end of the far leg: locate the blank
-        gpd = rules("gauge_pin_d_mm")
-        fx, fy = bend["far_side"]
-        gx = fp["length_mm"] + gap + gpd / 2 if fx > (x1 + x2) / 2 else -gap - gpd / 2
-        pins = [(gx + ox, fp["width_mm"] * 0.25 + oy), (gx + ox, fp["width_mm"] * 0.75 + oy)] if horizontal is False else \
-               [(fp["length_mm"] * 0.25 + ox, (fp["width_mm"] + gap + gpd / 2 if fy > (y1 + y2) / 2 else -gap - gpd / 2) + oy),
-                (fp["length_mm"] * 0.75 + ox, (fp["width_mm"] + gap + gpd / 2 if fy > (y1 + y2) / 2 else -gap - gpd / 2) + oy)]
-        pin_len = die_top - shoe_h + 3 * t
-        for (x, y) in pins:
-            bshoe.hole(x + SL / 2, y + SW / 2, gpd, "fit", f"Ø{gpd:g} {tol['fit_dowel']} gauge pin", depth=gpd * 1.5)
-        comps.append(Comp(f"Gauge pin Ø{gpd:g}", cq.Workplane("XY").circle(gpd / 2).extrude(pin_len + gpd * 1.5).val(),
-                          [(x, y, shoe_h - gpd * 1.5) for x, y in pins], kind="std", material="", make="",
-                          std=f"Dowel / gauge pin ISO 8734 Ø{gpd:g} m6 × {_round_up(pin_len + gpd * 1.5, 5):g}", size=(gpd, gpd, pin_len),
-                          color="std", drawing="none", notes=["Locates the blank end (far leg) before bending"]))
-        # punch blade: tip radius = inside radius of the part
-        r_tip = max(bend["inner_radius_mm"], 0.2)
-        bh = rules("bend_punch_h_mm")
-        z_ptip = die_top - depth_v + t / math.sin(half)
-        bw = max(20.0, 2 * (bh * math.tan(half)) * 0.5)
-        tipw = 2 * r_tip * math.cos(half) + 2 * (bh * math.tan(half))
-        pts2d = [(-r_tip * math.cos(half), r_tip * (1 - math.sin(half))), (-min(bw, tipw) / 2, bh), (min(bw, tipw) / 2, bh),
-                 (r_tip * math.cos(half), r_tip * (1 - math.sin(half)))]
-        if horizontal:
-            blade = cq.Workplane("YZ").polyline(pts2d).close().extrude(vl)
-            blade = blade.union(cq.Workplane("YZ").center(0, r_tip).circle(r_tip).extrude(vl))
-            bloc = (cxv - vl / 2, cyv, z_ptip)
+            head = _offset(pts, ph_extra / 2)
+            hp.pocket(_move(head, DL / 2, DW / 2), ph_extra * 1.5, "Punch head seat", tol["fit_punch"])
+            punches.append(("profile", pts, head, kind))
+    for (x, y, pdia) in pilots:
+        hp.hole(x + DL / 2, y + DW / 2, pdia, "cbore", "pilot head", cb_d=pdia + ph_extra, cb_h=ph_extra * 1.5)
+    for (x, y) in corners:
+        ts.hole(x - DL / 2 + SL / 2, y - DW / 2 + SW / 2, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
+        pb.hole(x, y, sd + 1, "thru", f"Ø{sd + 1:g} screw clearance")
+        hp.hole(x, y, sd * 0.85, "tap", f"M{sd:g} tapped", depth=2 * sd, from_top=True)
+    for (x, y) in dowels:
+        for p in (hp, pb):
+            p.hole(x, y, dd, "fit", f"Ø{dd:g} {tol['fit_dowel']} dowel")
+    for (x, y) in pillars:
+        ts.hole(x + SL / 2, y + SW / 2, bush_od, "fit", f"Ø{bush_od:g} {rules.text('fit_bush', 'H7')} bush seat")
+    hm, hhd = _mat(rules, _line(lines, "Punch holder"), base_mat)
+    comps.append(hp.comp("Punch holder plate", [(-DL / 2, -DW / 2, z_holder)], live=True, material=hm, hardness=hhd, color="plate",
+                         notes=plate_notes + [f"Punch seats {tol['fit_punch']}"]))
+    g, hd = _mat(rules, _line(lines, "Backing plate"), die_mat)
+    comps.append(pb.comp("Backing plate (punch)", [(-DL / 2, -DW / 2, z_pback)], material=g, hardness=hd, color="hard",
+                         notes=plate_notes + [tol["heat_treat_note"]]))
+    # punches
+    pline = _line(lines, "Piercing punch")
+    for p in punches:
+        if p[0] == "round":
+            _, cx, cy, r = p
+            hd = 2 * r + ph_extra
+            body = cq.Workplane("XY").circle(r).extrude(plen).union(
+                cq.Workplane("XY").workplane(offset=plen - ph_extra * 1.5).circle(hd / 2).extrude(ph_extra * 1.5))
+            std = " ".join(x for x in (pline.get("std_part") or "", pline.get("part_number") or "") if x)
+            name = f"Piercing punch Ø{2 * r:.2f}"
+            same = next((k for k in comps if k.name == name), None)
+            if same:
+                same.locs.append((cx, cy, z_ptip))
+                continue
+            comps.append(Comp(name, body.val(), [(cx, cy, z_ptip)], kind="std" if std else "made",
+                              material=pline.get("grade") or pm, hardness=rules.hardness(pline.get("grade") or pm),
+                              make=pline.get("make") or "", std=(std + f" - order Ø{2 * r:.2f} × {plen:g}") if std else "",
+                              size=(hd, hd, plen), color="hard", drawing="solid",
+                              notes=[f"Ø{2 * r:.3f} {tol['punch_tol']} (piercing: punch = hole size)", tol["heat_treat_note"]]))
         else:
-            blade = cq.Workplane("XZ").polyline(pts2d).close().extrude(-vl)
-            blade = blade.union(cq.Workplane("XZ").center(0, r_tip).circle(r_tip).extrude(-vl))
-            bloc = (cxv, cyv - vl / 2, z_ptip)
-        bm, bhd = _mat(rules, _line(lines, "Bending punch"), die_mat)
-        bb = blade.val().BoundingBox()
-        comps.append(Comp("Bending punch", blade.val(), [bloc], material=bm, hardness=bhd, color="hard",
-                          size=(bb.xlen, bb.ylen, bb.zlen), drawing="solid",
-                          notes=[f"Tip radius R{r_tip:g} = inside bend radius of the part", f"Included angle {math.degrees(inc):.1f}°",
-                                 tol["heat_treat_note"], f"Tip {tol['finish_working']}"]))
-        # punch holder (clamps the blade) and top shoe
-        hp = Plate(DL, DW, holder_h)
-        slot_w = min(bw, tipw)
-        if horizontal:
-            hp.opening([[DL / 2 - vl / 2, DW / 2 - slot_w / 2], [DL / 2 + vl / 2, DW / 2 - slot_w / 2],
-                        [DL / 2 + vl / 2, DW / 2 + slot_w / 2], [DL / 2 - vl / 2, DW / 2 + slot_w / 2]], "Blade slot", tol["fit_punch"])
-        else:
-            hp.opening([[DL / 2 - slot_w / 2, DW / 2 - vl / 2], [DL / 2 + slot_w / 2, DW / 2 - vl / 2],
-                        [DL / 2 + slot_w / 2, DW / 2 + vl / 2], [DL / 2 - slot_w / 2, DW / 2 + vl / 2]], "Blade slot", tol["fit_punch"])
-        corners = [(se, se), (DL - se, se), (se, DW - se), (DL - se, DW - se)]
-        ts = Plate(SL, SW, shoe_h)
-        for (x, y) in corners:
-            hp.hole(x, y, sd * 0.85, "tap", f"M{sd:g} tapped", depth=2 * sd)
-            ts.hole(x - DL / 2 + SL / 2, y - DW / 2 + SW / 2, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
-        for (x, y) in pillars:
-            ts.hole(x + SL / 2, y + SW / 2, bush_od, "fit", f"Ø{bush_od:g} {rules.text('fit_bush', 'H7')} bush seat")
-        hm, hhd = _mat(rules, _line(lines, "Punch holder"), base_mat)
-        z_hold = z_ptip + bh - holder_h
-        comps.append(hp.comp("Punch holder plate", [(-DL / 2, -DW / 2, z_hold)], material=hm, hardness=hhd, color="plate",
-                             notes=plate_notes + [f"Blade slot {tol['fit_punch']}"]))
-        z_tshoe = z_hold + holder_h
-        top_screws = [(x - DL / 2, y - DW / 2) for x, y in corners]
-        # V block screws from below through the bottom shoe
-        for h in vholes:
-            bshoe.hole(cxv - VX / 2 + h["x"] + SL / 2, cyv - VY / 2 + h["y"] + SW / 2, sd + 1, "cbore", f"M{sd:g}",
-                       cb_d=1.6 * sd + 1, cb_h=sd + 1, from_top=False)
-        lower_screws = []
-        loc_note = "blank located by gauge pins at the end of the far leg"
-        plen = bh
+            pts, head, pkind = p[1], p[2], p[3]
+            x0, y0 = min(q[0] for q in head), min(q[1] for q in head)
+            local, hlocal = _move(pts, -x0, -y0), _move(head, -x0, -y0)
+            hh = ph_extra * 1.5
+            body = _prism(local, 0, plen).union(_prism(hlocal, plen - hh, hh))
+            # a pilot through the punch or next to its head (the head is wider than the profile): hole + counterbore
+            bpil = [(x - x0, y - y0, d_) for (x, y, d_) in pilots
+                    if Polygon(head).buffer((d_ + ph_extra) / 2 + rules("stripper_opening_mm")).contains(Point(x, y))]
+            for (lx, ly, d_) in bpil:          # a pilot through the blanking punch (blank station), head in a counterbore
+                body = body.cut(cq.Workplane("XY").workplane(offset=-0.5).center(lx, ly)
+                                .circle(d_ / 2 + rules("stripper_opening_mm")).extrude(plen + 1))
+                body = body.cut(cq.Workplane("XY").workplane(offset=plen - hh).center(lx, ly)
+                                .circle((d_ + ph_extra) / 2 + rules("stripper_opening_mm")).extrude(hh + 1))
+            pname = {"blank": "Blanking punch", "notch": "Notching punch", "cutoff": "Cut-off punch"}.get(
+                pkind, f"Piercing punch (profile) {max(q[0] for q in local):.1f} × {max(q[1] for q in local):.1f}")
+            if pkind == "notch" and any(k_.name == pname for k_ in comps):
+                pname += f" {sum(1 for k_ in comps if k_.name.startswith('Notching punch')) + 1}"
+            comps.append(Comp(pname, body.val(), [(x0, y0, z_ptip)], material=pm, hardness=phd,
+                              size=(max(q[0] for q in hlocal), max(q[1] for q in hlocal), plen), color="hard", drawing="solid",
+                              openings=[{"pts": local, "label": {"blank": "Punch profile = blank − clearance",
+                                                                 "notch": "Punch profile = scrap round the part",
+                                                                 "cutoff": "Punch profile = carrier tab"}.get(pkind, "Punch profile = hole size"),
+                                         "tol": tol["punch_tol"]},
+                                        {"pts": hlocal, "label": f"Head {ph_extra / 2:g} mm per side × {hh:g} (held in the punch holder)",
+                                         "tol": tol["punch_tol"]}],
+                              notes=[{"blank": f"Profile = blank outline − {c:.3f} mm per side, {tol['punch_tol']} mm",
+                                      "notch": f"Profile = scrap round the part (punch = scrap size; die + {c:.3f} mm per side), "
+                                               f"{tol['punch_tol']} mm",
+                                      "cutoff": f"Profile = carrier tab (die + {c:.3f} mm per side), {tol['punch_tol']} mm"}.get(
+                                     pkind, f"Profile = hole outline (piercing: punch = hole size), {tol['punch_tol']} mm"),
+                                     f"Head {ph_extra / 2:g} mm per side × {hh:g} mm: held between the punch holder and the backing plate",
+                                     tol["heat_treat_note"], f"Working faces {tol['finish_working']}"]
+                              + ([f"{len(bpil)} pilot(s) pass through the punch"] if bpil else [])))
+    if pilots:
+        lead = rules("pilot_lead_t_factor") * t
+        pl_len = plen + lead
+        for pdia in sorted({round(d_, 3) for *_, d_ in pilots}):
+            r_ = pdia / 2
+            nose = min(r_, max(1.0, 1.5 * t))
+            body = (cq.Workplane("XY").workplane(offset=nose).circle(r_).extrude(pl_len - nose)
+                    .union(cq.Workplane("XY").add(cq.Solid.makeCone(max(r_ * 0.3, 0.3), r_, nose)))
+                    .union(cq.Workplane("XY").workplane(offset=pl_len - ph_extra * 1.5).circle((pdia + ph_extra) / 2).extrude(ph_extra * 1.5)))
+            locs = [(x, y, z_ptip - lead) for (x, y, d_) in pilots if round(d_, 3) == pdia]
+            comps.append(Comp(f"Pilot Ø{pdia:.2f}", body.val(), locs, kind="made", material=pm, hardness=phd, size=(pdia + ph_extra, pdia + ph_extra, pl_len),
+                              color="hard", drawing="solid",
+                              notes=[f"Ø{pdia:.3f} = pierced hole − {2 * rules('pilot_clearance_mm'):g} mm, bullet nose; "
+                                     f"tip {lead:.1f} mm below the punch faces: enters the strip before the punches cut",
+                                     tol["heat_treat_note"]]))
+    if forms:
+        k = {"rules": rules, "t": t, "fp": fp, "flanges": station_plan.flanges(fp), "web": station_plan.web(fp), "DL": DL, "DW": DW,
+             "SL": SL, "SW": SW, "DH": DH, "back_h": back_h, "shoe_h": shoe_h, "z_die": z_die, "die_top": die_top, "z_pback": z_pback, "edge": edge,
+             "z_str_top": z_str + strip_h, "ox": ox, "oy": oy, "dp": dp, "bp": bp, "bshoe": bshoe, "st": st, "hp": hp, "lines": lines, "die_mat": die_mat}
+        for x_st, ids, no in forms:
+            fc, fn = _wipe_station(k, x_st, ids, [x for x in xs if x > x_st + 1e-6], no)
+            comps += fc
+            notes += fn
+    top_screws = [(x - DL / 2, y - DW / 2) for x, y in corners]
     # ----- shoes, pillars, bushes -----
     comps.insert(0, bshoe.comp("Bottom shoe (die set)", [(-SL / 2, -SW / 2, z_bshoe)], material=base_mat, kind="made",
                                make=base.get("make") or "", color="shoe",
@@ -691,7 +741,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
                           [(x - DL / 2, y - DW / 2, shoe_h - 1.5 * dd) for x, y in dowels], kind="std", make=sline.get("make") or "",
                           std=f"ISO 8734 Ø{dd:g} m6 × {dl:g}", size=(dd, dd, dl), color="screw", drawing="none"))
     if top_screws:
-        grip = shoe_h - (sd + 1) + (pback_h if not bending else 0)
+        grip = shoe_h - (sd + 1) + pback_h
         L = _screw_len(grip, sd)
         down = cq.Workplane("XY").workplane(offset=-L).circle(sd / 2).extrude(L).union(
             cq.Workplane("XY").circle(0.75 * sd).extrude(sd)).val()          # head up in the counterbore, shank down
@@ -700,11 +750,11 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
                           std=f"ISO 4762 M{sd:g} × {L:g} - 12.9", size=(1.5 * sd, 1.5 * sd, L + sd), color="screw", drawing="none"))
     # workpiece (reference)
     z_sheet = die_top
-    if not bending and die.get("progressive"):
+    if die.get("progressive"):
         sw_ = float(die.get("strip_w") or fp["width_mm"])
-        comps.append(Comp("Workpiece (reference: strip)", _box(DL, sw_, t).val(), [(-DL / 2, -sw_ / 2, die_top)], kind="ref",
+        comps.append(Comp("Workpiece (reference: strip)", _box(DL, sw_, t).val(), [(-DL / 2, y_c - sw_ / 2, die_top)], kind="ref",
                           size=(DL, sw_, t), color="ref", drawing="none"))
-    elif not bending:
+    elif not fp.get("bends") or ops & {"blank", "pierce", "trim"}:
         wp = _prism(outline, 0, t)
         for h in (holes if "pierce" not in ops else []):
             wp = wp.cut(_prism(h, -0.1, t + 0.2))
@@ -724,7 +774,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
     shut = z_tshoe + shoe_h
     notes += [f"Closed (bottom of stroke): shut height {shut:.1f} mm; {loc_note}.",
               f"Press {((die.get('press') or {}).get('machine_id')) or '-'} for {die.get('force_t') or 0:.1f} t."]
-    out = {"name": die["name"], "key": die["key"], "components": order, "notes": notes, "shut_height": round(shut, 1),
+    name = die["name"].replace("Bending (V)", "Bending (wipe + pad)") if forms and not die.get("progressive") else die["name"]
+    out = {"name": name, "key": die["key"], "components": order, "notes": notes, "shut_height": round(shut, 1),
            "die_set": f"{base.get('series', '')} {base.get('size_code', '')} {SL:.0f} × {SW:.0f}",
            "rules_are_examples": rules.is_example, "punch_len": plen}
     out["review"] = review(out, fp, die)
@@ -747,21 +798,29 @@ def review(des: dict, fp: dict, die: dict) -> list[dict]:
     if "pierce" in ops:
         n = count("Piercing punch")
         add("Every hole pierced", n >= holes and holes > 0, f"{holes} hole(s) in the flat part, {n} piercing punch(es)")
-    if ops & {"blank", "trim"}:
+    formed = bool(die.get("progressive")) and any(c.name.startswith("Cut-off punch") for c in comps)
+    if ops & {"blank", "trim"} and not formed:
         n = count("Blanking punch")
         add("Outline cut", n >= 1, f"{n} blanking punch(es)")
+    if formed:
+        n, m = count("Notching punch"), count("Cut-off punch")
+        add("Outline cut (notch + cut-off)", n >= 1 and m >= 1, f"{n} notching punch(es), {m} cut-off punch(es): the part rides on a "
+                                                               "carrier tab through the forming stations")
     if die.get("progressive"):
         n = count("Pilot")
         add("Strip located by pilots", n >= 1, f"{n} pilot(s)" if n else "no pilot: the strip drifts each stroke")
     if "bend" in ops:
         nb = len(fp.get("bends") or [])
         n = count("Forming punch") + count("Bending punch") + count("Wiping")
+        pads = count("Pressure pad")
         add("Every bend formed", n >= max(nb, 1), f"{nb} bend(s), {n} bending / forming punch(es)")
+        if count("Wiping"):
+            add("Every bend clamped by a pad", pads >= 1, f"{pads} pressure pad(s) hold the web before the flange is wiped")
     if "draw" in ops:
         n = count("Draw punch")
         add("Draw tooled", n >= 1 or bool(fp.get("bends")), f"{n} draw punch(es)")
     made = [c for c in comps if c.name.startswith(("Blanking punch", "Piercing punch", "Pilot", "Forming punch", "Bending punch",
-                                                    "Draw punch", "Wiping"))]
+                                                    "Draw punch", "Wiping", "Notching punch", "Cut-off punch"))]
     held = [c for c in made if any("head" in (o.get("label") or "").lower() for o in (c.openings or []))
             or any("head" in str(x).lower() or "held" in str(x).lower() for x in (c.notes or []))
             or c.name.startswith(("Piercing punch Ø", "Pilot", "Forming punch", "Bending punch"))]
@@ -1109,6 +1168,18 @@ PILOT_RULES = [
     ("pilot_clearance_mm", 0.02, "mm", "Pilot Ø = pierced hole Ø − 2 × this (progressive die)"),
     ("pilot_die_relief_mm", 0.5, "mm", "Relief per side of the hole in the die plate under a pilot"),
     ("pilot_lead_t_factor", 1.5, "", "Pilot tip below the punch faces = this × sheet thickness (pilot enters before the punches cut)"),
+    # stage 75: stations of every operation (notch / carrier tab / cut-off, wipe forming with a pressure pad)
+    ("tab_w_min_mm", 4, "mm", "Carrier tab (part to carrier through the forming stations): width = max(this, tab_w_t_factor × t)"),
+    ("tab_w_t_factor", 2, "", "Carrier tab width factor × sheet thickness"),
+    ("pilot_ligament_t_factor", 0.75, "", "Carrier steel left each side of a pilot hole must be at least this × t"),
+    ("notch_wall_t_factor", 1.0, "", "Thinnest wall of a notching punch (strip edge / bridge) = at least this × t"),
+    ("wipe_clearance_pct", 10, "%", "Wiping punch face = inside radius + t × (1 + this %) from the die edge"),
+    ("wiper_w_mm", 20, "mm", "Wiping punch width across the bend line"),
+    ("wiper_w_min_mm", 6, "mm", "Narrowest wiping punch / pressure pad"),
+    ("forming_steel_w_mm", 25, "mm", "Forming die steel width (under the web, along the bend line)"),
+    ("pad_w_mm", 40, "mm", "Pressure pad width on the web next to the bend line"),
+    ("pad_h_min_mm", 12, "mm", "Thinnest pressure pad"),
+    ("spring_closed_factor", 0.75, "", "Pad spring length when the die is closed = this × free length"),
 ]
 
 

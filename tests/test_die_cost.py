@@ -110,3 +110,19 @@ def test_grade_rules_suggest_the_mould_insert_steel():
     gf = add_part(project("G2"), material="PA66 GF30", code="GF-1")
     cav = next(l for l in trace(gf)["lines"] if l["element"] == "Cavity insert (steel)")
     assert cav["grade"] == "H13 (1.2344)" and "Glass" in cav["grade_reason"]
+
+
+def test_bending_die_is_costed_as_the_wipe_die_with_pad_it_is_designed():
+    """Stage 75: the bending die's BOM = what the designer draws - die plate (forming), one forming die steel, wiping punch
+    and pressure pad per bend (sized from the bend-line length and flange of the flat pattern), stripper; no V-block."""
+    from backend.app import die_cost
+    assert die_cost.seed_wipe_bom() == {"added": 0, "changed": 0}            # shipped in the master data
+    pid = bracket(project("D75"))
+    tr = trace(pid)
+    els = {l["element"] for l in tr["lines"] if l["die_key"] == "bend"}
+    assert {"Die plate (forming)", "Forming die steel", "Bending punch", "Pressure pad (wipe)", "Stripper plate"} <= els, els
+    assert "Bending die (V-block)" not in els and "Pressure pad" not in els
+    steel = line(tr, "bend", "Forming die steel")
+    assert steel["quantity"] == 1 and steel["grade"] == "D2 (1.2379)"
+    flange = next(n for k, n in tr["nodes"].items() if k.endswith("v:flange_len") and k.startswith("bend:"))
+    assert flange["value"] > 0 and "bend lines of the flat pattern" in flange["source"]["note"]

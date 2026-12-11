@@ -1,0 +1,158 @@
+"""Station plan of a sheet-metal die (roadmap stage 75): which operation is made where, so the die can make every feature.
+
+    flat pattern (outline, holes, bend lines)  ->  flanges (the side of each bend line that turns), the web (what stays flat)
+    bend groups      bends formed in one station: parallel bends whose flanges do not hold another bend; a bend that lies
+                     on another bend's flange is formed first (outer flange first), in its own station
+    progressive      1 pierce (part holes + pilot holes in the carrier)
+                     2 notch (formed parts: the scrap around the part is cut, the part stays on a tab to the carrier)
+                       idle stations (Parameters → idle_stations)
+                       one forming station per bend group (wipe bending with a pressure pad)
+                       draw station(s) (drawn parts: one per draw of the Sheet-metal tools)
+                     n cut-off (formed: the tab is cut) or blank-through (flat part: the outline is cut, the part drops)
+    stage tools      one die per operation, and one bending die per bend group
+
+The station count of the plan is the station count of the tool cost (stage 75: the design drives the cost).
+Geometry only - every size of the tools comes from Design rules; nothing is priced here.
+"""
+
+from __future__ import annotations
+
+import math
+
+from shapely.geometry import LineString, Polygon, box
+from shapely.ops import unary_union
+
+BIG = 1e5
+
+
+def _poly(pts) -> Polygon:
+    p = Polygon(pts)
+    return p if p.is_valid else p.buffer(0)
+
+
+def flanges(fp: dict) -> list[dict]:
+    """One row per bend: {i, line, orient ('x' = line along the feed, 'y' = across), at (line position), span (a0, a1),
+    side (+1 / −1: where the flange is), flange (polygon), length_mm (bend line to flange end), angle_deg, radius_mm}."""
+    out = []
+    outline = _poly(fp["outline"])
+    for i, b in enumerate(fp.get("bends") or []):
+        if not b.get("line"):
+            continue
+        (x1, y1), (x2, y2) = b["line"]
+        orient = "x" if abs(x2 - x1) >= abs(y2 - y1) else "y"
+        fx, fy = b.get("far_side") or (x1, y1)
+        if orient == "x":
+            at = (y1 + y2) / 2
+            side = 1 if fy > at else -1
+            half = box(-BIG, at, BIG, BIG) if side > 0 else box(-BIG, -BIG, BIG, at)
+            a0, a1 = sorted((x1, x2))
+        else:
+            at = (x1 + x2) / 2
+            side = 1 if fx > at else -1
+            half = box(at, -BIG, BIG, BIG) if side > 0 else box(-BIG, -BIG, at, BIG)
+            a0, a1 = sorted((y1, y2))
+        fl = outline.intersection(half)
+        bx = fl.bounds if not fl.is_empty else (at, at, at, at)
+        if orient == "x":
+            length = (bx[3] - at) if side > 0 else (at - bx[1])
+            a0, a1 = max(a0, outline.bounds[0]), min(a1, outline.bounds[2])
+        else:
+            length = (bx[2] - at) if side > 0 else (at - bx[0])
+            a0, a1 = max(a0, outline.bounds[1]), min(a1, outline.bounds[3])
+        out.append({"i": i, "line": b["line"], "orient": orient, "at": at, "span": (a0, a1), "side": side, "flange": fl,
+                    "length_mm": max(length, 0.0), "angle_deg": float(b.get("angle_deg") or 90),
+                    "radius_mm": float(b.get("inner_radius_mm") or 0)})
+    return out
+
+
+def web(fp: dict, fl: list[dict] | None = None) -> Polygon:
+    """What stays flat: the outline without the flanges."""
+    fl = flanges(fp) if fl is None else fl
+    w = _poly(fp["outline"])
+    if fl:
+        w = w.difference(unary_union([f["flange"] for f in fl]))
+    if w.geom_type == "MultiPolygon":
+        w = max(w.geoms, key=lambda g: g.area)
+    return w
+
+
+def bend_groups(fp: dict, fl: list[dict] | None = None) -> list[list[int]]:
+    """Bends formed together, in forming order (outer flanges first)."""
+    fl = flanges(fp) if fl is None else fl
+    if not fl:
+        return []
+    # a bend whose line lies on another bend's flange is the outer one: formed before that one
+    inner = {}
+    for f in fl:
+        mid = LineString(f["line"]).interpolate(0.5, normalized=True)
+        inner[f["i"]] = [g["i"] for g in fl if g["i"] != f["i"] and g["flange"].buffer(-1e-6).contains(mid)]
+    level = {}
+
+    def depth(i, seen=()):
+        if i in level:
+            return level[i]
+        level[i] = 1 + max((depth(j, seen + (i,)) for j in inner[i] if j not in seen), default=0)
+        return level[i]
+    for f in fl:
+        depth(f["i"])
+    groups = []
+    for lv in sorted(set(level.values()), reverse=True):        # the deepest (outer) first
+        for orient in ("x", "y"):
+            g = [f["i"] for f in fl if level[f["i"]] == lv and f["orient"] == orient]
+            if g:
+                groups.append(g)
+    return groups
+
+
+def carrier_side(fp: dict, w: Polygon | None = None) -> int:
+    """−1: carrier along the low-y edge of the part, +1: high-y edge, 0: the web reaches neither edge (centre carrier)."""
+    w = web(fp) if w is None else w
+    y0, y1 = _poly(fp["outline"]).bounds[1], _poly(fp["outline"]).bounds[3]
+    lo, hi = w.bounds[1] <= y0 + 0.5, w.bounds[3] >= y1 - 0.5
+    return -1 if lo else (1 if hi else 0)
+
+
+def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict:
+    """The stations of a progressive die: {stations: [{no, ops, name}], count, groups, formed, carrier_side}."""
+    ops = set(ops)
+    fl = flanges(fp) if "bend" in ops else []
+    groups = bend_groups(fp, fl) if fl else []
+    formed = bool(groups) or ("draw" in ops) or bool(ops & {"form", "flange", "emboss"})
+    st = [{"ops": ["pierce", "pilot_holes"], "name": "Pierce" + (" holes + pilot holes" if fp.get("holes") else " pilot holes")}]
+    if formed:
+        st.append({"ops": ["notch"], "name": "Notch: scrap cut, part on a tab to the carrier"})
+    st += [{"ops": ["idle"], "name": "Idle"} for _ in range(max(int(idle), 0))]
+    for k, g in enumerate(groups, start=1):
+        st.append({"ops": ["bend"], "bends": g, "name": f"Form bend{'s' if len(g) > 1 else ''} {', '.join(str(i + 1) for i in g)} (wipe + pad)"})
+    if "draw" in ops:
+        for k in range(max(int(draws), 1)):
+            st.append({"ops": ["draw"], "name": "Draw" if k == 0 else f"Redraw {k}"})
+    for extra in sorted(ops & {"form", "flange", "emboss"}):
+        st.append({"ops": [extra], "name": extra.title()})
+    st.append({"ops": ["cutoff"] if formed else ["blank"], "name": "Cut-off: tab cut, part drops" if formed else "Blank through: part drops"})
+    for n, s in enumerate(st, start=1):
+        s["no"] = n
+    return {"stations": st, "count": len(st), "groups": groups, "formed": formed,
+            "carrier_side": carrier_side(fp, web(fp, fl)) if formed else -1}
+
+
+def stage_dies(ops: list[str], groups: list[list[int]]) -> list[dict]:
+    """Stage tools: the operations in order, the bending operation split into one die per bend group."""
+    out = []
+    for code in ops:
+        if code == "bend" and len(groups) > 1:
+            out += [{"code": "bend", "bends": g, "group": k} for k, g in enumerate(groups, start=1)]
+        else:
+            out.append({"code": code})
+    return out
+
+
+def tab_width(t: float, rules) -> float:
+    return max(rules("tab_w_min_mm"), rules("tab_w_t_factor") * t)
+
+
+def angle_note(f: dict) -> str:
+    return f"bend {f['i'] + 1}: {f['angle_deg']:g}° R{f['radius_mm']:g}, flange {f['length_mm']:.1f} mm"
+
+
+__all__ = ["flanges", "web", "bend_groups", "carrier_side", "progressive", "stage_dies", "tab_width", "angle_note", "math"]
