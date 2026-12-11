@@ -139,5 +139,13 @@ window.PartTabs = (function () {
       <p class="note">Click a version in <i>RM cost versions</i> / <i>Tool cost versions</i> (Gross weight / Tool cost tabs) for its full trace.</p></div>`;
   }
 
-  return { layout, header, open };
+  // a question box (cavities, machine) shown in the tab you are on, at its top
+  function toActive(el) {
+    const ps = $("ppPanes") && panes();
+    if (!el || !ps || el.closest(".pp-pane") === ps[active]) return;
+    ps[active].prepend(el);
+    window.scrollTo({ top: 0 });
+  }
+
+  return { layout, header, open, toActive };
 })();

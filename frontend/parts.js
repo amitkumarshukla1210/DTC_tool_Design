@@ -543,8 +543,8 @@ function toolBlock(p) {
       <button type="button" class="btn btn-primary small" id="tdRun">Make the tool design</button> <span class="status" id="tdStatus"></span>
       <div class="card" data-tab="input"><b>Cavities and production machine</b> <span class="note">(optional: blank = worked out from the part and Master data)</span><br/>
       ${tr.dies ? "" : '<button type="button" class="btn btn-outline small" id="tdCavities">Cavities…</button>'}
-      <button type="button" class="btn btn-outline small" id="tdMachine">Production machine…</button>
-      <div id="cvBox"></div><div id="mcBox"></div></div><div id="tdOut"></div></details>`}`;
+      <button type="button" class="btn btn-outline small" id="tdMachine">Production machine…</button></div>
+      <div id="cvBox"></div><div id="mcBox"></div><div id="tdOut"></div></details>`}`;
   }
   if (tr?.part_type === "fin") { if (tr?.lines) html += bomEditor(p, tr); return html; }   // stage 60: fin inputs are in the Fin die box
   if (tr?.lines) html += bomEditor(p, tr);
@@ -817,7 +817,7 @@ async function packLoad(p = part) {
   try {
     const o = await api(`/api/parts/${p.id}/output-packs`);
     if (part !== p || !$("packOut")) return;
-    window.OutputPacks.swap($("packOut"), window.OutputPacks.panelHtml(o));      // keeps your scroll while the pack runs
+    window.OutputPacks.swap($("packOut"), LIST ? window.OutputPacks.panelHtml(o) : window.OutputPacks.itemsHtml(o));      // keeps your scroll while the pack runs
     if (window.OutputPacks.busy(o.packs) || o.auto_in_s != null) packTimer = setTimeout(() => packLoad(p), 3000);
   } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; }
 }
@@ -1890,6 +1890,7 @@ async function cavitiesFirst() {
 
 async function cavitiesForm(thenDesign, c = null) {
   const box = $("cvBox");
+  window.PartTabs?.toActive(box);           // part page: the question shows in the tab you are on
   try { c = c || await api(`/api/parts/${part.id}/cavities`); } catch (err) { status($("tdStatus"), err.message, "error"); return; }
   box.innerHTML = `<form class="card grid2" id="cvForm"><h4 class="span2">How many cavities will this mould have?</h4>
     <p class="note span2">Recommended by Stage C of the tool cost: <b>${c.recommended ?? "—"}</b> cavit${c.recommended === 1 ? "y" : "ies"}
@@ -1920,6 +1921,7 @@ async function machineFirst() {
 
 async function machineForm(thenDesign, m = null) {
   const box = $("mcBox");
+  window.PartTabs?.toActive(box);
   try { m = m || await api(`/api/parts/${part.id}/machine`); } catch (err) { status($("tdStatus"), err.message, "error"); return; }
   const sp = m.spec || {};
   box.innerHTML = `<form class="card grid2" id="mcForm"><h4 class="span2">Which machine will this tool run on in production?</h4>
@@ -1947,6 +1949,7 @@ async function machineForm(thenDesign, m = null) {
 
 async function machineCheck() {
   const box = $("mcBox");
+  window.PartTabs?.toActive(box);
   try {
     const r = await api(`/api/parts/${part.id}/machine-check`);
     const lab = Object.fromEntries(r.fields.map((f) => [f.key, f.label]));

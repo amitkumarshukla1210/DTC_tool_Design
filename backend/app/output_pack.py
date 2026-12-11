@@ -218,7 +218,8 @@ def overview(part_id: int) -> dict:
     waiting = _PENDING.get(part_id)
     return {"part_id": part_id, "part_type": pt, "columns": columns(pt), "auto": auto_on(part_id), "out_of_date": out_of_date,
             "auto_in_s": max(0, round(AUTO_DELAY_S - (time.time() - waiting[1]))) if waiting and auto_on(part_id) else None,
-            "packs": [_public(p) for p in ps]}
+            "packs": [_public(p) for p in ps],
+            "catalogue": [{"group": x["group"], "label": x["label"], "kind": x["kind"]} for x in catalogue(pt)]}
 
 
 # ---------------------------------------------------------------- start / stop ----------

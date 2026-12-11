@@ -211,3 +211,6 @@ body.rev-old .pp-pane form, body.rev-old .pp-pane .btn-primary { opacity: .55; p
   .pp-pic { width: 84px; height: 84px; }
   .pp-tiles { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.pk-rows + * {}
+.part-page .pk-auto { display: inline-flex; gap: 6px; align-items: center; }
+.part-page .pk-auto label { margin: 0; text-transform: none; font-weight: 500; }
