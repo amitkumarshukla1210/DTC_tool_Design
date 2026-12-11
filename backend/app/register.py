@@ -1757,7 +1757,8 @@ def _layout(part_id: int):
     d, rev, shape, blank, res = _sheet_context(part_id)
     t = res["features"]["t"]
     fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, t)
-    sl = sheet_layout.strip_layout(fp, t, len(res["operations"]), float(rev["geometry"].get("volume_mm3") or 0) / t or None)
+    sl = sheet_layout.strip_layout(fp, t, len(res["operations"]), float(rev["geometry"].get("volume_mm3") or 0) / t or None,
+                                   [o["code"] for o in res["operations"]])
     return d, rev, fp, sl, res
 
 
@@ -2249,7 +2250,7 @@ def _die_compute(part_id, d, rev, t, g, cap, volume, volume_note, typed, country
     except (ToolNotApplicable, ValueError) as exc:
         raise ToolNotApplicable(f"Sheet-metal tools: {exc}") from None
     try:
-        layout = sheet_layout_result(part_id) if sheet["mode"] == "progressive" else None
+        layout = sheet_layout_result(part_id)        # stage 75: also for stage tools (one bending die per bend group)
     except (ToolNotApplicable, ValueError):
         layout = None
     f = sheet["features"]
@@ -3642,18 +3643,21 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
         d, rev, shape, blank, res = _sheet_context(part_id)
         fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])
         sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]),
-                                       float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None)
+                                       float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None,
+                                       [o["code"] for o in res["operations"]])
         plan = {p["key"]: p for p in die_cost.plan(res, {"strip": sl})}
         fp_prog = sheet_layout.turned(fp) if sl["best"]["feed"] == "along the blank width" else fp   # progressive: as the strip feeds
         out = []
         for k, die in enumerate(tr["dies"], start=1):
             if key and die["key"] != key:
                 continue
-            info = die | {f: plan.get(die["key"], {}).get(f) for f in ("progressive", "stations", "pitch", "strip_w")}
+            info = die | {f: plan.get(die["key"], {}).get(f) for f in ("progressive", "stations", "pitch", "strip_w", "bends")}
             lines = [x for x in tr["lines"] if x.get("die_key") == die["key"]]
             fp_die = fp
             if info.get("progressive"):
                 fp, fp_die = fp_prog, fp
+            elif info.get("bends") is not None and fp.get("bends"):      # stage 75: this bending die forms one bend group
+                fp, fp_die = fp | {"bends": [fp["bends"][i] for i in info["bends"] if i < len(fp["bends"])]}, fp
             try:
                 drawn = bool(fp.get("drawn"))
                 if "draw" in die["ops"]:
@@ -3726,7 +3730,7 @@ def tool_design_summary(part_id: int) -> dict:
     """What the part panel lists: each tool with its parts (no geometry)."""
     d, rev, designs = tool_designs(part_id)
     return {"part_id": part_id, "rev": rev["rev"], "tools": [
-        {"stage": k, "key": des["key"], "name": des["name"], "notes": des["notes"], "shut_height": des["shut_height"],
+        {"stage": k, "key": des["key"], "name": des["name"], "notes": des["notes"], "review": des.get("review"), "shut_height": des["shut_height"],
          "die_set": des["die_set"], "rules_are_examples": des["rules_are_examples"], "internals": _internals(des),
          "systems": des.get("systems"), "gates": [{k: v for k, v in g.items() if k != "cell"} for g in des.get("gates") or []],
          "components": [{"no": c.no, "name": c.name, "qty": c.qty, "kind": c.kind, "material": c.material, "hardness": c.hardness,

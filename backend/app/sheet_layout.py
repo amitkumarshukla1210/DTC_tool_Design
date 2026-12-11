@@ -84,7 +84,14 @@ def strip_variant(fp: dict, feed_len: float, across: float, ops: int, t: float, 
     return {"feed": "along the blank length" if feed_len == fp["length_mm"] else "along the blank width", "values": env, "steps": steps}
 
 
-def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None) -> dict:
+def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None, codes: list | None = None) -> dict:
+    """Both feed directions, the better one first. With the operation codes the station count is the designed one
+    (stage 75: station_plan - pierce + pilot holes, notch, one forming station per bend group, cut-off)."""
+    plan = None
+    if codes is not None:
+        from . import station_plan
+        plan = station_plan.progressive(fp, codes)
+        ops = plan["count"]
     a = strip_variant(fp, fp["length_mm"], fp["width_mm"], ops, t, {}, net_area)
     b = strip_variant(fp, fp["width_mm"], fp["length_mm"], ops, t, {}, net_area)
     best, other = sorted((a, b), key=lambda v: -v["values"]["utilisation_pct"])
@@ -93,7 +100,13 @@ def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None) ->
     if mx and best["values"]["strip_width_mm"] > mx:
         problems.append(f"Strip width {best['values']['strip_width_mm']:.0f} mm is above the limit of {mx:g} mm "
                         "(Parameters → strip_max_width_mm): use multi-stage or a wider line.")
-    return {"best": best, "other": other, "problems": problems, "is_example": any(s["is_example"] for s in best["steps"])}
+    out = {"best": best, "other": other, "problems": problems, "is_example": any(s["is_example"] for s in best["steps"])}
+    if plan is not None:
+        from . import station_plan
+        out |= {"designed_operations": ops, "station_names": [s["name"] for s in plan["stations"]], "bend_groups": plan["groups"],
+                "bend_rows": [{"i": f["i"], "span_mm": round(f["span"][1] - f["span"][0], 2), "flange_mm": round(f["length_mm"], 2)}
+                              for f in station_plan.flanges(fp)]}
+    return out
 
 
 def _place(outline, dx, dy, rot=False):

@@ -34,7 +34,7 @@ def test_every_die_stage_is_designed_with_its_parts():
     pierce = {c["name"]: c for c in tools[1]["components"]}
     assert pierce["Piercing punch Ø8.50"]["qty"] == 6                                 # one punch per hole of the part
     bend = {c["name"] for c in tools[2]["components"]}
-    assert {"V-die block", "Bending punch"} <= bend
+    assert {"Forming die steel (bend 1)", "Wiping punch (bend 1)", "Pressure pad (station 1)"} <= bend   # stage 75: wipe + pad
 
 
 def test_release_pack_has_3d_of_every_part_and_drawings():
@@ -159,3 +159,53 @@ def test_turned_flat_pattern_is_a_rotation_not_a_mirror():
     assert (t["length_mm"], t["width_mm"]) == (40.0, 100.0)
     assert t["holes"][0][0] == [5, 90]                      # (x, y) -> (y, L - x): the hole near the start ends up at the far end
     assert all(0 <= x <= 40 and 0 <= y <= 100 for x, y in t["outline"])
+
+
+def _fp(L, W, bends):
+    return {"length_mm": L, "width_mm": W, "outline": [[0, 0], [L, 0], [L, W], [0, W], [0, 0]], "holes": [], "area_mm2": L * W,
+            "bends": [{"angle_deg": 90, "inner_radius_mm": 1, "developed_mm": 3, "up": True, "line": ln, "far_side": fs}
+                      for ln, fs in bends]}
+
+
+def test_station_plan_forms_parallel_bends_together_and_the_outer_flange_first():
+    """Stage 75: one forming station per bend group; a bend that lies on another bend's flange is formed first."""
+    from backend.app import station_plan
+    channel = _fp(100, 80, [([[0, 20], [100, 20]], [50, 5]), ([[0, 60], [100, 60]], [50, 75])])
+    assert station_plan.bend_groups(channel) == [[0, 1]]
+    p = station_plan.progressive(channel, ["blank", "pierce", "bend"], idle=1)
+    assert [s["ops"][0] for s in p["stations"]] == ["pierce", "notch", "idle", "bend", "cutoff"] and p["count"] == 5
+    # an L flange (bend 0, flange y > 60) that carries a second bend across it (bend 1 at x = 80 inside the flange)
+    z = _fp(100, 80, [([[0, 60], [100, 60]], [50, 75]), ([[80, 60], [80, 80]], [90, 70])])
+    assert station_plan.bend_groups(z) == [[1], [0]]
+    flat = station_plan.progressive(_fp(100, 80, []), ["blank", "pierce"])
+    assert [s["ops"][0] for s in flat["stations"]] == ["pierce", "blank"] and not flat["formed"]   # flat parts: as before
+    assert station_plan.carrier_side(_fp(100, 80, [([[0, 60], [100, 60]], [50, 75])])) == -1      # web on the low edge
+
+
+def test_stage_bending_dies_follow_the_bend_groups():
+    from backend.app import die_cost
+    sheet = {"mode": "multistage", "features": {"blank_l": 100, "blank_w": 80, "part_l": 100, "part_w": 60},
+             "operations": [{"code": "blank", "name": "Blanking", "force_t": 10}, {"code": "bend", "name": "Bending (V)", "force_t": 6}]}
+    dies = die_cost.plan(sheet, {"strip": {"bend_groups": [[1], [0]]}})
+    assert [d["key"] for d in dies] == ["blank", "bend", "bend2"]
+    assert [d["bends"] for d in dies[1:]] == [[1], [0]] and sum(d["force_t"] for d in dies[1:]) == 6
+
+
+def test_progressive_die_makes_a_bent_part_notch_carrier_tab_wipe_with_pad_and_cut_off():
+    """Stage 75 (tool designer): the bent bracket in a progressive die - holes and carrier pilot holes pierced, scrap notched
+    with the part left on a tab to the carrier, the bend wiped down with a pressure pad, the tab cut off; every check passes
+    and the tool cost uses the designed stations."""
+    from backend.app import register
+    from tests.test_rm_cost import add_part, project
+    pid = add_part(project("TD75"), "example_bracket_revA.step", "Galvanised steel GI", "sheet_metal_progressive", "TD75-1")
+    lay = register.sheet_layout_result(pid)["strip"]
+    assert lay["designed_operations"] == 4 and lay["best"]["values"]["stations"] == 5       # pierce, notch, form, cut-off + idle
+    _d, _rev, designs = register.tool_designs(pid)
+    des = designs[0][1]
+    names = [c.name for c in des["components"]]
+    for want in ("Notching punch", "Cut-off punch", "Wiping punch (bend 1)", "Forming die steel (bend 1)", "Pressure pad (station 4)"):
+        assert want in names, (want, names)
+    assert any(n.startswith("Pilot") for n in names) and any(n.startswith("Die spring") for n in names)
+    assert des["review"] and all(r["ok"] for r in des["review"]), des["review"]
+    assert any(r["check"].startswith("Outline cut (notch") for r in des["review"])
+    assert "5 stations" in register.tool_trace(pid)["dies"][0]["name"]

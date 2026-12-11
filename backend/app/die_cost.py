@@ -41,6 +41,20 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
     if not ops:
         raise ToolCostError("The part has no sheet operation: set the operations in order (Sheet-metal tools) first.")
     feat = sheet["features"]
+    strip = (layout or {}).get("strip") or {}
+    groups = strip.get("bend_groups") or []
+    bend_rows = {b["i"]: b for b in strip.get("bend_rows") or []}
+
+    def bends_of(codes, ids=None):
+        """(bends, Σ bend-line length, longest flange, note) formed in a die: from the flat pattern's bend lines, else the
+        sheet features (no flange length known)."""
+        if "bend" not in codes:
+            return 0, 0.0, 0.0, "no bending in this die"
+        rows = [bend_rows[i] for i in (ids if ids is not None else bend_rows) if i in bend_rows]
+        if rows:
+            return (len(rows), sum(r["span_mm"] for r in rows), max(r["flange_mm"] for r in rows),
+                    f"bend lines of the flat pattern{' (bends ' + ', '.join(str(i + 1) for i in ids) + ')' if ids is not None else ''}")
+        return float(feat.get("bends") or 0), float(feat.get("bend_len") or 0), 0.0, "sheet features (no bend lines in the flat pattern)"
     if sheet["mode"] == "progressive":
         v = ((layout or {}).get("strip") or {}).get("best", {}).get("values") or {}
         stations = v.get("stations") or len(ops)
@@ -49,10 +63,20 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
         return [{"key": "progressive", "name": f"Progressive die ({stations:g} stations)", "ops": [o["code"] for o in ops],
                  "op_names": [o["name"] for o in ops], "force_t": sum(o["force_t"] for o in ops),
                  "work_l": pitch * stations, "work_w": width, "stations": stations, "pitch": pitch, "strip_w": width,
-                 "progressive": 1,
+                 "progressive": 1, "bend_info": bends_of([o["code"] for o in ops]),
                  "work_note": f"strip: pitch {pitch:.1f} mm × {stations:g} stations, strip width {width:.1f} mm (stage 10)"}]
+    # stage 75: the bending operation is made in one die per bend group (station_plan: parallel bends together, a bend on
+    # another bend's flange first), so a part with bends both ways has two bending dies
+    rows = []
+    for o in ops:
+        if o["code"] == "bend" and len(groups) > 1:
+            n_b = sum(len(g) for g in groups)
+            rows += [o | {"name": f"{o['name']} (bend{'s' if len(g) > 1 else ''} {', '.join(str(b + 1) for b in g)})",
+                          "force_t": o["force_t"] * len(g) / n_b, "bends": g} for g in groups]
+        else:
+            rows.append(o)
     dies, seen = [], {}
-    for i, o in enumerate(ops, start=1):
+    for i, o in enumerate(rows, start=1):
         seen[o["code"]] = seen.get(o["code"], 0) + 1
         key = o["code"] + (str(seen[o["code"]]) if seen[o["code"]] > 1 else "")
         # blank and formed part compared long side with long side (they may lie either way round)
@@ -62,7 +86,9 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
         dies.append({"key": key, "name": f"Die {i}: {o['name']}", "ops": [o["code"]], "op_names": [o["name"]],
                      "force_t": o["force_t"], "work_l": work_l, "work_w": work_w, "stations": 1,
                      "pitch": feat["blank_l"], "strip_w": feat["blank_w"], "progressive": 0,
-                     "work_note": f"blank / part envelope {work_l:.1f} × {work_w:.1f} mm"})
+                     "bend_info": bends_of([o["code"]], o.get("bends")),
+                     "work_note": f"blank / part envelope {work_l:.1f} × {work_w:.1f} mm"}
+                    | ({"bends": o["bends"]} if o.get("bends") is not None else {}))
     return dies
 
 
@@ -71,6 +97,8 @@ class _DieRun(_Run):
         super().__init__(inp, sources)
         self.die, self.sheet, self.feat = die, sheet, sheet["features"]
         self.op_codes = [r["code"] for r in self.db["sheet_operations"]]
+        self.design_rules = {k: r for k, r in mould_db.design_rules("sheet_metal").items()
+                             if isinstance(r.get("value"), (int, float)) and not isinstance(r.get("value"), bool)}
 
     # ---------- the die and its die set ----------
 
@@ -137,6 +165,17 @@ class _DieRun(_Run):
                                   "strip_w": ("Strip / blank width", "mm", d["strip_w"]),
                                   "die_force_t": ("Force of this die (Σ its operations)", "t", d["force_t"])}[name]
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": f"{d['name']}: {d['work_note']}"})
+        elif name in ("die_bends", "die_bend_len", "flange_len"):
+            n_, ln, fl, note = d.get("bend_info") or (0, 0.0, 0.0, "")
+            label, unit, value = {"die_bends": ("Bends formed in this die", "pcs", n_),
+                                  "die_bend_len": ("Bend-line length in this die", "mm", ln),
+                                  "flange_len": ("Longest flange in this die", "mm", fl)}[name]
+            t.add_input(nid, label, float(value), unit, {"type": "register", "note": f"{d['name']}: {note} (stage 75)"})
+        elif name in self.design_rules:
+            r = self.design_rules[name]
+            self.master(nid, r["description"] or name, r["value"], r["unit"], "Mould & die database → Design rules",
+                        f"sheet_metal / {name}", r["is_example"],
+                        ref=_ref("mould_db", "design_rules", {"part_type": "sheet_metal", "parameter": name}, "value"))
         elif name in ("work_l", "work_w"):
             t.add_input(nid, "Die work area length" if name == "work_l" else "Die work area width", float(d[name]), "mm",
                         {"type": "register", "note": f"{d['name']}: {d['work_note']}"})
@@ -279,3 +318,61 @@ def run(inp: ToolInput, sheet: dict, layout: dict | None, sources: dict | None =
     }
     out["example"] = examples(out, lines)
     return out
+
+
+# ---------- master data (stage 75: the bending die is a wipe die with a pressure pad, costed as it is designed) ----------
+
+_EX = "EXAMPLE die BOM rule - replace with your die-shop practice"
+_PER_BEND = "die_bend_len / max(die_bends, 1)"            # bend-line length of one bend
+WIPE_BOM_NEW = [
+    {"element": "Die plate (forming)", "category": "made", "quantity_rule": "1", "material_code": "Mould base steel (4140 / 1.7225)",
+     "weight_rule": "die_l * die_w * die_h * density / 1e6", "operations": "bend",
+     "notes": _EX + " Stage 75: holds the forming die steels; flange relief cut through it."},
+    {"element": "Forming die steel", "category": "made", "quantity_rule": "die_bends", "material_code": "D2 (1.2379)",
+     "weight_rule": f"{_PER_BEND} * forming_steel_w_mm * die_h * density / 1e6", "operations": "bend",
+     "notes": _EX + " Stage 75: one per bend, bend edge with the part's inside radius (Design rules → forming_steel_w_mm)."},
+    {"element": "Pressure pad (wipe)", "category": "made", "quantity_rule": "die_bends", "material_code": "C45 / S50C",
+     "weight_rule": f"{_PER_BEND} * pad_w_mm * (stripper_h_mm + pad_h_min_mm) * density / 1e6", "operations": "bend",
+     "notes": _EX + " Stage 75: clamps the web on the die steel before the flange is wiped (Design rules → pad_w_mm, pad_h_min_mm)."},
+]
+# shipped rows that change with the wipe die (only while they still hold the shipped text; your edits stay)
+WIPE_BOM_CHANGE = {
+    "Bending punch": ({"quantity_rule": "op_bend", "weight_rule": "blank_w * 50 * (60 + 2 * t) * density / 1e6"},
+                      {"quantity_rule": "die_bends",
+                       "weight_rule": f"{_PER_BEND} * wiper_w_mm * (punch_len_mm + flange_len) * density / 1e6",
+                       "notes": _EX + " Stage 75: wiping punch, one per bend, long enough to wipe the flange down."}),
+    "Bending die (V-block)": ({"quantity_rule": "op_bend"},
+                              {"quantity_rule": "0",
+                               "notes": _EX + " Stage 75: not used - bending dies are wipe dies (Forming die steel). "
+                                              "Give a quantity to cost a V-block instead."}),
+    "Pressure pad": ({"quantity_rule": "op_bend + op_draw", "operations": "bend,draw"},
+                     {"quantity_rule": "op_draw", "operations": "draw",
+                      "notes": _EX + " Stage 75: draw dies; bending dies use Pressure pad (wipe)."}),
+    "Stripper plate": ({"operations": "blank,pierce,trim"}, {"operations": "blank,pierce,trim,bend"}),
+}
+
+
+def seed_wipe_bom() -> dict:
+    """Add the wipe-die BOM rows and update the shipped bending rows that nobody changed. Idempotent."""
+    d = mould_db.tables()
+    rows = d["bom_elements"]
+    have = {(r["part_type"], r["element"]) for r in rows}
+    added = 0
+    for n in WIPE_BOM_NEW:
+        if ("sheet_metal", n["element"]) in have:
+            continue
+        rows.append({"part_type": "sheet_metal", "unit_cost_rule": "0", "process_code": "", "hours_rule": "0", "amount_rule": "0",
+                     "make": "", "std_part": "", "price_each_inr": 0, "is_example": True} | n)
+        added += 1
+    changed = 0
+    for r in rows:
+        if r["part_type"] != "sheet_metal" or r["element"] not in WIPE_BOM_CHANGE:
+            continue
+        old, new = WIPE_BOM_CHANGE[r["element"]]
+        if all(str(r.get(k) or "").replace(" ", "") == v.replace(" ", "") for k, v in old.items()) \
+                and str(r.get("notes") or "") == _EX:
+            r.update(new)
+            changed += 1
+    if added or changed:
+        mould_db.write(d)
+    return {"added": added, "changed": changed}

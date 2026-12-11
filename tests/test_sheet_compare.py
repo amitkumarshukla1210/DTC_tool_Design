@@ -56,15 +56,17 @@ def test_comparison_changes_nothing_stored():
 
 def test_break_even_is_where_both_part_costs_are_equal():
     pid = sheet_part()
-    set_param("sheet_metal", "progressive_operators", 22)       # progressive: cheaper die, dearer to run → a break-even
+    # stage 75: the progressive die has every station it needs (pierce, notch, form, cut-off), so it is the dearer die and
+    # the cheaper one to run: with more operators per progressive press the two lines cross at a break-even volume
+    set_param("sheet_metal", "progressive_operators", 18)
     c = client.get(f"/api/parts/{pid}/sheet-compare").json()
     assert c["break_even"], c["sweep"]
     b = c["break_even"][0]
     lo, hi = c["sweep"][0], c["sweep"][-1]
-    assert (lo["progressive_inr"] < lo["multi_stage_inr"]) and (hi["progressive_inr"] > hi["multi_stage_inr"])
-    assert not b["progressive_cheaper_above"]
-    near = [r for r in c["sweep"] if r["annual_volume"] < b["annual_volume"]]
-    assert all(r["progressive_inr"] <= r["multi_stage_inr"] for r in near)
+    assert (lo["progressive_inr"] > lo["multi_stage_inr"]) and (hi["progressive_inr"] < hi["multi_stage_inr"])
+    assert b["progressive_cheaper_above"]
+    above = [r for r in c["sweep"] if r["annual_volume"] > b["annual_volume"]]
+    assert above and all(r["progressive_inr"] <= r["multi_stage_inr"] for r in above)
     assert b["piece_inr"] > 0
 
 
