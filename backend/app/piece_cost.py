@@ -113,6 +113,21 @@ def _core_out(part_id: int, t: Trace, names: dict, order: list, result: str) -> 
                     "(Simulation rules → cycle_cored_s); the tool design keeps the part as drawn until it is changed."}
 
 
+def _post(t: Trace, d: dict, part_type: str, weight_g: float, country: str, as_of: str, cur: str) -> str:
+    """Stage 71c: the post processes chosen on the part (Part costing tab), traced per process (scope post_process)."""
+    from . import post_process
+    rev = next((r for r in d["revisions"] if r["id"] == d["current_revision_id"]), {}) or {}
+    try:
+        sub = post_process.run(d, rev, part_type, weight_g / 1000, country, as_of, cur,
+                               (d.get("trace_overrides") or {}).get("post"))
+    except post_process.PostError as exc:
+        raise PieceError(str(exc)) from None
+    if sub["missing"]:
+        raise PieceError(" ".join(sub["missing"]))
+    t.post_lines = sub["lines"]
+    return graft(t, sub, "pp:")
+
+
 def graft(t: Trace, sub: dict, prefix: str) -> str:
     """Copy another trace's nodes into t under a prefix; returns the copied root node id."""
     for nid, n in sub["nodes"].items():
@@ -145,6 +160,14 @@ def _family(part_id: int, country: str | None, rev_id) -> dict | None:
             raise PieceError(f"Family tool {f['code']} version {f['version']} was calculated with another revision of this part: "
                              "recalculate the family tool.")
     return f | {"trace": tr, "same_shot": f["mode"] == "same_shot"}
+
+
+def _post_hash(typed: dict) -> str:
+    """Post process rows the part uses: a changed cycle, machine or rate item makes the stored part cost out of date."""
+    from . import post_process
+    codes = {x.get("code") for x in typed.get("post_processes") or []}
+    rows = sorted((r for r in post_process.table() if r["code"] in codes), key=lambda r: r["code"])
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
 def master_hash(part_type: str) -> str:
@@ -294,6 +317,7 @@ def run(part_id: int, country: str | None = None) -> dict:
         "total_weight_kg": (weight_g / 1000, "kg", reg("Body + inserts weight from the 3D model"), False),
         "process_extra_cost": (graft(t, tool_tr, "mc:") and "mc:" + tool_tr["extra_node"]) if tool_tr.get("extra_node") else
                               (0.0, cur, reg("No heating / heat treatment / shot blasting line (forged parts only)"), True),
+        "post_process_cost": _post(t, d, part_type, weight_g, country, as_of, cur),
     }
     items |= {k: (r["value"], r["unit"], {"type": "master", "sheet": "Insert moulding rules", "row": k,
                                           "is_example": r.get("is_example")}, False) for k, r in rules.items()}
@@ -347,6 +371,7 @@ def run(part_id: int, country: str | None = None) -> dict:
             "revision": {"id": rev_id, "rev": d["rev"]}, "rm_version": rm["version"], "tool_version": tool["version"],
             "steps": [{"name": r["name"], "node": f"calc:{r['name']}", "is_result": bool(r["is_result"])} for r in order],
             "inputs": [{"variable": k, "node": v} for k, v in names.items()]}
+    out["post_processes"] = [dict(x, node="pp:" + x["node"]) for x in getattr(t, "post_lines", [])]
     out["core_out"] = _core_out(part_id, t, names, order, result) if from_sim else None
     if "trace" in tool:                          # country run: the tool worked out in that country (stage 48 line by line)
         out["_tool_trace"] = tool_tr
@@ -360,6 +385,7 @@ def run(part_id: int, country: str | None = None) -> dict:
                   **({"family": [fam["family_id"], fam["version"], round(fam["share"]["pct"], 6)]} if fam else {}),
                   "cycle_s": t.value(names["cycle_s"]) if "cycle_s" in names else None,
                   "overrides": (d.get("trace_overrides") or {}).get("piece") or {},
-                  "rates": sorted(x["id"] for x in out["rates_used"]), "as_of": as_of, "master": master_hash(part_type)}
+                  "rates": sorted(x["id"] for x in out["rates_used"]), "as_of": as_of, "master": master_hash(part_type),
+                  **({"post": _post_hash(typed)} if typed.get("post_processes") else {})}
     out["is_example"] = any(x.get("is_example") for x in out["rates_used"]) or cycle_example
     return out

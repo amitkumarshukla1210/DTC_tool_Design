@@ -373,6 +373,21 @@ TABLES = {
         col("is_example", "Example", "bool"),
         col("notes", "Notes", required=False),
     ]},
+    # post processes of a part (roadmap stage 71c): trimming, deflashing, drilling, tapping, heat treatment, plating ... (post_process.py)
+    "post_processes": {"title": "Post processes", "unique": ("code",), "columns": [
+        col("code", "Code"), col("name", "Name"),
+        col("part_types", "Part types it is offered for (comma list, or all)"),
+        col("basis", "Cost basis: machine_time, per_kg_net, per_dm2 or per_piece", "text", ("machine_time", "per_kg_net", "per_dm2", "per_piece")),
+        col("machine_id", "Machine (Master data → Machines) for machine_time", required=False),
+        col("cycle_s", "Cycle (s) per part, per hole or per batch", "number"),
+        col("parts_per_cycle", "Parts per cycle (batch processes; else 1)", "number"),
+        col("operators", "Operators per machine", "number"),
+        col("qty_from", "Quantity: one, or holes (drilled holes of the 3D)", "text", ("one", "holes")),
+        col("rate_item", "Rate library item (category process_unit) for per kg / dm² / piece", required=False),
+        col("description", "What it is", required=False),
+        col("is_example", "Example", "bool"),
+        col("notes", "Notes", required=False),
+    ]},
     # Flow simulation (roadmap stage 39): material data of the solver and its rules per part type
     "flow_materials": {"title": "Flow materials", "unique": ("material",), "columns": [
         col("material", "Material (Master data → Materials)"),

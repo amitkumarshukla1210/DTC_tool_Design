@@ -1757,7 +1757,10 @@ def _piece_inputs(v, where):
         return None
     out = {}
     for k, val in v.items():
-        if val in (None, ""):
+        if val in (None, "", []):
+            continue
+        if k == "post_processes":                 # stage 71c: [{code, cycle_s?, qty?}] chosen on the Part costing tab
+            out[k] = _post_picks(val, where)
             continue
         if k not in PIECE_TYPED:
             raise RegisterError(f"{where}: '{k}' is not a part-cost input ({', '.join(PIECE_TYPED)}).")
@@ -1766,6 +1769,30 @@ def _piece_inputs(v, where):
             raise RegisterError(f"{where}: {PIECE_TYPED[k].lower()} must be more than 0.")
         out[k] = n
     return out or None
+
+
+def _post_picks(val, where) -> list[dict]:
+    from . import post_process
+    codes = {r["code"] for r in post_process.table()}
+    if not isinstance(val, list):
+        raise RegisterError(f"{where}: post processes must be a list.")
+    out, seen = [], set()
+    for x in val:
+        code = (x or {}).get("code")
+        if code not in codes:
+            raise RegisterError(f"{where}: post process '{code}' is not in Mould & die database → Post processes.")
+        if code in seen:
+            continue
+        seen.add(code)
+        pick = {"code": code}
+        for k in ("cycle_s", "qty"):
+            if x.get(k) not in (None, ""):
+                n = _num(x[k], f"{where}: {code} {k}", required=True)
+                if n <= 0:
+                    raise RegisterError(f"{where}: {code} {k} must be more than 0.")
+                pick[k] = n
+        out.append(pick)
+    return out
 
 
 def piece_versions(part_id: int) -> list[dict]:
@@ -1826,7 +1853,12 @@ def compute_piece(part_id: int, reason: str = "calculated") -> dict:
 
 
 def set_piece_inputs(part_id: int, inputs: dict | None, reason: str = "part-cost inputs saved") -> dict:
-    update_part(part_id, {"piece_inputs": inputs or {}}, refresh=False)
+    inputs = dict(inputs or {})
+    if "post_processes" not in inputs:          # stage 71c: the typed-values form keeps the chosen post processes, and back
+        keep = (part_detail(part_id, with_rm=False).get("piece_inputs") or {}).get("post_processes")
+        if keep:
+            inputs["post_processes"] = keep
+    update_part(part_id, {"piece_inputs": inputs}, refresh=False)
     return compute_piece(part_id, reason)
 
 

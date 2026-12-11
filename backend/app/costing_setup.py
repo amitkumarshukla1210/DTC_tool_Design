@@ -30,9 +30,10 @@ FIN_SCOPES = ("fin_part", "fin_force")         # heat-exchanger fins (stage 57),
 PIECE_SCOPES = ("piece", "harness", "pcb", COMPARE_SCOPE) + FIN_SCOPES  # costed by piece_cost.py / electro_cost.py / sheet_compare.py; source "piece" = a value the engine works out
 MACHINING_SCOPE = "machining"                  # machined parts (stage 37): machining time and fixture, machining.py
 FORGING_SCOPE = "forging"                      # forged parts (stage 71a): press, heating and forging die, forging.py
-PROCESS_SCOPES = (MACHINING_SCOPE, FORGING_SCOPE)   # scopes worked out by a process engine; source = the scope's own name
+POST_SCOPE = "post_process"                    # post processes of a part (stage 71c), post_process.py
+PROCESS_SCOPES = (MACHINING_SCOPE, FORGING_SCOPE, POST_SCOPE)   # scopes worked out by a process engine; source = the scope's own name
 SCOPES = ("mhr", "labour") + tuple(f"rm_{f}" for f in RM_FAMILIES) + TOOL_SCOPES + PIECE_SCOPES + PROCESS_SCOPES
-SOURCES = ("rate", "machine", "parameter", "part", "tool", "piece", "machining", "forging")
+SOURCES = ("rate", "machine", "parameter", "part", "tool", "piece", "machining", "forging", "post_process")
 MACHINE_FIELDS = ("power_kw", "load_factor_pct", "floor_area_m2", "life_years", "residual_pct",
                   "maintenance_pct", "tonnage_t", "length_mm", "width_mm")
 RESULT_OF = ({"mhr": "Machine hour rate", "labour": "Labour rate"} | {f"rm_{f}": "Net RM cost per part" for f in RM_FAMILIES}
@@ -40,6 +41,7 @@ RESULT_OF = ({"mhr": "Machine hour rate", "labour": "Labour rate"} | {f"rm_{f}":
                                                                     "harness": "Harness cost", "pcb": "PCB assembly cost",
                                                                     "machining": "Fixture cost per set (machined parts)",
                                                                     "forging": "Forging die set (forged parts)",
+                                                                    "post_process": "Post process cost per part (one chosen process)",
                                                                     COMPARE_SCOPE: "Part cost per piece for one die type",
                                                                     "fin_part": "Fin pack cost", "fin_force": "Fin press force needed"})
 # Values worked out by the part cost engine (piece_cost.py) that the piece formulas can use (source = piece);
@@ -59,6 +61,7 @@ PIECE_ITEMS = {
     "lifetime_volume": "Annual volume × programme years (parts over the tool's programme)",
     "total_weight_kg": "Part weight body + inserts (kg)",
     "process_extra_cost": "Forged parts (stage 71a): heating + heat treatment + shot blasting per part of the forging calculation; 0 otherwise",
+    "post_process_cost": "Post processes chosen on the part (stage 71c): Σ of each process's traced cost (scope post_process); 0 when none",
 }
 # Values worked out by sheet_compare.py for each die type (progressive / multi-stage) that the sheet_compare formulas can use
 # (source = piece).
@@ -122,7 +125,9 @@ MACHINING_ITEMS = {
 from .forging_items import FORGING_ITEMS, FORGING_PART_ITEMS  # noqa: E402
 
 PART_ITEMS |= FORGING_PART_ITEMS
-PROCESS_ITEMS = {MACHINING_SCOPE: MACHINING_ITEMS, FORGING_SCOPE: FORGING_ITEMS}
+from .post_items import POST_ITEMS  # noqa: E402
+
+PROCESS_ITEMS = {MACHINING_SCOPE: MACHINING_ITEMS, FORGING_SCOPE: FORGING_ITEMS, POST_SCOPE: POST_ITEMS}
 # Part values you may type over per part (the others are measured or worked out).
 OVERRIDABLE_PART_ITEMS = ("thickness_mm", "blank_length_mm", "blank_width_mm", "feed_g", "strip_pitch_mm", "strip_width_mm")
 # Variables the nesting search needs when a scope uses blanks_per_sheet.
