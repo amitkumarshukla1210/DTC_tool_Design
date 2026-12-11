@@ -30,6 +30,8 @@ from shapely.geometry import Point, Polygon
 from . import drawing_style, render3d
 
 BLUE, RED, GREY, GREEN = (0.35, 0.55, 0.8), (0.86, 0.2, 0.18), (0.75, 0.78, 0.82), (0.3, 0.7, 0.4)
+AMBER = (0.96, 0.66, 0.1)
+RAG = {"red": RED, "amber": AMBER, "green": GREEN}
 
 
 class FoldModel:
@@ -101,11 +103,13 @@ class FoldModel:
                 if b["_far_poly"].contains(Point(c.x, c.y)):
                     pts = self._rotate(pts, b, progress)
             for i in risk or ():
+                if i >= len(self.bends):
+                    continue
                 b = self.bends[i]
                 (x1, y1), (x2, y2) = b["line"]
                 dist = abs((x2 - x1) * (y1 - c.y) - (x1 - c.x) * (y2 - y1)) / max(math.hypot(x2 - x1, y2 - y1), 1e-9)
                 if dist < self.zone:
-                    col = RED
+                    col = risk[i] if isinstance(risk, dict) else RED      # stage 76: red / amber / green per bend
             out.append((pts, t, col))
         return out
 
@@ -116,8 +120,12 @@ def _rot(axis, ang):
     return np.eye(3) + math.sin(ang) * k + (1 - math.cos(ang)) * (k @ k)
 
 
-def _risk(res: dict, fp: dict) -> set:
-    """Bends that fail the bend-radius check."""
+def _risk(res: dict, fp: dict):
+    """Bends that fail: stage 76 - {bend index: red / amber / green colour} from the crack check per feature, else the
+    set of bends that fail the bend-radius check."""
+    if res.get("crack"):
+        from .crack_check import colours
+        return {i: RAG[st] for (k, i), st in colours(res["crack"]).items() if k == "bend"}
     failed = {c["check"] for c in res.get("checks", []) if not c["passed"]}
     if "bend_radius" not in failed:
         return set()
@@ -216,11 +224,14 @@ def video(res: dict, fp: dict, part: dict, fps: int = 15, size=(960, 540)) -> tu
             pierced = True
             add(full.items(progress), label, f"{len(fp['holes'])} hole(s) pierced", n=fps)
         elif st["code"] in ("bend", "form", "flange") and fp.get("bends"):
-            bad = bool(risk)
+            ck = res.get("crack")
+            hot = [r for r in (ck or {}).get("rows", []) if r["status"] != "green" and r["feature"] in ("bend", "hole", "flange")]
+            bad = bool(hot) if ck else bool(risk)
             steps = max(12, fps * 2)
             for i in range(1, steps + 1):
                 progress = i / steps
-                line2 = (" ; ".join(c["message"] for c in probs if c["check"] == "bend_radius")[:110] if bad else
+                line2 = ((f"{hot[0]['status'].upper()}: {hot[0]['item']} {hot[0]['util_pct']:g} % of the limit - " + hot[0]["message"])[:110]
+                         if hot else " ; ".join(c["message"] for c in probs if c["check"] == "bend_radius")[:110] if bad else
                          f"{len(fp['bends'])} bend(s) to {', '.join(f'{b['angle_deg']:g}°' for b in fp['bends'])}")
                 add(model.items(progress, risk), label, line2, bad=bad, az=-50 + 20 * progress)
         else:
@@ -248,6 +259,10 @@ def pdf(res: dict, fp: dict, part: dict, rev: str) -> bytes:
           "s": ParagraphStyle("s", parent=ss["Normal"], fontSize=7.5, leading=9.5, textColor=theme["grey"])}
     checks = res.get("checks", [])
     probs = [c for c in checks if not c["passed"]] + [p for p in res["problems"] if p["check"] == "press"]
+    # stage 76: a red crack check is a correction too (one line per red feature the formability checks do not already name)
+    named = {c["check"] for c in probs}
+    probs += [{"check": f"crack_{r['feature']}", "message": f"{r['item']}: {r['message']}"}
+              for r in (res.get("crack") or {}).get("rows", []) if r["status"] == "red" and not (r["feature"] == "bend" and "bend_radius" in named)]
     W = 182 * mm
     story = [drawing_style.pdf_header(st, "FORMING SIMULATION REPORT (SHEET METAL)", f"{part['part_code']} · {part['name']} · rev {rev}")]
     verdict = (f"<font color='#b91c1c'><b>{len(probs)} CORRECTION(S) REQUIRED</b></font>" if probs
@@ -260,6 +275,21 @@ def pdf(res: dict, fp: dict, part: dict, rev: str) -> bytes:
               _table([["Check", "Result", "Detail"]] + [[c["check"].replace("_", " "), "OK" if c["passed"] else "FAIL",
                                                         Paragraph(c["message"] if not c["passed"] else f"passed (rule: {c['condition']})", st["s"])]
                                                        for c in checks], theme, [32 * mm, 16 * mm, 134 * mm])]
+    ck = res.get("crack")
+    if ck:
+        hexes = {"red": "#b91c1c", "amber": "#b45309", "green": "#15803d"}
+        c_ = ck["counts"]
+        story += [Paragraph("Crack check per feature (strain against the material limit)", st["h2"]),
+                  Paragraph(f"{c_['red']} red · {c_['amber']} amber · {c_['green']} green - red above 100 % of the limit, amber from "
+                            f"{ck['amber_pct']:g} %. {ck['method']}" + (" Rules / material values are EXAMPLE." if ck["is_example"] else ""),
+                            st["s"]),
+                  _table([["Feature", "Status", "Value", "Limit", "Use", "What to do"]]
+                         + [[Paragraph(f"{r['label'].split(':')[0]} - {r['item']}", st["s"]),
+                             Paragraph(f"<font color='{hexes[r['status']]}'><b>{r['status'].upper()}</b></font>", st["s"]),
+                             f"{r['value']:g} {r['unit']}", f"{r['limit']:g} {r['unit']}", f"{r['util_pct']:g} %",
+                             Paragraph(r["message"] or "OK", st["s"])] for r in ck["rows"]]
+                         + ([[Paragraph(n, st["s"]), "", "", "", "", ""] for n in ck["notes"]]),
+                         theme, [38 * mm, 16 * mm, 20 * mm, 20 * mm, 14 * mm, 74 * mm])]
     b = res.get("blank") or {}
     rows = [["Item", "Value"], ["Material / thickness", f"{res['material']} · {f['t']:g} mm"],
             ["Flat pattern", f"{fp['length_mm']:.2f} × {fp['width_mm']:.2f} mm, {len(fp['holes'])} hole(s), {len(fp.get('bends') or [])} bend(s)"],
@@ -280,9 +310,11 @@ def pdf(res: dict, fp: dict, part: dict, rev: str) -> bytes:
     for i in range(0, len(cells), 2):
         pair = cells[i:i + 2] + [["", ""]] * (2 - len(cells[i:i + 2]))
         grid += [[pair[0][0], pair[1][0]], [pair[0][1], pair[1][1]]]
-    story += [Paragraph("Part after every stage (red = bend that fails the bend-radius check)", st["h2"]),
+    story += [Paragraph("Part after every stage (bend zone coloured by its crack check: red / amber / green)" if ck else
+                        "Part after every stage (red = bend that fails the bend-radius check)", st["h2"]),
               Table(grid, colWidths=[91 * mm, 91 * mm], style=TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))]
-    story += [Paragraph("Flat pattern with bend lines", st["h2"]), _flat_drawing(fp, theme, W, 70 * mm),
+    story += [Paragraph("Flat pattern with bend lines" + (" and holes, coloured by the crack check" if ck else ""), st["h2"]),
+              _flat_drawing(fp, theme, W, 70 * mm, ck),
               Spacer(1, 3 * mm),
               Paragraph("Method: analytical checks and forces from the formulas in Master data (Sheet checks, Sheet operations, Sheet "
                         "materials); flat pattern unfolded from the 3D model with the k-factor of the Design rules. Not a finite-element "
@@ -304,21 +336,28 @@ def _left(t):
     return t
 
 
-def _flat_drawing(fp, theme, W, H):
+def _flat_drawing(fp, theme, W, H, crack=None):
     from reportlab.graphics.shapes import Drawing, Line, PolyLine, String
+    from reportlab.lib import colors
+    from .crack_check import colours
+    rag = {"red": colors.HexColor("#b91c1c"), "amber": colors.HexColor("#d97706"), "green": colors.HexColor("#15803d")}
+    col = colours(crack) if crack else {}
     d = Drawing(W, H)
     sc = min((W - 20) / max(fp["length_mm"], 1), (H - 20) / max(fp["width_mm"], 1))
     ox, oy = 10, 10
     P = lambda pts: [v for x, y in pts for v in (ox + x * sc, oy + y * sc)]
     d.add(PolyLine(P(fp["outline"]), strokeColor=theme["ink"], strokeWidth=0.8))
-    for h in fp["holes"]:
-        d.add(PolyLine(P(h), strokeColor=theme["ink"], strokeWidth=0.5))
-    for b in fp.get("bends") or []:
+    for k, h in enumerate(fp["holes"]):
+        st_ = col.get(("hole", k))
+        d.add(PolyLine(P(h), strokeColor=rag[st_] if st_ else theme["ink"], strokeWidth=1.2 if st_ else 0.5))
+    for k, b in enumerate(fp.get("bends") or []):
         (x1, y1), (x2, y2) = b["line"]
-        d.add(Line(ox + x1 * sc, oy + y1 * sc, ox + x2 * sc, oy + y2 * sc, strokeColor=theme["brand"], strokeWidth=0.8,
+        st_ = col.get(("bend", k))
+        c_ = rag[st_] if st_ else theme["brand"]
+        d.add(Line(ox + x1 * sc, oy + y1 * sc, ox + x2 * sc, oy + y2 * sc, strokeColor=c_, strokeWidth=1.4 if st_ else 0.8,
                    strokeDashArray=[4, 2]))
-        d.add(String(ox + x1 * sc + 3, oy + max(y1, y2) * sc - 9, f"{'UP' if b['up'] > 0 else 'DOWN'} {b['angle_deg']:g}° R{b['inner_radius_mm']:g}",
-                     fontSize=7, fillColor=theme["brand"]))
+        d.add(String(ox + x1 * sc + 3, oy + max(y1, y2) * sc - 9, f"{'UP' if b['up'] > 0 else 'DOWN'} {b['angle_deg']:g}° R{b['inner_radius_mm']:g}"
+                     + (f" · {st_.upper()}" if st_ else ""), fontSize=7, fillColor=c_))
     return d
 
 

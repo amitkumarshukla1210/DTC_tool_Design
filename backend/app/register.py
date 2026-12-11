@@ -3902,11 +3902,21 @@ def _tool_design_file_build(part_id: int, kind: str, key: str | None = None) -> 
     raise RegisterError(f"Unknown tool design download '{kind}'.")
 
 
+def crack_check_result(part_id: int) -> dict:
+    """Crack checks per feature (roadmap stage 76): strain at every bend, draw wall, box corner, flange and hole edge
+    against the material limit, red / amber / green."""
+    from . import crack_check, sheet_layout
+    d, rev, shape, blank, res = _sheet_context(part_id)
+    fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])
+    return crack_check.run(fp, res, shape) | {"part_id": part_id, "rev": rev["rev"]}
+
+
 def forming_report(part_id: int, kind: str = "pdf") -> tuple[bytes, str, str]:
     """Sheet-metal forming simulation report of the current revision: (content, media type, file name); kind pdf or video."""
-    from . import sim_report
+    from . import crack_check, sim_report
+    d, rev, shape, blank, res0 = _sheet_context(part_id)
     d, rev, fp, sl, res = _layout(part_id)
-    res = res | {"blank": res.get("blank") or {}}
+    res = res | {"blank": res.get("blank") or {}, "crack": crack_check.run(fp, res, shape)}       # stage 76
     code = d["part_code"]
     if kind == "pdf":
         return sim_report.pdf(res, fp, d, rev["rev"]), "application/pdf", f"{code}_rev{rev['rev']}_forming_simulation.pdf"
