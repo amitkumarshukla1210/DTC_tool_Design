@@ -3,7 +3,7 @@
 // output or feature is lost: a block without a tab lands in Input. Tabs with nothing for the part's process are hidden.
 window.PartTabs = (function () {
   const TABS = [
-    ["input", "Input"], ["joints", "Joints"], ["line", "Line balancing"], ["sim", "Simulation"], ["strip", "Strip layout"], ["design", "Tool design"], ["fea", "FEA analysis"],
+    ["input", "Input"], ["joints", "Joints"], ["line", "Line balancing"], ["fixture", "Fixtures"], ["sim", "Simulation"], ["strip", "Strip layout"], ["design", "Tool design"], ["fea", "FEA analysis"],
     ["tool", "Tool / mould cost"], ["gross", "Gross weight"], ["costing", "Part costing"], ["pack", "Output pack"],
   ];
   const $ = (id) => document.getElementById(id);

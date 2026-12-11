@@ -1429,6 +1429,44 @@ async def part_joints_excel(part_id: int, file: UploadFile = File(...)):
         raise HTTPException(400, str(exc)) from None
 
 
+# ---------- weld / assembly fixtures (roadmap stage 72b) ----------
+
+@app.get("/api/parts/{part_id}/fixtures")
+def part_fixtures(part_id: int):
+    """Station fixtures of the latest assembly cost version: design (plate, pads, locators, clamps), BOM and cost."""
+    from . import fixture
+    try:
+        return fixture.view(part_id)
+    except fixture.FixtureError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/fixtures/bom.xlsx")
+def part_fixtures_bom(part_id: int):
+    return _fixture_out(part_id, None, "bom")
+
+
+@app.get("/api/parts/{part_id}/fixtures/pack.zip")
+def part_fixtures_zip(part_id: int):
+    """Every station fixture (STEP, drawing PDF / DXF) and the fixture BOM in one ZIP."""
+    return _fixture_out(part_id, None, "zip")
+
+
+@app.get("/api/parts/{part_id}/fixtures/{no}/{kind}")
+def part_fixture_file(part_id: int, no: int, kind: str):
+    """One station fixture as 3D (step), drawing (pdf) or drawing (dxf)."""
+    return _fixture_out(part_id, no, kind)
+
+
+def _fixture_out(part_id: int, no, kind: str):
+    from . import fixture
+    try:
+        content, name, media = fixture.output(part_id, no, kind)
+    except fixture.FixtureError as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @app.post("/api/assembly-examples")
 def assembly_examples(data: dict):
     """Build the complete assembly examples (DC motor, 3-seater couch): import the 3D, cost every part, store the landed cost."""
