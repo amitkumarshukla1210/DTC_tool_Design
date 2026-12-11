@@ -197,3 +197,18 @@ def test_old_repository_name_in_the_settings_is_read_as_the_new_one(kit):
     assert kit.cfg()["github_repo"] == kit.NEW_REPO                          # a PC set up before the rename
     kit.SETTINGS.write_text(kit.DEFAULT_SETTINGS.replace(kit.NEW_REPO, "someone/fork"), encoding="utf-8")
     assert kit.cfg()["github_repo"] == "someone/fork"                        # any other repository stays
+
+
+def test_backup_skips_the_rebuildable_cache_and_says_what_it_does(kit, tmp_path, capsys):
+    kit.cmd_update([str(release_zip(tmp_path, "v1"))])
+    (kit.DATA / "storage" / "files").mkdir(parents=True, exist_ok=True)
+    (kit.DATA / "storage" / "files" / "a.step").write_bytes(b"STEP")
+    (kit.DATA / "storage" / "kept" / "fea").mkdir(parents=True, exist_ok=True)
+    (kit.DATA / "storage" / "kept" / "fea" / "x.pkl").write_bytes(b"cache" * 1000)
+    capsys.readouterr()
+    b = kit.backup()
+    out = capsys.readouterr().out
+    assert "Backing up your data" in out and "backing up storage" in out
+    with zipfile.ZipFile(b) as z:
+        names = z.namelist()
+    assert "storage/files/a.step" in names and not any(n.startswith("storage/kept/") for n in names)

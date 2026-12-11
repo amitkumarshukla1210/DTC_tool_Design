@@ -1716,8 +1716,34 @@ def _sheet_context(part_id: int):
         res = sheet_tools.run(feat, d["material"], typed, by_process)
     except ValueError as exc:
         raise ToolNotApplicable(str(exc)) from None
-    res = res | {"part_id": part_id, "rev": rev["rev"], "typed": typed, "process": d["process"], "blank": blank}
+    res = res | {"part_id": part_id, "rev": rev["rev"], "typed": typed, "process": d["process"], "blank": blank,
+                 "strip_rows": _strip_rows(part_id, d, blank, res["features"]["t"], float(g.get("volume_mm3") or 0))}
     return d, rev, shape, blank, res
+
+
+def _strip_rows(part_id: int, d: dict, blank: dict, t: float, part_volume_mm3: float) -> list[dict]:
+    """Stage 74: the material per part for a stage tool (no carrier) and a progressive die (with carrier), from the chosen blank
+    with the Strip rules - the same way the RM cost works out its gross weight. used = the row of the part's process (RM cost);
+    rm_yield_pct = the material yield of the latest stored RM cost, which shows typed RM inputs if they differ."""
+    from . import feed_weight
+    net = part_volume_mm3 / t if t else 0.0
+    prog = d["process"] == "sheet_metal_progressive"
+    with db.engine().connect() as conn:
+        row = conn.execute(select(db.rm_costs.c.version, db.rm_costs.c.trace).where(db.rm_costs.c.part_id == part_id)
+                           .order_by(db.rm_costs.c.version.desc()).limit(1)).first()
+    rm = None
+    if row and row[1]:
+        n = (row[1].get("nodes") or {}).get("calc:material_yield_pct") or {}
+        rm = {"version": row[0], "yield_pct": n.get("value")}
+    out = []
+    for p in (False, True):
+        try:
+            r = feed_weight.strip_plan(blank["length"], blank["width"], t, p, net)
+        except Exception:  # noqa: BLE001 - no strip rules: the row is left out
+            continue
+        out.append(r | {"tool": "Progressive die: strip with carrier (as the strip layout)" if p else "Stage tool: blank strip, no carrier",
+                        "used": p == prog, "rm": rm if p == prog else None})
+    return out
 
 
 def sheet_tools_result(part_id: int) -> dict:
@@ -1730,14 +1756,15 @@ def _layout(part_id: int):
     d, rev, shape, blank, res = _sheet_context(part_id)
     t = res["features"]["t"]
     fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, t)
-    sl = sheet_layout.strip_layout(fp, t, len(res["operations"]))
+    sl = sheet_layout.strip_layout(fp, t, len(res["operations"]), float(rev["geometry"].get("volume_mm3") or 0) / t or None)
     return d, rev, fp, sl, res
 
 
 def sheet_layout_result(part_id: int) -> dict:
     """Flat pattern and progressive strip layout (roadmap stage 10)."""
     d, rev, fp, sl, res = _layout(part_id)
-    return {"part_id": part_id, "rev": rev["rev"], "flat_pattern": fp, "strip": sl, "mode": res["mode"]}
+    return {"part_id": part_id, "rev": rev["rev"], "flat_pattern": fp, "strip": sl, "mode": res["mode"],
+            "strip_rows": res.get("strip_rows") or []}
 
 
 def sheet_layout_file(part_id: int, kind: str) -> tuple[bytes, str]:
@@ -3613,7 +3640,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
         from . import sheet_layout
         d, rev, shape, blank, res = _sheet_context(part_id)
         fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])
-        sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]))
+        sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]),
+                                       float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None)
         plan = {p["key"]: p for p in die_cost.plan(res, {"strip": sl})}
         out = []
         for k, die in enumerate(tr["dies"], start=1):

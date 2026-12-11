@@ -958,7 +958,7 @@ D:\DTC\                           base folder (any name)
 |---|---|
 | `DTC_Start.bat` | Backup if the last one is older than a day, then the app on **http://127.0.0.1:8100** (the browser opens). Keep the window open; close it to stop the app. |
 | `DTC_Update.bat` | 1) checks the app is stopped, 2) **backup**, 3) new version: **download from GitHub** or **a ZIP you downloaded**, 4) installs the libraries and test-starts the new version: if that fails, nothing is changed, 5) old app folder → `DTC_Old\`, new one in place, 6) **merges the new master data into yours** (below), 7) writes a report to `DTC_Data\logs\`. Each update uses a fresh `_dtc_new_*` staging folder, so a leftover `_dtc_new` from an older update cannot block it; stale staging folders can be deleted later after closing Explorer or other programs using them. |
-| `DTC_Backup.bat` | Backup now (`DTC_Backups\dtc-backup-<time>.zip`, plus the copy folder if set). |
+| `DTC_Backup.bat` | Backup now (`DTC_Backups\dtc-backup-<time>.zip`, plus the copy folder if set). It shows a file count while it works and leaves out `storage\kept\` (the app's re-buildable 3D / FEA / drawing cache). |
 | `DTC_Restore.bat` | Lists the backups; pick one and choose: everything, only projects + CAD files, or only master data. What is there now is backed up first. Backups made by `backup.py` work too. |
 | `DTC_Rollback.bat` | Back to the version before the last update **with the data of that moment** (data changed after the update stays in the safety backup). |
 | `DTC_ResetPassword.bat` | New password for a login ID (e.g. a forgotten admin password). Only possible at this PC. |
@@ -2316,6 +2316,19 @@ summary; History reads the stored versions and the change log. `GET /api/parts/{
 - **Material yield above 100 %**: a blank option smaller than the flat part (e.g. the rectangle keeping the formed width of an
   L part) is shown as **not possible** with the reason, never as a yield above 100 %. The chosen blank was already a valid one,
   so no cost changes.
+
+## Blank on the strip for stage and progressive tools, FEA on big dies, faster backup (stage 74b)
+
+- **Material per part** table (Strip layout tab, under the Blank table, and in the strip layout): one row for the **stage tool**
+  (blank strip, no carrier) and one for the **progressive die** (strip with carrier), each with pitch × strip width, bridge /
+  edge / carrier, strip area per part and **material yield = part net area ÷ (pitch × strip width)**. One rule for both: the
+  Strip rules of the RM cost. The row of the part's process is marked ✔ and shows the yield of the stored RM cost version;
+  a difference means typed RM inputs or an older cost (recalculate). The carrier comes from Parameters → sheet_metal →
+  `carrier_mm` (EXAMPLE value 0: the screen says so). Display only: no ₹ change.
+- **FEA on large dies**: when the mesh would pass `fea_max_elements`, the mesh is made coarser by itself (up to 5 times) and the
+  result says which mesh size was used, instead of stopping. The output pack of a large progressive die now finishes.
+- **Update kit**: the backup prints what it does and a file count, and leaves out `storage\kept\` (the re-buildable 3D / FEA
+  / drawing cache), so an update no longer looks frozen at the start.
 
 ## User guide
 

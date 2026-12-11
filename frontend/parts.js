@@ -1340,6 +1340,7 @@ function sheetBlock(p) {
       ${s.blank.options.map((o) => `<tr class="${o.name === s.blank.chosen ? "total" : ""}"><td>${o.name === s.blank.chosen ? "✔ " : ""}${esc(o.name)}</td>
         <td class="num">${fmt(o.length, 1)} × ${fmt(o.width, 1)}</td><td class="num">${o.possible === false || o.yield_pct > 100.5 ? '<span class="note">not possible</span>' : `${fmt(o.yield_pct, 1)} %`}</td><td>${esc(o.note)}</td></tr>`).join("")}</tbody></table></div>
       <p class="note">The chosen blank is used for the gross weight, the RM cost, the nesting and the dies. Type other blank sizes under RM inputs if needed.</p>` : ""}
+    ${stripRowsHtml(s.strip_rows, "Material per part: blank on the strip (gross weight of the RM cost)")}
     ${s.problems.length ? `<h4>Formability</h4><ul>${s.problems.map((x) => `<li>${esc(x.message)}</li>`).join("")}</ul>` : '<p class="note">Formability checks passed.</p>'}
     <h4>Progressive die vs stage dies</h4>
     <div id="cmpBox">${sheetCompare && sheetCompare.part_id === p.id ? compareHtml(sheetCompare) : `<p class="note">Part cost, tool CAPEX, die life,
@@ -1469,8 +1470,9 @@ function layoutBlock(p) {
       <tr><td>Pitch · bridge · edge (mm)</td><td class="calc num">${fmt(v.pitch_mm, 1)} · ${fmt(v.bridge_mm, 1)} · ${fmt(v.edge_mm, 1)}</td></tr>
       <tr><td>Strip width (mm)</td><td class="calc num">${fmt(v.strip_width_mm, 1)}</td></tr>
       <tr><td>Stations · pilots</td><td class="calc num">${fmt(v.stations)} · ${fmt(v.pilots)} × Ø${fmt(v.pilot_dia_mm, 1)}</td></tr>
-      <tr class="total"><td>Material utilisation (other feed direction ${fmt(o.utilisation_pct, 1)} %)</td><td class="calc num">${fmt(v.utilisation_pct, 1)} %</td></tr></tbody></table></div>
+      <tr class="total"><td>Material utilisation: part net area ÷ strip area of this drawn strip (other feed direction ${fmt(o.utilisation_pct, 1)} %)</td><td class="calc num">${fmt(v.utilisation_pct, 1)} %</td></tr></tbody></table></div>
     ${l.strip.problems.map((x) => `<p class="note"><b>${esc(x)}</b></p>`).join("")}
+    ${stripRowsHtml(l.strip_rows, "Material per part – the same rule as the RM cost")}
     <p class="downloads"><a class="btn btn-primary small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/strip.stl`)}&type=stl&name=${encodeURIComponent(`${p.part_code} strip layout (3D)`)}">🧊 View strip 3D</a>
       <a class="btn btn-outline small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/strip.dxf`)}&type=dxf&name=${encodeURIComponent(`${p.part_code} strip layout (2D)`)}">View strip 2D</a>
       <a class="btn btn-outline small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/blank.dxf`)}&type=dxf&name=${encodeURIComponent(`${p.part_code} blank (2D)`)}">View blank 2D</a></p>
@@ -1581,6 +1583,21 @@ function diesTable(tr) {
     <p class="note">The die split follows the operations in order and the die type (Sheet-metal tools). Change them there; the dies follow.
       <b>Download stage-wise:</b> PDF / Excel of one die (its BOM with grade, make, part numbers), or of all dies (a page / sheet per die).
       Blank DXF, strip DXF and the tool pack PDF are under <i>Sheet-metal tools → Blank and strip layout</i>.</p>`;
+}
+
+// stage 74: the strip per part for a stage tool and a progressive die - the same rule as the RM cost's gross weight
+function stripRowsHtml(rows, title) {
+  if (!rows || !rows.length) return "";
+  return `<h4>${esc(title)}</h4><div class="table-wrap"><table class="cost-table" data-nofilter><thead><tr><th>Tool</th>
+    <th class="num">Pitch × strip width (mm)</th><th class="num">Bridge / edge / carrier (mm)</th><th class="num">Strip area per part (mm²)</th>
+    <th class="num">Material yield</th><th>Used</th></tr></thead><tbody>
+    ${rows.map((r) => `<tr class="${r.used ? "total" : ""}"><td>${r.used ? "✔ " : ""}${esc(r.tool)}<br/><span class="note">${esc(r.feed)}</span></td>
+      <td class="num">${fmt(r.pitch_mm, 1)} × ${fmt(r.strip_width_mm, 1)}</td><td class="num">${fmt(r.bridge_mm, 1)} / ${fmt(r.edge_mm, 1)} / ${fmt(r.carrier_mm, 1)}${r.progressive && !r.carrier_mm ? '<br/><span class="note">carrier 0: Parameters → sheet_metal → carrier_mm</span>' : ""}</td>
+      <td class="num">${fmt(r.area_mm2, 0)}</td><td class="num">${fmt(r.material_yield_pct, 1)} %</td>
+      <td>${r.used ? `in the RM cost${r.rm && r.rm.yield_pct != null ? ` (version ${r.rm.version}: ${fmt(r.rm.yield_pct, 1)} %${Math.abs(r.rm.yield_pct - r.material_yield_pct) > 0.15 ? " – RM inputs typed or the cost is older: recalculate" : ""})` : ""}` : '<span class="note">compare</span>'}</td></tr>`).join("")}
+    </tbody></table></div><p class="note">Material yield = part net area (${fmt(rows[0].net_area_mm2, 0)} mm², 3D volume ÷ thickness) ÷ strip area per part
+    (pitch × strip width). Pitch = blank along the feed + bridge; strip width = blank across + 2 × edge (+ carrier on a progressive die).
+    Both feed directions are tried; the smaller strip area wins. Values: Strip rules and Parameters (master data).</p>`;
 }
 
 function bomEditor(p, tr) {
@@ -2154,7 +2171,7 @@ async function feaLoad() {
     ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa</p>
       <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Picture</th></tr></thead><tbody>
       ${t.parts.map((p) => { const x = p.run; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
-        ${x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}</td>
+        ${x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}${x.mesh_note ? `<br/><span class="note">${esc(x.mesh_note)}</span>` : ""}</td>
           <td class="num">${fmt(x.max_deflection_mm, 4)}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
           <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}<br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td>
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
