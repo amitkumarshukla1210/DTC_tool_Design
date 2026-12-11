@@ -2247,6 +2247,12 @@ def parts_page():
     return FileResponse(FRONTEND_DIR / "parts.html")
 
 
+@app.get("/part")
+def part_page():
+    """Stage 71c: one part in its own browser tab, with its blocks in tabs (Input … Output pack)."""
+    return FileResponse(FRONTEND_DIR / "part.html")
+
+
 @app.get("/output-packs")
 def output_packs_page():
     return FileResponse(FRONTEND_DIR / "output-packs.html")

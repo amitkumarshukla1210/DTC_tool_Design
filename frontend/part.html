@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Design to Cost — Part Cost Estimator · Part</title>
+  <link rel="icon" type="image/png" href="/theme/logo.png" />
+  <link rel="stylesheet" href="/theme/dtc-theme.css" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/rates.css" />
+  <link rel="stylesheet" href="/static/register.css" />
+</head>
+<body class="part-page">
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <img src="/theme/logo.png" alt="Design to Cost logo" />
+        <span class="brand-text"><span class="name">Design to Cost</span><span class="tagline">Part Cost Estimator</span></span>
+      </a>
+      <nav>
+        <ul>
+          <li><a href="/dashboard">Dashboard</a></li>
+          <li><a href="/parts" class="active" aria-current="page">Parts</a></li>
+          <li><a href="/import">Import</a></li>
+          <li><a href="/bom-extract">Harness &amp; PCB</a></li>
+          <li><a href="/">Estimate</a></li>
+          <li><a href="/rates">Rates</a></li>
+          <li><a href="/master-data">Master data</a></li>
+          <li><a href="/help">Help</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="pp-head">
+      <div class="container">
+        <p class="pp-crumb"><a class="link" href="/parts">← Parts</a></p>
+        <div class="pp-top" id="ppTop"><p class="note">Loading the part…</p></div>
+        <nav class="pp-tabs" id="ppTabs" role="tablist" aria-label="Part sections"></nav>
+      </div>
+    </section>
+    <section class="pp-body">
+      <div class="container">
+        <p id="status" class="status" role="status"></p>
+        <div id="ppRevNote"></div>
+        <div id="ppPanes"></div>
+        <!-- the part blocks are drawn here, then moved into their tabs (frontend/part-page.js) -->
+        <div id="panel" hidden><div id="panelBody"></div></div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container"><p class="footnote">© Design to Cost</p></div>
+  </footer>
+  <script src="/static/example-banner.js"></script>
+  <script src="/static/common.js"></script>
+  <script src="/static/trace.js"></script>
+  <script src="/static/output-pack.js"></script>
+  <script src="/static/part-page.js"></script>
+  <script src="/static/parts.js"></script>
+  <script src="/static/auth.js"></script>
+  <script src="/static/select-search.js"></script>
+  <script src="/static/table-filter.js"></script>
+</body>
+</html>
