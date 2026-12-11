@@ -1,6 +1,6 @@
 # End-to-end audit report
 
-Run on the current code, 2026-12-09 02:17, 1538 calls in 33.4 min.
+Run on the current code, 2026-12-11 02:40, 1558 calls in 30.8 min.
 
 | Case | Part type | Tools | RM INR | Tool CAPEX INR | Part cost INR | Findings |
 |---|---|---|---|---|---|---|
@@ -19,8 +19,8 @@ Run on the current code, 2026-12-09 02:17, 1538 calls in 33.4 min.
 | blow | blow | 1 | 4.05 | 2,345,193.53 | 7.40 | none |
 | machined_shaft | machined | - | 86.29 | 12,000.00 | 182.99 | none |
 | machined_block | machined | - | 132.37 | 40,000.00 | 219.83 | none |
-| forging_hot_flange | forging | - | 207.01 | 3,675,113.16 | 414.44 | none |
-| forging_cold_shaft | forging | - | 39.65 | 699,902.06 | 71.43 | none |
+| forging_hot_flange | forging | 3 | 207.01 | 5,667,468.51 | 419.05 | none |
+| forging_cold_shaft | forging | 1 | 39.65 | 837,235.03 | 71.46 | none |
 | fin_louver | - | - | 430.57 | 7,679,003.76 | 543.55 | none |
 | fin_one_row_high | - | - | 269.49 | 7,679,003.76 | 333.80 | none |
 | fin_7mm_plain | - | - | 410.61 | 6,481,355.67 | 567.82 | none |
@@ -36,18 +36,18 @@ None.
 
 ## Slowest calls
 
-- 33 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
-- 33 s fin_louver `/api/parts/22/fin-design/all.zip`
-- 23 s global `/api/examples/export.xlsx`
-- 22 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
+- 30 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
+- 28 s fin_louver `/api/parts/22/fin-design/all.zip`
+- 22 s global `/api/examples/export.xlsx`
 - 21 s family_eps `/api/parts/27/piece-cost`
+- 21 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
 - 19 s family_plastic `/api/parts/25/piece-cost`
-- 15 s global `/api/admin/backups`
+- 16 s global `/api/admin/backups`
 - 14 s family_diecast `/api/parts/30/piece-cost`
-- 14 s plastic_high `/api/parts/2/country-comparison`
 - 13 s diecast_high `/api/parts/10/country-comparison`
-- 13 s blow `/api/parts/17/country-comparison`
-- 13 s plastic_low `/api/parts/1/country-comparison`
-- 13 s diecast_low `/api/parts/9/country-comparison`
+- 13 s plastic_high `/api/parts/2/country-comparison`
+- 12 s plastic_large `/api/parts/3/country-comparison`
+- 12 s plastic_low `/api/parts/1/country-comparison`
 - 12 s plastic_large `/api/parts/3/simulation`
 - 12 s insert_moulding `/api/parts/6/country-comparison`
+- 11 s plastic_large `/api/parts/3/vs-country`

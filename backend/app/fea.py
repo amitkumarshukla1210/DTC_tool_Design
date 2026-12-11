@@ -31,7 +31,7 @@ from . import auth, mould_db
 from . import projects_db as db
 
 EXAMPLE = "EXAMPLE - replace with your toolroom's limits and steel data"
-PART_TYPES = ("plastic", "die_casting", "foundry", "eps", "blow", "sheet_metal")
+PART_TYPES = ("plastic", "die_casting", "foundry", "eps", "blow", "sheet_metal", "forging")
 NUM = (("fea_e_mpa", 210000.0, "MPa", "FEA: Young's modulus of the tool steel"),
        ("fea_poisson", 0.3, "-", "FEA: Poisson's ratio of the tool steel"),
        ("fea_mesh_mm", 10.0, "mm", "FEA: largest element size of the mesh"),
@@ -42,7 +42,7 @@ NUM = (("fea_e_mpa", 210000.0, "MPa", "FEA: Young's modulus of the tool steel"),
         "second-order elements with the iterative solver); a bigger mesh stops with a message instead of filling the memory"),
        ("fea_mesh_per_circle", 12.0, "elements", "FEA: elements around a full circle of a curved face (holes, core pins): a slender "
         "core pin gets several elements across instead of one, which made it bend sideways (0 = element size fea_mesh_mm only)"))
-PARTS = {"sheet_metal": "Die plate, Bottom shoe"}
+PARTS = {"sheet_metal": "Die plate, Bottom shoe", "forging": "Finisher top die, Finisher bottom die"}
 DEFAULT_PARTS = "Cavity insert, Core insert, B plate (core side)"
 SPANNING = ("b plate", "bottom shoe")
 INSTALL = ("Install the free programs: Gmsh (in the app's Python: pip install gmsh; Windows kit: DTC_Install_FEA.bat) and CalculiX "
@@ -480,6 +480,8 @@ def _force_n(tr: dict, des: dict) -> tuple[float, str]:
         t = float((die or {}).get("force_t") or 0)
         return t * 9806.65, f"press force of {des['name']} {t:.1f} t (tool cost)"
     t = float((tr.get("trial") or {}).get("force_t") or 0)
+    if tr.get("part_type") == "forging":
+        return t * 9806.65, f"forging force {t:,.0f} t (forging cost)"
     cav = max(1, int(tr.get("cavities") or 1))
     return t * 9806.65 / cav, f"clamp force {t:.1f} t ÷ {cav} cavit{'y' if cav == 1 else 'ies'} (tool cost)"
 

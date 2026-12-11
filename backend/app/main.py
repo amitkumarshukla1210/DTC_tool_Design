@@ -1494,6 +1494,46 @@ def parts_tool_design_file(part_id: int, kind: str, die: Optional[str] = None):
     return Response(data, media_type=media, headers={"Content-Disposition": f'{disp}; filename="{name}"'})
 
 
+# ---------- forged parts: forging drawing, sequence drawing, fill check (roadmap stage 71b) ----------
+
+def _forging(fn):
+    from . import tool_design
+    try:
+        return fn()
+    except (tool_design.DesignError, register.RegisterError, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/forging/{what}.pdf")
+def parts_forging_pdf(part_id: int, what: str):
+    """drawing = forging drawing (views, flash, parting line, weights); sequence = billet → … → trimmed forging; fill = fill check report."""
+    from . import forging_draw, forging_sim
+    build = {"drawing": forging_draw.forging_pdf, "sequence": forging_draw.sequence_pdf, "fill": forging_sim.pdf}.get(what)
+    if not build:
+        raise HTTPException(404, "drawing, sequence or fill")
+    data, name = _forging(lambda: build(part_id))
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/parts/{part_id}/forging/fill")
+def parts_forging_fill(part_id: int):
+    """Fast fill check: per slice along the forging, the metal the preform brings against what the die needs; under-fill and lap risks."""
+    from . import forging_sim
+    return _forging(lambda: forging_sim.public(forging_sim.run(part_id)))
+
+
+@app.get("/api/parts/{part_id}/forging/fill.{kind}")
+def parts_forging_fill_file(part_id: int, kind: str):
+    """png = the forging coloured by fill; video = billet → bust → blocker → finisher and the fill map turning (MP4, GIF without ffmpeg)."""
+    from . import forging_sim
+    if kind == "png":
+        return Response(_forging(lambda: forging_sim.picture(part_id)), media_type="image/png")
+    if kind == "video":
+        data, media, name = _forging(lambda: forging_sim.video(part_id))
+        return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+    raise HTTPException(404, "png or video")
+
+
 @app.get("/api/parts/{part_id}/tool-design/prepare")
 def parts_tool_design_prepare(part_id: int, die: Optional[str] = None):
     """Make the drawing set and the release pack in the background, so the download is ready when clicked (GET: it changes
