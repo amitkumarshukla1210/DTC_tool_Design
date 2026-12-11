@@ -17,7 +17,9 @@ import re
 
 import cadquery as cq
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common
-from OCP.BRepExtrema import BRepExtrema_DistShapeShape
+from OCP.BRepAdaptor import BRepAdaptor_Surface
+from OCP.GeomAbs import GeomAbs_Cylinder, GeomAbs_Plane
+from OCP.gp import gp_Lin
 
 from . import cad_import
 
@@ -26,12 +28,6 @@ FASTENER_NAME = re.compile(r"(?<![a-z])(bolt|screw|rivet|pin|stud|nut|washer|cli
 
 class JointError(ValueError):
     pass
-
-
-def _dist(a, b) -> float:
-    e = BRepExtrema_DistShapeShape(a.wrapped, b.wrapped)
-    e.Perform()
-    return e.Value() if e.IsDone() else 1e9
 
 
 def _near(b1, b2, tol) -> bool:
@@ -46,19 +42,41 @@ def fastener_kind(name: str) -> str:
     return "rivet" if w == "rivet" else "pin" if w in ("pin", "dowel") else "clip" if w == "clip" else "screw"
 
 
+def _surface(f):
+    """(kind, data) of a face: plane (gp_Pln) or cylinder (gp_Cylinder), else None (analytic checks, no distance search)."""
+    ad = BRepAdaptor_Surface(f.wrapped)
+    t = ad.GetType()
+    if t == GeomAbs_Plane:
+        return "PLANE", ad.Plane()
+    if t == GeomAbs_Cylinder:
+        return "CYLINDER", ad.Cylinder()
+    return None, None
+
+
 def contacts(a: cq.Shape, b: cq.Shape, tol: float, clearance: float) -> dict:
     """Plane contact patches and hole contacts between two placed parts."""
     out = {"patches": [], "holes": 0}
-    if not _near(a.BoundingBox(), b.BoundingBox(), max(tol, clearance)) or _dist(a, b) > max(tol, clearance):
+    box_a, box_b, near = a.BoundingBox(), b.BoundingBox(), max(tol, clearance)
+    if not _near(box_a, box_b, near):
         return out
-    fb_all = [(f, f.BoundingBox()) for f in b.Faces()]
+    fb_all = [(f, bb, *_surface(f)) for f in b.Faces() for bb in [f.BoundingBox()] if _near(bb, box_a, near)]   # faces near the other part
+    if not fb_all:
+        return out
     area_a, area_b = a.Area() or 1.0, b.Area() or 1.0
     for fa in a.Faces():
-        ba, ta = fa.BoundingBox(), fa.geomType()
-        for fb, bb in fb_all:
-            tb = fb.geomType()
-            if ta == tb == "PLANE":
-                if not _near(ba, bb, tol) or _dist(fa, fb) > tol or fa.normalAt().dot(fb.normalAt()) > -0.99:
+        ba = fa.BoundingBox()
+        if not _near(ba, box_b, near):
+            continue
+        ta, sa = _surface(fa)
+        if ta is None:
+            continue
+        for fb, bb, tb, sb in fb_all:
+            if ta != tb:
+                continue
+            if ta == "PLANE":
+                if not _near(ba, bb, tol) or sa.Distance(sb.Location()) > tol:
+                    continue
+                if fa.normalAt().dot(fb.normalAt()) > -0.99:          # touching faces look at each other
                     continue
                 c = cq.Shape.cast(BRepAlgoAPI_Common(fa.wrapped, fb.wrapped).Shape())
                 area = c.Area()
@@ -70,12 +88,33 @@ def contacts(a: cq.Shape, b: cq.Shape, tol: float, clearance: float) -> dict:
                 end = any(area >= 0.9 * f.Area() and f.Area() <= 0.2 * tot for f, tot in ((fa, area_a), (fb, area_b)))
                 out["patches"].append({"area_mm2": area, "width_mm": dims[0], "length_mm": dims[1], "end": end,
                                        "perimeter_mm": sum(e.Length() for e in c.Edges())})
-            elif ta == tb == "CYLINDER" and _near(ba, bb, clearance) and _dist(fa, fb) <= clearance:
-                out["holes"] += 1
+            elif _near(ba, bb, clearance):
+                ax_a, ax_b = sa.Axis(), sb.Axis()
+                if (abs(ax_a.Direction().Dot(ax_b.Direction())) > 0.999 and gp_Lin(ax_a).Distance(ax_b.Location()) <= clearance
+                        and abs(sa.Radius() - sb.Radius()) <= clearance):
+                    out["holes"] += 1
     return out
 
 
+_CACHE: dict = {}
+
+
 def find(step_path: str, names: dict | None, params: dict, assembly: str | None = None) -> dict:
+    """Cached per file content, sub-assembly and tolerances (the search takes seconds on a large assembly)."""
+    import hashlib
+    import json
+    from pathlib import Path
+    key = (hashlib.sha1(Path(step_path).read_bytes()).hexdigest(), assembly, json.dumps(names, sort_keys=True, default=str),
+           json.dumps({k: params.get(k) for k in ("contact_tol_mm", "hole_clearance_mm", "lap_min_width_mm", "fastener_max_volume_pct")}))
+    if key not in _CACHE:
+        if len(_CACHE) > 64:
+            _CACHE.clear()
+        _CACHE[key] = _find(step_path, names, params, assembly)
+    import copy
+    return copy.deepcopy(_CACHE[key])
+
+
+def _find(step_path: str, names: dict | None, params: dict, assembly: str | None = None) -> dict:
     """Joints between the parts placed directly in the assembly of a STEP file.
 
     assembly: name of a sub-assembly inside the file to look in (a sub-assembly has no 3D file of its own); None = the top.

@@ -694,6 +694,7 @@ function renderPart() {
     <div data-tab="gross">${rmBlock(p)}</div>
     <div data-tab="tool">${toolBlock(p)}</div>
     <div id="famOut" data-tab="tool"></div>
+    ${p.is_assembly ? window.AssyTab?.blocks() || "" : ""}
     <div id="pieceBox" data-tab="costing">${pieceBlock(p)}</div>
     <div id="postBox" data-tab="costing" class="card"></div>
     <div data-tab="strip">${sheetBlock(p)}</div>
@@ -738,6 +739,7 @@ function renderPart() {
   applyVersus(part);
   window.PartTabs?.layout(true);
   postLoad(p);                 // stage 71c: post processes of the part (Part costing)
+  window.AssyTab?.load(p);     // stage 72a: joints, line and landed cost of an assembly
 }
 
 // The producing country and the countries costed next to it (stage 48 / 50): two columns per country (its currency, INR) in

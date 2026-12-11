@@ -265,8 +265,9 @@ def seed() -> dict:
     money = ("mhr", "labour_rate", "consumable_rate", "children_cost", "joining_cost", "consumables_cost", "fixture_cost")
     rows = [(JOIN_SCOPE, k, v.split(" (")[0].split(":")[0], JOIN_SCOPE, "", k, k in money) for k, v in JOINING_ITEMS.items()]
     rows += [(ASSY_SCOPE, k, v.split(" (")[0].split(":")[0], "piece", "", k, k in money) for k, v in ASSEMBLY_ITEMS.items()]
-    rows += [(ASSY_SCOPE, k, k.replace("_", " ").capitalize(), "parameter", "", k, False)
-             for k in ("markup_on_children", "rejection_pct", "part_overhead_pct", "rd_pct", "packing_pct")]
+    plabel = {"markup_on_children": ("Overhead and profit also on the children", "1 = yes"), "rejection_pct": ("Rejection", "%"),
+              "part_overhead_pct": ("Overhead", "%"), "rd_pct": ("R&D / engineering", "%"), "packing_pct": ("Packing", "%")}
+    rows += [(ASSY_SCOPE, k, lab, "parameter", "", k, False, unit) for k, (lab, unit) in plabel.items()]
     piece_rates = {r["variable"]: r for r in s["formula_inputs"] if r["scope"] == "piece" and r["source"] == "rate"}
     for k in ("profit_pct", "transport_rate"):
         if k in piece_rates:
@@ -502,9 +503,9 @@ def _child_cost(c: dict, cur: str, as_of: str, fx_cur: float) -> tuple[float | N
         f_in = 1.0
         if (c["price_currency"] or "INR") != "INR":
             f_in = rates.lookup("forex", c["price_currency"], "", as_of)["value"]
+        extra = ", ".join(x for x in (c.get("price_source"), c.get("price_month")) if x)
         return (c["unit_price"] * f_in / fx_cur, f"{c['part_code']} buy price {c['unit_price']:g} {c['price_currency'] or 'INR'}"
-                + (f" ({c['price_source']}, {c['price_month']})" if c.get("price_source") else ""), bool(c.get("price_is_example")),
-                weight)
+                + (f" ({extra})" if extra else ""), bool(c.get("price_is_example")), weight)
     return None, f"{c['part_code']}: no part cost and no buy price", False, weight
 
 
@@ -551,6 +552,7 @@ def run(part_id: int, country: str | None = None) -> dict:
         expr.append(f"c{i} * q{i}")
         kid_names |= {f"c{i}": f"ch{i}:cost", f"q{i}": f"ch{i}:qty"}
         child_rows.append({"part_id": c["id"], "part_code": c["part_code"], "name": c["name"], "quantity": k["quantity"],
+                           "process": c["process"] or "",
                            "cost": cost, "source": where, "is_example": ex, "weight_kg": w, "is_assembly": c["is_assembly"]})
     if missing_children:
         raise AssemblyError("Cost the child parts first: " + "; ".join(missing_children) + ".")
@@ -807,3 +809,21 @@ def excel_read(content: bytes, file_name: str) -> list[dict]:
     if not out:
         raise AssemblyError("The Excel joint list has no rows.")
     return out
+
+
+# ---------- Joints tab ----------
+
+def joints_view(part_id: int) -> dict:
+    """The joint list used (saved, else the 3D proposal), the 3D proposal, the processes to choose from and the fixture cost."""
+    from . import register
+    d = register.part_detail(part_id, with_rm=False)
+    if not d["is_assembly"]:
+        raise AssemblyError(f"{d['part_code']} is not an assembly.")
+    kids = children(d)[0]
+    det = detected(d, kids)
+    saved = (d.get("piece_inputs") or {}).get("joints")
+    procs = [{k: r.get(k) for k in ("code", "name", "process_group", "mode", "basis", "machine_id", "speed_mm_min", "time_per_joint_s",
+                                     "is_example")} for r in processes().values()]
+    return {"joints": saved or det["joints"], "saved": bool(saved), "detected": det["joints"], "detected_note": det["note"],
+            "detect_error": det["error"], "processes": procs, "fixture_cost": (d.get("piece_inputs") or {}).get("fixture_cost"),
+            "contacts": list(CONTACTS)}
