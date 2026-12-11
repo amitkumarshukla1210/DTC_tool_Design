@@ -114,10 +114,10 @@ def test_sheet_metal_gross_is_one_pitch_of_the_strip():
     assert pitch == pytest.approx(n["strip:feed_len"]["value"] + n["strip:bridge_mm"]["value"])
     assert width == pytest.approx(n["strip:across_w"]["value"] + 2 * n["strip:edge_mm"]["value"])
     assert n["calc:gross_g"]["value"] == pytest.approx(pitch * width * t / 1000 * n["density"]["value"])
-    # a progressive tool keeps its carrier (Parameters → carrier_mm)
+    # a progressive tool keeps its carrier (stage 74c: Strip rules → carrier_mm = max(carrier_min_mm, carrier_t_factor × t))
     md = master_data.tables()
-    row = next(r for r in md["Parameters"] if r["part_type"] == "sheet_metal" and r["parameter"] == "carrier_mm")
-    row["value"] = 8
+    row = next(r for r in md["Parameters"] if r["part_type"] == "sheet_metal" and r["parameter"] == "carrier_min_mm")
+    row["value"] = 8                                           # above carrier_t_factor × t = 3.5 × 2 = 7
     master_data.write(md)
     prog = add_part(p, "sheet_metal_bracket.step", "Mild steel CRCA / HR", "sheet_metal_progressive", "GG-P")
     pn = trace(prog)["nodes"]
