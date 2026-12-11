@@ -1587,6 +1587,16 @@ def parts_forming_simulation(part_id: int, kind: str):
     return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@app.get("/api/parts/{part_id}/crack-check")
+def parts_crack_check(part_id: int):
+    """Crack checks per feature (stage 76): bend, draw wall, box corner, flange, hole edge - strain against the material
+    limit, red / amber / green, with the rule and inputs of every row."""
+    try:
+        return register.crack_check_result(part_id)
+    except (register.RegisterError, ValueError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.get("/api/parts/{part_id}/correction")
 def parts_correction_preview(part_id: int, radius: Optional[float] = None, hole: Optional[float] = None, draft: Optional[float] = None):
     """What the software can correct in the 3D model after the simulation (bend radius, small holes; draft of moulded parts)."""

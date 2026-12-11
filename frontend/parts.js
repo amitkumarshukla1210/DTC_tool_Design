@@ -1135,6 +1135,28 @@ ROOT.addEventListener("click", async (e) => {
       button.disabled = false;
     }
   }
+  if (e.target.id === "crackRun") {         // stage 76: crack checks per feature, red / amber / green
+    const button = $("crackRun");
+    button.disabled = true;
+    status($("crackStatus"), "Checking every bend, draw wall, corner, flange and hole edge…");
+    try {
+      const r = await api(`/api/parts/${part.id}/crack-check`);
+      status($("crackStatus"), "");
+      const dot = (s) => `<span class="rag rag-${s}" title="${s}">●</span> <b class="rag-${s}">${s.toUpperCase()}</b>`;
+      $("crackOut").innerHTML = `<p class="note">${r.counts.red} red · ${r.counts.amber} amber · ${r.counts.green} green - red above 100 % of the
+          material limit, amber from ${fmt(r.amber_pct, 0)} % (Parameters → crack_amber_pct). ${r.is_example ? "<b>EXAMPLE rules / material values.</b> " : ""}
+          Rules: Mould &amp; die database → Crack rules, Sheet formability.</p>
+        <div class="table-wrap"><table class="cost-table"><thead><tr><th>Feature</th><th>Status</th><th class="num">Value</th><th class="num">Limit</th>
+          <th class="num">Use</th><th>Rule</th><th>What to do</th></tr></thead><tbody>
+        ${r.rows.map((x) => `<tr><td>${esc(x.label.split(":")[0])} - ${esc(x.item)}</td><td>${dot(x.status)}</td>
+          <td class="num">${fmt(x.value, 2)} ${esc(x.unit)}</td><td class="num">${fmt(x.limit, 2)} ${esc(x.unit)}</td><td class="num">${fmt(x.util_pct, 0)} %</td>
+          <td class="note"><code>${esc(x.formula.value)}</code> ≤ <code>${esc(x.formula.limit)}</code></td><td class="note">${esc(x.message || "OK")}</td></tr>`).join("")}
+        </tbody></table></div>${r.notes.map((n) => `<p class="note">${esc(n)}</p>`).join("")}<p class="note">${esc(r.method)}
+        The simulation PDF shows the same colours on the part and the flat pattern.</p>`;
+    } catch (err) { status($("crackStatus"), err.message, "error"); }
+    finally { button.disabled = false; }
+    return;
+  }
   if (e.target.id === "ppRun") {
     const button = $("ppRun");
     button.disabled = true;
@@ -1844,6 +1866,8 @@ function simResultBox(p) {
         ${s.mode === "progressive" ? ` · all stations ${fmt(s.design_force_t, 1)} t → ${esc(s.press["all stations"]?.machine_id || "no press")}` : ""}</li>
       <li>Formability checks: ${issues.length ? issues.map(esc).join("; ") : "all passed (bend radius, hole size and distance, draw ratio, springback)"}${noPress ? " · <b>no press large enough</b>" : ""}</li>
     </ul>
+    <div class="crack-check"><b>Crack check per feature</b> · strain at every bend, draw wall, box corner, flange and hole edge against the material limit
+      <button type="button" class="btn btn-outline small" id="crackRun">Check</button> <span class="status" id="crackStatus"></span><div id="crackOut"></div></div>
     ${p.loop ? `<button type="button" class="btn btn-outline small" id="simToLoop" data-status="${issues.length ? "corrections_required" : "simulation_ok"}"
       data-comment="${esc(comment)}">Put this result in the Design loop form</button>` : ""}
     <p class="note downloads"><b>Simulation report</b>: <a class="link" href="/api/parts/${p.id}/forming-simulation.pdf">⬇ PDF</a> ·

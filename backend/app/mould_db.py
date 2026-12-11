@@ -210,6 +210,26 @@ TABLES = {
         col("is_example", "Example", "bool"),
         col("notes", "Notes"),
     ]},
+    # crack checks per feature (roadmap stage 76, crack_check.py)
+    "sheet_formability": {"title": "Sheet formability", "unique": ("material",), "columns": [
+        col("material", "Material (Sheet materials)"),
+        col("n_value", "Strain-hardening exponent n", "number"),
+        col("r_value", "Plastic anisotropy r (Lankford)", "number"),
+        col("elongation_pct", "Total elongation A80 (%)", "number"),
+        col("hole_expansion_pct", "Hole expansion limit λ (%)", "number"),
+        col("is_example", "Example", "bool"),
+        col("notes", "Notes", required=False),
+    ]},
+    "crack_rules": {"title": "Crack rules", "unique": ("feature",), "columns": [
+        col("feature", "Feature: bend, draw, corner, flange or hole", "text", ("bend", "draw", "corner", "flange", "hole")),
+        col("label", "What is checked"),
+        col("value_formula", "Value (strain or length needed)", "formula"),
+        col("limit_formula", "Limit (same unit)", "formula"),
+        col("unit", "Unit"),
+        col("message", "Message when amber / red ({value}, {limit} and the inputs fill in)", required=False),
+        col("is_example", "Example", "bool"),
+        col("notes", "Notes", required=False),
+    ]},
     "strip_rules": {"title": "Strip rules", "unique": ("name",), "columns": [
         col("step", "Order", "number"),
         col("name", "Name"),
@@ -618,6 +638,22 @@ def _check(clean: dict) -> None:
         bad = [c for c in (r.get("operations") or "").replace(" ", "").split(",") if c and c not in ops]
         if bad:
             raise MouldDbError(f"BOM elements row {i}: operation '{bad[0]}' is not in Sheet operations ({', '.join(sorted(ops))}).")
+    known_sheet = {r["material"] for r in clean.get("sheet_materials", [])}
+    for i, r in enumerate(clean.get("sheet_formability", []), start=2):
+        if r["material"] not in known_sheet:
+            raise MouldDbError(f"Sheet formability row {i}: '{r['material']}' is not in Sheet materials.")
+    cenv = formula.SAMPLE | {k: 1.0 for k in ("R", "angle_deg", "flange_mm", "edge_dist", "hole_d", "bend_no", "draw_ratio",
+                                              "draw_depth", "corner_r", "n_value", "r_value", "elongation_pct",
+                                              "hole_expansion_pct", "min_bend_r_factor", "min_hole_factor", "ldr",
+                                              "shear_mpa", "tensile_mpa", "yield_mpa", "e_gpa")}
+    from . import master_data as _md
+    cenv |= {k: 1.0 for k, v in _md.parameters("sheet_metal").items() if isinstance(v, (int, float))}
+    for i, r in enumerate(clean.get("crack_rules", []), start=2):
+        for c in ("value_formula", "limit_formula"):
+            try:
+                formula.evaluate(r[c], cenv)
+            except formula.FormulaError as exc:
+                raise MouldDbError(f"Crack rules row {i}, {c}: {exc}") from None
     std = {r["code"] for r in clean.get("standard_parts", [])}
     for i, r in enumerate(clean["bom_elements"], start=2):
         if r.get("std_part") and r["std_part"] not in std:
