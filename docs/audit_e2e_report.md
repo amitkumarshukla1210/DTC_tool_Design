@@ -1,6 +1,6 @@
 # End-to-end audit report
 
-Run on the current code, 2026-12-11 19:29, 1886 calls in 35.5 min.
+Run on the current code, 2026-12-12 03:18, 1886 calls in 30.0 min.
 
 | Case | Part type | Tools | RM INR | Tool CAPEX INR | Part cost INR | Findings |
 |---|---|---|---|---|---|---|
@@ -38,18 +38,18 @@ None.
 
 ## Slowest calls
 
-- 30 s assembly_motor `/api/assembly-examples`
-- 29 s fin_louver `/api/parts/22/fin-design/all.zip`
-- 28 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
-- 25 s global `/api/examples/export.xlsx`
-- 20 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
-- 19 s family_eps `/api/parts/27/piece-cost`
-- 16 s family_plastic `/api/parts/25/piece-cost`
-- 16 s plastic_high `/api/parts/2/vs-country`
-- 16 s assembly_couch `/api/assembly-examples`
-- 15 s plastic_high `/api/parts/2/country-comparison`
-- 15 s global `/api/admin/backups`
-- 14 s sheet_drawn_large `/api/parts/14/country-comparison`
-- 14 s diecast_high `/api/parts/10/country-comparison`
-- 13 s plastic_low `/api/parts/1/country-comparison`
-- 13 s sheet_multistage `/api/parts/12/country-comparison`
+- 25 s fin_one_row_high `/api/parts/23/fin-design/all.zip`
+- 25 s fin_louver `/api/parts/22/fin-design/all.zip`
+- 25 s assembly_motor `/api/assembly-examples`
+- 22 s global `/api/examples/export.xlsx`
+- 18 s fin_7mm_plain `/api/parts/24/fin-design/all.zip`
+- 17 s family_eps `/api/parts/27/piece-cost`
+- 14 s family_plastic `/api/parts/25/piece-cost`
+- 13 s assembly_couch `/api/assembly-examples`
+- 13 s global `/api/admin/backups`
+- 12 s family_diecast `/api/parts/30/piece-cost`
+- 11 s plastic_high `/api/parts/2/country-comparison`
+- 10 s blow `/api/parts/17/country-comparison`
+- 10 s plastic_high `/api/parts/2/vs-country`
+- 10 s insert_moulding `/api/parts/6/country-comparison`
+- 10 s plastic_low `/api/parts/1/country-comparison`
