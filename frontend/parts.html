@@ -40,28 +40,34 @@
           <h2>Parts</h2>
           <p>Every part with its revisions, files and full history. Search by code, name, project, rev, process, status or cost.</p>
         </div>
-        <form class="card toolbar" id="filters">
-          <label class="grow">Search code / name / material <input type="search" name="q" /></label>
-          <label>Project <select name="project_id"></select></label>
-          <label>Process <select name="process"></select></label>
-          <label>Status <select name="status"></select></label>
-          <label>Sourcing <select name="sourcing"></select></label>
-          <label>Rev <input name="rev" size="5" /></label>
-          <label>Target from (INR) <input type="number" name="target_min" min="0" step="any" style="width:110px" /></label>
-          <label>to <input type="number" name="target_max" min="0" step="any" style="width:110px" /></label>
-          <label class="check"><input type="checkbox" name="file_missing" value="true" /> File missing only</label>
-          <label>RM cost from (INR) <input type="number" name="rm_min" min="0" step="any" style="width:100px" /></label>
-          <label>to <input type="number" name="rm_max" min="0" step="any" style="width:100px" /></label>
-          <label class="check"><input type="checkbox" name="rm_missing" value="true" /> No RM cost yet</label>
-          <label>Tool cost from (INR) <input type="number" name="tool_min" min="0" step="any" style="width:100px" /></label>
-          <label>to <input type="number" name="tool_max" min="0" step="any" style="width:100px" /></label>
-          <label class="check"><input type="checkbox" name="tool_missing" value="true" /> No tool cost yet</label>
-          <label>Sort <select name="sort">
-            <option value="part_code">Part code</option><option value="name">Name</option>
-            <option value="rm_cost">Highest RM cost</option><option value="tool_cost">Highest tool cost</option><option value="updated">Last changed</option><option value="status">Status</option><option value="process">Process</option>
-          </select></label>
-          <a class="btn btn-outline" id="export">Export Excel</a>
-          <a class="btn btn-primary" href="/import">+ Import parts</a>
+        <form class="card toolbar filters-2" id="filters">
+          <div class="frow">
+            <label class="inl grow">Search <input type="search" name="q" placeholder="code / name / material" /></label>
+            <label class="inl">Project <select name="project_id"></select></label>
+            <label class="inl">Process <select name="process"></select></label>
+            <label class="inl">Status <select name="status"></select></label>
+            <label class="inl">Sourcing <select name="sourcing"></select></label>
+            <label class="inl">Rev <input name="rev" size="4" /></label>
+            <label class="inl">Sort <select name="sort">
+              <option value="part_code">Part code</option><option value="name">Name</option>
+              <option value="rm_cost">Highest RM cost</option><option value="tool_cost">Highest tool cost</option><option value="updated">Last changed</option><option value="status">Status</option><option value="process">Process</option>
+            </select></label>
+          </div>
+          <div class="frow">
+            <span class="rng">Target ₹ <input type="number" name="target_min" min="0" step="any" placeholder="from" aria-label="Target from (INR)" />
+              – <input type="number" name="target_max" min="0" step="any" placeholder="to" aria-label="Target to (INR)" /></span>
+            <span class="rng">RM ₹ <input type="number" name="rm_min" min="0" step="any" placeholder="from" aria-label="RM cost from (INR)" />
+              – <input type="number" name="rm_max" min="0" step="any" placeholder="to" aria-label="RM cost to (INR)" /></span>
+            <span class="rng">Tool ₹ <input type="number" name="tool_min" min="0" step="any" placeholder="from" aria-label="Tool cost from (INR)" />
+              – <input type="number" name="tool_max" min="0" step="any" placeholder="to" aria-label="Tool cost to (INR)" /></span>
+            <label class="check"><input type="checkbox" name="file_missing" value="true" /> File missing only</label>
+            <label class="check"><input type="checkbox" name="rm_missing" value="true" /> No RM cost yet</label>
+            <label class="check"><input type="checkbox" name="tool_missing" value="true" /> No tool cost yet</label>
+            <span class="fbtns">
+              <a class="btn btn-outline" id="export">Export Excel</a>
+              <a class="btn btn-primary" href="/import">+ Import parts</a>
+            </span>
+          </div>
         </form>
       </div>
     </section>

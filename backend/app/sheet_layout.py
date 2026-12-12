@@ -65,9 +65,26 @@ def _drawn_bottom_holes(shape, l: float, w: float, t: float) -> list:
 
 
 def flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
+    fp = _flat_pattern(shape, geometry, blank, thickness)
+    if shape is not None:
+        from .tool_design import flatten_ribs
+        fp["ribs"] = flatten_ribs(shape, thickness)[1]["ribs"]
+    return fp
+
+
+def _flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
     """Outline and holes (mm, origin at the lower-left of the blank)."""
     b = geometry["bbox_mm"]
     flat = (geometry.get("bend_count") or 0) == 0 and b["height"] <= thickness * 1.05
+    if shape is not None:
+        # stage 77b: pressed ribs / beads and formed holes are formed, not bent: unfolded as bends they gave one bending
+        # die per rib wall. The flat pattern is the part with them filled flat (formed holes pierced at their smallest Ø).
+        from .tool_design import flatten_ribs
+        filled, rib = flatten_ribs(shape, thickness)
+        if filled is not shape:
+            shape = filled
+            fb = filled.BoundingBox()
+            flat = min(fb.xlen, fb.ylen, fb.zlen) <= thickness * 1.05
     if flat:
         face = max((f for f in shape.Faces() if f.geomType() == "PLANE"), key=lambda f: f.Area(), default=None)
         if face is not None:

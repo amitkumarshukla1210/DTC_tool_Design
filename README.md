@@ -2465,6 +2465,61 @@ New Parameters (sheet_metal, EXAMPLE): `hole_skin_min_t_factor` 0.5, `hole_skin_
 `hole_form_depth_t_factor` 6. Piercing die of OM00123: 6 punches (before: 0); tool design 30 s. Tool cost (₹) unchanged
 (the cost counts holes from the part features).
 
+## Design analysis tab and Parts filters in two lines (stage 77)
+
+**Part page → Tool & mould parts → Design analysis** (first sub-tab, before Tool design; `GET /api/parts/{id}/design-analysis`,
+PDF `…/design-analysis.pdf`, module `design_analysis.py`, page script `frontend/design-analysis.js`). It explains the design,
+it changes no cost:
+
+| Block | What it shows |
+|---|---|
+| Part from the 3D model | size, volume, weight (volume × density), surface, projected area along the pull direction, wall / sheet thickness |
+| Sheet-metal features | thickness, press direction, developed blank, holes (plain by Ø, formed / countersunk with the Ø pierced), smallest hole against `min_hole_factor` × t, pressed ribs / beads, bends (folds) with angles, bend radius against `min_bend_r_factor` × t, flanges at the part edge, flange corners closed / open, draw depth, box-corner radii, crack check (worst of each kind), operations and press force |
+| Moulding features (plastic, die casting, foundry, EPS, blow) | opening direction (ranked by undercut area), undercut regions → slides / lifters, low-draft / thin / thick areas, holes and pins / bosses by Ø, corner radii |
+| Machined / forging | route, turned size, drilled holes; forging outline along the stroke |
+| How the tool will be designed | every rule with its formula and the value for this part: Sheet rules, Sheet checks, operations and force, Crack rules, hole rules (Parameters), Concept rules, Simulation rules, mould base / die set, tool sizes (Sizing / Design rules), tool parts and quantities (BOM rules), force and machine. Values from the tool cost trace open the trace; rows the same in several dies are shown once with the dies named |
+| Design rules | all Design rules of the part type that the 3D tool design reads |
+
+New Parameters (EXAMPLE, added by `design_analysis.seed()`): sheet_metal `analysis_flange_min_t_factor` 3,
+`analysis_corner_near_mm` 25, `analysis_corner_closed_t_factor` 4; plastic `analysis_round_min_span_deg` 320.
+Assemblies have no Design analysis (their tabs are Joints, Line balancing, Fixtures).
+
+**Parts page:** the filters take two lines: search, project, process, status, sourcing, rev, sort on line 1; target / RM / tool
+₹ from – to, the three tick boxes, Export Excel and + Import parts on line 2 (fits from 1366 px wide).
+
+## Pressed ribs and formed holes are formed, not bent (stage 77b)
+
+Found with the Design analysis tab: a ribbed panel's rib walls were unfolded as bend lines, so the flat pattern had 19 bends
+and 15 false holes, and the bend groups gave one bending die per rib wall. Fixed as a rule for every part, saved and new:
+
+| Rule | What it does |
+|---|---|
+| Rib / bead / emboss | an opening of the main flat face that is not a hole through the sheet (Parameters `hole_*`, stage 76c) and is closed over by steel (the rib top). A deep collar / flanged hole is empty across its middle: it stays a hole |
+| Filled flat first | `tool_design.flatten_ribs`: the ribs (and the formed holes, re-pierced at their smallest Ø) are filled flat before the unfold, the developed blank (cache key v3), the bend count and the drawn check; once per 3D file |
+| Rib / bead forming | new Sheet operation `form` (seq 3.5, applies when `ribs > 0`, force `rib_len × t × tensile_mpa`, EXAMPLE): one stage die, or a progressive station before the bending stations (the sheet is still flat) |
+| Its die | new BOM elements (EXAMPLE): Die plate (rib forming), Rib forming punch and Rib forming die insert (one per rib, from the rib area and height), Pressure pad (rib forming); new rule names `ribs`, `rib_len`, `rib_area`, `rib_h` |
+
+Synthetic 0.5 mm panel 200 × 150, 3 ribs, 4 flanges with open corners, 4 holes: stage dies 19 → 5 (blank, pierce, rib forming,
+2 bending dies), tool ₹32.5 lakh → ₹8.67 lakh; progressive 21 → 7 stations, ₹53.4 lakh → ₹9.23 lakh (EXAMPLE rates).
+A part without ribs or formed holes is unchanged. The open point on panels flanged on all four sides is fixed in stage 77c.
+
+## Progressive die for parts flanged on both strip sides (stage 77c)
+
+A panel flanged on all four sides has a flat web that reaches neither strip edge. Thin slivers along the web edges made it
+look full, so the carrier went on one edge, the carrier tab came out 0 mm wide (the notch ring split into 2 overlapping
+punches) and the carrier-side flange was wiped down in a middle station on top of the carrier pilots (clash). Fixed as a
+rule for every such part, saved and new:
+
+| Rule | What it does |
+|---|---|
+| Web edge | `station_plan.carrier_side` opens the web by 0.25 mm first, so edge slivers do not count as web |
+| Tab on the flange tip | the part hangs on a tab at the free edge of its carrier-side flange (tab width = Design rules `tab_w_min_mm`, `tab_w_t_factor`) |
+| Cut-off and form | that flange is formed at the last station after the tab is cut: the cut-off punch is longer (flange lift + t + 1.5 mm) so it leads, the wiping punch is relieved round it (punch head + stripper gap), no pilot at that station |
+| Stage dies | unchanged: the bend groups of the stage dies stay one die per flange direction |
+
+Synthetic 0.5 mm panel 200 × 150, 4 flanges, 4 holes (with and without ribs): progressive review now 7 of 7 checks ok (the "No parts clash" check failed before),
+no clashes, carrier tab 0 → 4 mm. Station count and tool cost (₹) unchanged - only the order of the bends changes.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

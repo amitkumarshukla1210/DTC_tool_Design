@@ -30,6 +30,8 @@ FEATURES = {
     "blank_perimeter": ("Blank perimeter", "mm"), "hole_count": ("Pierced holes", "pcs"),
     "hole_perimeter": ("Total hole perimeter", "mm"), "bends": ("Bends", "pcs"), "bend_len": ("Total bend length", "mm"),
     "draw_depth": ("Draw depth", "mm"), "draw_dia": ("Equivalent draw punch diameter", "mm"),
+    "ribs": ("Pressed ribs / beads / embosses", "pcs"), "rib_len": ("Total rib outline length", "mm"),
+    "rib_area": ("Total rib area on the sheet", "mm²"), "rib_h": ("Highest rib above the sheet", "mm"),
 }
 # Which sheet features each cutting operation cuts (perimeter) and how many punches it needs.
 CUTS = {"blank": ("blank_perimeter", "1"), "pierce": ("hole_perimeter", "hole_count"), "trim": ("blank_perimeter", "1")}
@@ -376,3 +378,46 @@ def seed_wipe_bom() -> dict:
     if added or changed:
         mould_db.write(d)
     return {"added": added, "changed": changed}
+
+
+# ---------- stage 77b: pressed ribs / beads / embosses are formed in their own forming operation ----------
+# A rib is stretch-formed by a punch into a die insert, the sheet clamped by a pad; it is not bent. Before, its walls were
+# unfolded as bends and a ribbed panel got one bending die per rib wall. The rows below are added once (EXAMPLE values);
+# your own rows are never changed.
+_RIB = " Stage 77b: pressed ribs / beads / embosses (one per rib, sized from the rib area on the sheet and its height)."
+RIB_OPERATION = {"seq": 3.5, "code": "form", "name": "Rib / bead forming", "condition": "ribs > 0",
+                 "force_t": "rib_len * t * tensile_mpa / 9806.65", "is_example": True,
+                 "notes": "EXAMPLE rule - replace with your die-shop practice. Stage 77b: stretch forming of every pressed rib / "
+                          "bead / emboss along its outline (rib_len)."}
+RIB_BOM_NEW = [
+    {"element": "Die plate (rib forming)", "category": "made", "quantity_rule": "1", "material_code": "Mould base steel (4140 / 1.7225)",
+     "weight_rule": "die_l * die_w * die_h * density / 1e6", "operations": "form", "notes": _EX + _RIB},
+    {"element": "Rib forming punch", "category": "made", "quantity_rule": "op_form * ribs", "material_code": "D2 (1.2379)",
+     "weight_rule": "rib_area / max(ribs, 1) * (punch_len_mm + rib_h) * density / 1e6", "operations": "form",
+     "notes": _EX + _RIB},
+    {"element": "Rib forming die insert", "category": "made", "quantity_rule": "op_form * ribs", "material_code": "D2 (1.2379)",
+     "weight_rule": "(rib_area + rib_len * forming_steel_w_mm) / max(ribs, 1) * die_h * density / 1e6", "operations": "form",
+     "notes": _EX + _RIB + " The insert is the rib cavity plus forming_steel_w_mm of steel round it (Design rules)."},
+    {"element": "Pressure pad (rib forming)", "category": "made", "quantity_rule": "op_form", "material_code": "C45 / S50C",
+     "weight_rule": "die_l * die_w * stripper_h_mm * density / 1e6", "operations": "form",
+     "notes": _EX + _RIB + " Clamps the sheet round the ribs while they are formed."},
+]
+
+
+def seed_rib_forming() -> dict:
+    """Add the rib-forming operation and its die BOM rows when missing (idempotent; existing rows are never changed)."""
+    d = mould_db.tables()
+    added = 0
+    if not any(r["code"] == RIB_OPERATION["code"] for r in d["sheet_operations"]):
+        d["sheet_operations"].append(dict(RIB_OPERATION))
+        added += 1
+    have = {(r["part_type"], r["element"]) for r in d["bom_elements"]}
+    for n in RIB_BOM_NEW:
+        if ("sheet_metal", n["element"]) in have:
+            continue
+        d["bom_elements"].append({"part_type": "sheet_metal", "unit_cost_rule": "0", "process_code": "", "hours_rule": "0",
+                                  "amount_rule": "0", "make": "", "std_part": "", "price_each_inr": 0, "is_example": True} | n)
+        added += 1
+    if added:
+        mould_db.write(d)
+    return {"added": added}
