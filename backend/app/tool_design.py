@@ -383,6 +383,9 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         raise DesignError("The flat pattern has no bend line for the bending die.")
     if ops & {"draw"}:
         notes.append("Drawing operation: punch, die ring and blank holder are sized in the tool cost only - model them from the part.")
+    if ops & {"form"}:
+        notes.append("Rib / bead forming (stage 77b): the rib forming punches, die inserts and pressure pad are sized in the tool "
+                     "cost (BOM: Rib forming punch / die insert) from the rib area and height - shape them to the part's ribs.")
 
     # ----- die set: shoes, pillars, bushes -----
     pillars = [(-SL / 2 + pe, -SW / 2 + pe), (SL / 2 - pe, -SW / 2 + pe), (-SL / 2 + pe, SW / 2 - pe), (SL / 2 - pe, SW / 2 - pe)]
@@ -1007,6 +1010,95 @@ def _hole_walls(f, w, m, lo: float, hi: float):
                 if len(walls) > 12:
                     return None
     return walls if skin else None
+
+
+_RIBS: "OrderedDict" = None          # id(shape) -> (shape, t, result): ribs filled once per 3D file (load_step keeps the shape)
+
+
+def flatten_ribs(shape, t: float):
+    """(shape with its pressed ribs / beads / embosses filled flat, rib info) - stage 77b.
+
+    A rib is an opening of the part's main flat face that is not a hole through the sheet (through_holes, Parameters hole_*):
+    its walls lead to the top of the rib. A rib is stretch-formed by a forming punch, not bent: its walls cannot be unfolded.
+    Unfolded as bends they gave a ribbed panel one bending die per rib wall (37 dies for 3 ribs). So the flat pattern, the
+    bend count and the bend groups are taken from the part with its ribs filled flat, and the ribs are formed by the
+    'form' operation (Mould & die database → Sheet operations). info: {ribs, rib_len (Σ opening perimeter), rib_area,
+    rib_h (highest rib above the sheet)}; the shape is returned unchanged when there is no rib."""
+    global _RIBS
+    import collections
+
+    import cadquery as cq
+    from .geometry import _sheet_faces
+    if _RIBS is None:
+        _RIBS = collections.OrderedDict()
+    hit = _RIBS.get(id(shape))
+    if hit is not None and hit[0] is shape and hit[1] == t:
+        _RIBS.move_to_end(id(shape))
+        return hit[2]
+    none = {"ribs": 0, "rib_len": 0.0, "rib_area": 0.0, "rib_h": 0.0}
+    res = (shape, none)
+    faces = _sheet_faces(shape, t) if shape is not None and len(shape.Solids()) == 1 else []
+    if faces:
+        main = max(faces, key=lambda f: f.Area())
+        holes = through_holes(main, edge_face_map(shape), t, formed=True)
+        ribs = [w for w in main.innerWires() if not any(w.wrapped.IsSame(h[0].wrapped) for h in holes) and _closed_over(shape, w, main)]
+        formed = [h for h in holes if h[2] is not None]      # countersunk / extruded: flat, pierced at the smallest Ø
+        if ribs or formed:
+            n = main.normalAt()
+            bb = shape.BoundingBox()
+            big = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 10
+            out, info = shape, dict(none)
+            for w in ribs + [h[0] for h in formed]:
+                is_rib = not any(w is h[0] for h in formed)
+                try:
+                    f0 = cq.Face.makeFromWires(w)
+                    # the opening of one skin is a sheet thickness smaller or larger than the other's: widened by 1.5 x t
+                    # so the whole rib wall / formed collar goes
+                    f = cq.Face.makeFromWires(w.offset2D(1.5 * t, "intersection")[0])
+                    prism = cq.Solid.extrudeLinear(f, n * big).fuse(cq.Solid.extrudeLinear(f, n * -big))
+                    removed = shape.intersect(prism)
+                    vs = [v.Center().dot(n) for v in removed.Vertices()] or [0.0]
+                    patch = cq.Solid.extrudeLinear(f, n * -t)        # the sheet under the rib, one thickness thick
+                    out = out.cut(prism).fuse(patch).clean()
+                    if not is_rib:                   # the formed hole as the pierced hole it starts from
+                        c, d = next(h[2] for h in formed if h[0] is w)
+                        at = c - n * (c - f0.Center()).dot(n)
+                        out = out.cut(cq.Solid.makeCylinder(d / 2, big, at - n * (big / 2), n)).clean()
+                except Exception:                    # noqa: BLE001 (OCC boolean failed: keep the part as it is)
+                    return _keep(shape, t, res)
+                if not is_rib:
+                    continue
+                info["ribs"] += 1
+                info["rib_len"] += w.Length()
+                info["rib_area"] += f0.Area()
+                info["rib_h"] = max(info["rib_h"], max(vs) - min(vs) - t)
+            sol = out.Solids()
+            if len(sol) == 1 and sol[0].isValid():
+                res = (sol[0], info)
+    return _keep(shape, t, res)
+
+
+def _closed_over(shape, w, face) -> bool:
+    """True when steel closes the opening w across its middle (the top of a rib / bead), False for an opening that is
+    empty (a deep collar or flanged hole: it is pierced, never filled)."""
+    import cadquery as cq
+    try:
+        f = cq.Face.makeFromWires(w)
+        bb = shape.BoundingBox()
+        big = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 10
+        n = face.normalAt()
+        c = f.Center()
+        probe = cq.Solid.makeCylinder(0.2, big, c - n * (big / 2), n)
+        return shape.intersect(probe).Volume() > 1e-6
+    except Exception:                               # noqa: BLE001
+        return False
+
+
+def _keep(shape, t, res):
+    _RIBS[id(shape)] = (shape, t, res)
+    while len(_RIBS) > 8:
+        _RIBS.popitem(last=False)
+    return res
 
 
 def draw_axis(shape) -> str:

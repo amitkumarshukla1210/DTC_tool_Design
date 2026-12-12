@@ -1595,7 +1595,9 @@ def _developed_blank(rev: dict, g: dict, thickness: float, shape=None) -> dict:
     """The developed blank of a sheet-metal revision (best material yield, geometry.developed_blank), worked out
     once from the 3D file and kept in the revision's geometry; the old estimate if the file is not there."""
     from .geometry import blank_estimate, developed_blank, load_step
-    key = f"v2:{thickness:g}"   # v2: main bend direction (stage 25 fix); older cached blanks are worked out again
+    # v2: main bend direction (stage 25 fix); v3: pressed ribs and formed holes filled flat first (stage 77b: they are
+    # formed, not bent); older cached blanks are worked out again (the same blank for a part without ribs)
+    key = f"v3:{thickness:g}"
     cached = (g.get("dev_blank") or {}).get(key)
     if cached:
         return cached
@@ -1607,7 +1609,9 @@ def _developed_blank(rev: dict, g: dict, thickness: float, shape=None) -> dict:
             if not path or not path.exists():
                 raise FileNotFoundError
             shape = load_step(str(path))
-        blank = developed_blank(shape, g["volume_mm3"], g["bbox_mm"], thickness)
+        from .tool_design import flatten_ribs
+        flat, rib = flatten_ribs(shape, thickness)
+        blank = developed_blank(flat, flat.Volume() if rib["ribs"] or flat is not shape else g["volume_mm3"], g["bbox_mm"], thickness)
     except Exception:  # no file: the estimate from volume and size
         b = blank_estimate(g["volume_mm3"], g["bbox_mm"], thickness)
         return b | {"method": "estimate from volume and size (3D file not found)", "options": [], "bends": g.get("bend_count") or 0}

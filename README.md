@@ -2487,6 +2487,23 @@ Assemblies have no Design analysis (their tabs are Joints, Line balancing, Fixtu
 **Parts page:** the filters take two lines: search, project, process, status, sourcing, rev, sort on line 1; target / RM / tool
 ₹ from – to, the three tick boxes, Export Excel and + Import parts on line 2 (fits from 1366 px wide).
 
+## Pressed ribs and formed holes are formed, not bent (stage 77b)
+
+Found with the Design analysis tab: a ribbed panel's rib walls were unfolded as bend lines, so the flat pattern had 19 bends
+and 15 false holes, and the bend groups gave one bending die per rib wall. Fixed as a rule for every part, saved and new:
+
+| Rule | What it does |
+|---|---|
+| Rib / bead / emboss | an opening of the main flat face that is not a hole through the sheet (Parameters `hole_*`, stage 76c) and is closed over by steel (the rib top). A deep collar / flanged hole is empty across its middle: it stays a hole |
+| Filled flat first | `tool_design.flatten_ribs`: the ribs (and the formed holes, re-pierced at their smallest Ø) are filled flat before the unfold, the developed blank (cache key v3), the bend count and the drawn check; once per 3D file |
+| Rib / bead forming | new Sheet operation `form` (seq 3.5, applies when `ribs > 0`, force `rib_len × t × tensile_mpa`, EXAMPLE): one stage die, or a progressive station before the bending stations (the sheet is still flat) |
+| Its die | new BOM elements (EXAMPLE): Die plate (rib forming), Rib forming punch and Rib forming die insert (one per rib, from the rib area and height), Pressure pad (rib forming); new rule names `ribs`, `rib_len`, `rib_area`, `rib_h` |
+
+Synthetic 0.5 mm panel 200 × 150, 3 ribs, 4 flanges with open corners, 4 holes: stage dies 19 → 5 (blank, pierce, rib forming,
+2 bending dies), tool ₹32.5 lakh → ₹8.67 lakh; progressive 21 → 7 stations, ₹53.4 lakh → ₹9.23 lakh (EXAMPLE rates).
+A part without ribs or formed holes is unchanged. Open point: a progressive die for a panel flanged on all four sides
+still shows a notch-punch overlap and a 0 mm carrier tab in its review (also without ribs).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

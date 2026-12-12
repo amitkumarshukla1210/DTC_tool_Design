@@ -122,12 +122,15 @@ def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict
     if formed:
         st.append({"ops": ["notch"], "name": "Notch: scrap cut, part on a tab to the carrier"})
     st += [{"ops": ["idle"], "name": "Idle"} for _ in range(max(int(idle), 0))]
+    # stage 77b: ribs / beads / embosses are stretch-formed while the sheet is still flat, before any flange is bent
+    for extra in sorted(ops & {"form", "emboss"}):
+        st.append({"ops": [extra], "name": "Form ribs / beads (punch + pad)" if extra == "form" else extra.title()})
     for k, g in enumerate(groups, start=1):
         st.append({"ops": ["bend"], "bends": g, "name": f"Form bend{'s' if len(g) > 1 else ''} {', '.join(str(i + 1) for i in g)} (wipe + pad)"})
     if "draw" in ops:
         for k in range(max(int(draws), 1)):
             st.append({"ops": ["draw"], "name": "Draw" if k == 0 else f"Redraw {k}"})
-    for extra in sorted(ops & {"form", "flange", "emboss"}):
+    for extra in sorted(ops & {"flange"}):
         st.append({"ops": [extra], "name": extra.title()})
     st.append({"ops": ["cutoff"] if formed else ["blank"], "name": "Cut-off: tab cut, part drops" if formed else "Blank through: part drops"})
     for n, s in enumerate(st, start=1):

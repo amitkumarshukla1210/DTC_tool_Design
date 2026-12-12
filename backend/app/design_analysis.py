@@ -157,8 +157,10 @@ def sheet_shape_features(shape, t: float) -> dict:
         if abs(f.normalAt().dot(nm)) < 0.99:
             continue
         found = through_holes(f, m, t, formed=True)
-        if f is main:
-            out["ribs"] = max(len(f.innerWires()) - len(found), 0)
+        if f is main:                                    # stage 77b: an opening closed over by steel (a rib top)
+            from .tool_design import _closed_over
+            out["ribs"] = sum(1 for w in f.innerWires() if not any(w.wrapped.IsSame(x[0].wrapped) for x in found)
+                              and _closed_over(shape, w, f))
         for w, _walls, formed in found:
             c, dia = w.Center(), _wire_d(w)
             same = next((h for h in seen if (c - h["at"]).Length < 3 * t), None)
@@ -401,7 +403,9 @@ def _sheet(part_id, shape, out):
                        sorted(_count((round(h["top_d"], 2), round(h["pierce_d"], 2)) for h in sf["formed"]).items())) or "none"),
         _row("Smallest hole", _r(min_hole, 2), "mm", f"limit {hole_lim:.2f} mm (min hole factor × t)",
              None if min_hole is None else ("ok" if min_hole >= hole_lim else "bad")),
-        _row("Pressed ribs / beads / embosses", sf["ribs"], "", "openings of the main face that are not holes (kept, not pierced)"),
+        _row("Pressed ribs / beads / embosses", f.get("ribs", sf["ribs"]), "",
+             (f"highest {f['rib_h']:.1f} mm, outline {f['rib_len']:.0f} mm: formed in the Rib / bead forming operation, "
+              "not bent (stage 77b)") if f.get("ribs") else "none"),
         _row("Bends (folds)", len(bends) or f["bends"], "",
              ", ".join(f"{n} × {a:g}°" for a, n in sorted(_count(round(x["angle_deg"]) for x in bends).items())) if bends else ""),
         _row("Bend inside radius", _r(min(bend_r), 2) if bend_r else None, "mm",
