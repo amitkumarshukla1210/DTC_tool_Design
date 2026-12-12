@@ -94,3 +94,43 @@ def test_step_file_is_read_once_until_it_changes(tmp_path):
     cq.exporters.export(cq.Workplane("XY").box(10, 10, 1), str(path))
     b = geometry.load_step(str(path))                  # changed file: read again
     assert b is not a and abs(b.Volume() - 100) < 1e-6
+
+
+def _panel_with_formed_hole():
+    """0.5 mm panel 120 x 80 with a plain Ø6 hole and a formed (countersunk) hole: cone pressed 1.75 deep, Ø8.4 at the top,
+    Ø5 at its smallest - modelled with the depth along Y (as OM00123)."""
+    prof = [(20, 0), (4.2, 0), (2.5, -1.75), (2.858, -2.099), (4.411, -0.5), (20, -0.5)]
+    dimple = cq.Workplane("XZ").polyline(prof).close().revolve(360, (0, 0, 0), (0, 1, 0))
+    panel = (cq.Workplane("XY").box(120, 80, 0.5).translate((0, 0, -0.25))
+             .cut(cq.Workplane("XY").circle(20).extrude(5, both=True))
+             .cut(cq.Workplane("XY").center(40, 0).circle(3).extrude(5, both=True)))
+    part = panel.union(dimple).clean().val()
+    return part.rotate((0, 0, 0), (1, 0, 0), 90)
+
+
+def test_piercing_holes_by_rule_any_press_direction():
+    """Holes of the flat bottom placed on the blank for the piercing die, whatever the model's press direction; a formed
+    hole is pierced at its smallest diameter (rule: Parameters hole_form_depth_t_factor)."""
+    from shapely.geometry import Polygon
+    from backend.app import sheet_layout
+    part = _panel_with_formed_hole()
+    assert tool_design.draw_axis(part) == "y"
+    holes = sheet_layout._drawn_bottom_holes(part, 130, 90, 0.5)
+    sizes = sorted(round(Polygon(h).bounds[2] - Polygon(h).bounds[0], 1) for h in holes)
+    assert sizes == [5.0, 6.0]
+
+
+def test_open_corner_panel_gets_a_forming_punch():
+    """A panel with flanges on four sides and open corners encloses no closed region; the forming punch is the inside of the
+    part within its outline."""
+    t = 0.5
+    panel = cq.Workplane("XY").box(200, 150, t).translate((0, 0, 8 + t / 2))
+    fl = [cq.Workplane("XY").box(190, t, 8).translate((0, y, 4 + 0.25)) for y in (-75 + t / 2, 75 - t / 2)] + \
+         [cq.Workplane("XY").box(t, 140, 8).translate((x, 0, 4 + 0.25)) for x in (-100 + t / 2, 100 - t / 2)]
+    part = panel
+    for f in fl:
+        part = part.union(f)
+    s = part.val()
+    punch = tool_design._outline_punch(s, s.BoundingBox(), s.BoundingBox().zmin, t)
+    assert punch is not None and punch.isValid()
+    assert 0.8 * 199 * 149 * 8 < punch.Volume() < 200 * 150 * 8.5

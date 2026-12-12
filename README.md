@@ -2449,6 +2449,22 @@ After the 76a update the part page of a drawn part (OM00123, 0.5 mm filter panel
 - Only holes through the sheet are closed; the rounded edge of a pressed rib or bead is not a hole.
 - Tool cost (₹) unchanged.
 
+## Holes and open corners by rule, for every part (stage 76c)
+
+Fixed as rules that work for any new part of the same kind, not only OM00123.
+
+| Rule | What it does | OM00123 |
+|---|---|---|
+| Press direction | square to the largest flat face (model may be along X, Y or Z) | Y |
+| Hole through the sheet | wall reaches the other skin `hole_skin_min_t_factor`–`hole_skin_max_t_factor` × t away, wall area ≤ length × `hole_wall_area_t_factor` × t | 2 × Ø6.5 |
+| Pressed rib / bead | wall leads to a face at another height: not a hole, never pierced | 39 ribs skipped |
+| Formed hole (countersunk / extruded) | wall deeper, but ≤ `hole_form_depth_t_factor` × t: pierced at its smallest diameter, then formed | 4 × Ø5.0 (Ø8.45 at top) |
+| Open-corner / flanged panel | forming punch = inside of the part within its outline seen along the press; trim die = cutting die | Die 3 has a draw punch |
+
+New Parameters (sheet_metal, EXAMPLE): `hole_skin_min_t_factor` 0.5, `hole_skin_max_t_factor` 1.5, `hole_wall_area_t_factor` 2,
+`hole_form_depth_t_factor` 6. Piercing die of OM00123: 6 punches (before: 0); tool design 30 s. Tool cost (₹) unchanged
+(the cost counts holes from the part features).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
