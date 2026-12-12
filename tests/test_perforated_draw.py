@@ -54,13 +54,14 @@ def test_perforated_drawn_part_gets_its_stage_dies(tmp_path, monkeypatch):
     assert all(v["ok"] for v in tools["Piercing"]["review"])                 # every hole of the bottom pierced
     r = client.get(f"/api/parts/{pid}/tool-design.pdf")
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
-    # a part that is really open on one side: designed as a forming die with a note, not an error
+    # a part that is really open on one side: forming punch from its outline, trim die as a cutting die - no error
     monkeypatch.setattr(tool_design, "close_pierced_holes", lambda s, t: (s, 0))
     pid = _add(path, "PDO")
     r = client.get(f"/api/parts/{pid}/tool-design")
     assert r.status_code == 200, r.text
     tools = {x["name"].split(": ")[1]: x for x in r.json()["tools"]}
-    assert "designed as a forming die" in tools["Drawing"]["notes"][0]
+    assert any(n.startswith("Open corners: forming die") for n in tools["Drawing"]["notes"])   # punch from the outline
+    assert "Draw punch" in [c["name"] for c in tools["Drawing"]["components"]]
     assert "cutting die from the flat pattern" in tools["Trimming"]["notes"][0]
 
 
