@@ -232,6 +232,11 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
         ds_w = rules("forming_steel_w_mm")
         steel = _rect(u0, u1, v_e - s * ds_w, v_e, o)
         wiper = _rect(u0, u1, v_face, v_face + s * ww, o)
+        for x_k, ko in k.get("keep_out") or []:                 # stage 77c: relieved round the cut-off punch at this station
+            if abs(x_k - x_st) < 1e-6 and Polygon(wiper).intersects(ko):
+                rest = max(_pieces(Polygon(wiper).difference(ko)), key=lambda g_: g_.area, default=None)
+                if rest is not None:
+                    wiper = _pts_of(rest)
         relief = _rect(u0 - gap, u1 + gap, v_e, max(v_e + s * (Lf + dev / 2 + gap), v_face + s * (ww + gap), key=lambda v: s * v), o)
         lift = Lf - dev / 2 + r_in + t                         # depth of the formed flange below the die top
         k["dp"].opening(_move(steel, DL / 2, DW / 2), f"Pocket for the forming die steel (bend {i + 1})", rules.text("fit_insert", "H7"))
@@ -453,7 +458,11 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         if "bend" in ops and not forms:
             notes.append("Progressive die: the flat pattern has no bend lines, so the forming station is not designed: "
                          "load the 3D model with its bends (unfold).")
-        if sp["carrier_side"] == 0 and sp["formed"]:
+        if sp.get("flange_tab"):
+            notes.append("Progressive die (stage 77c): the part is flanged on both strip sides, so it hangs on a tab at the free "
+                         "edge of its carrier-side flange; that flange is formed at the last station after the tab is cut "
+                         "(cut-off and form): the cut-off punch leads, the wiping punch is relieved round it, no pilot there.")
+        elif sp["carrier_side"] == 0 and sp["formed"]:
             notes.append("Progressive die: the flat web reaches neither strip edge: the carrier tab crosses a flange - check "
                          "the strip layout (centre carrier).")
         notes.append("Progressive die stations: " + "; ".join(f"{s_['no']} {s_['name']}" for s_ in sp["stations"]) + ".")
@@ -462,6 +471,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         if "bend" in ops and fp.get("bends"):
             forms = [(0.0, list(range(len(fp["bends"]))), 1)]
     formed = bool(sp and sp["formed"])
+    flange_tab = bool(sp and sp.get("flange_tab"))
+    keep_out, cut_lead = [], 0.0
     if ops & {"blank", "trim"} and not formed:
         o = _move(outline, st_blank, 0)
         dp.opening(_move(o, DL / 2, DW / 2), "Die opening = blank outline (wire cut)", tol["die_opening_tol"])
@@ -493,7 +504,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
             dp.opening(_move(_offset(ring, c), DL / 2, DW / 2), "Pilot-hole piercing die opening = hole + clearance", tol["die_opening_tol"])
             cut_open.append(_offset(ring, c))
             punch_pts.append(("pierce", ring))
-            pilots = [(x, y_car, ph_d - 2 * rules("pilot_clearance_mm")) for x in xs[1:]]
+            # cut-off and form (stage 77c): the part leaves the carrier at the last station, so no pilot there
+            pilots = [(x, y_car, ph_d - 2 * rules("pilot_clearance_mm")) for x in (xs[1:-1] if flange_tab else xs[1:])]
             lig = (carrier - ph_d) / 2
             if lig < rules("pilot_ligament_t_factor") * t:
                 notes.append(f"Carrier {carrier:g} mm holds a Ø{ph_d:g} pilot hole with {lig:.2f} mm each side (less than "
@@ -509,7 +521,9 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         side = sp["carrier_side"] or -1
         web = station_plan.web(fp)
         yy = fp["width_mm"] if side > 0 else 0.0                    # the part edge on the carrier side
-        band = web.intersection(_sbox(-1e5, yy - 0.5, 1e5, yy + 0.5))
+        # stage 77c: flanged on both strip sides, the tab sits on the free edge (tip) of the carrier-side flange
+        holder = Polygon(fp["outline"]).buffer(0) if flange_tab else web
+        band = holder.intersection(_sbox(-1e5, yy - 0.5, 1e5, yy + 0.5))
         if band.is_empty:
             band = web
         a0, a1 = band.bounds[0] + ox, band.bounds[2] + ox
@@ -534,6 +548,17 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         punch_pts.append(("cutoff", cut))
         notes.append(f"Carrier tab {tw:.1f} mm wide on the {'lower' if side < 0 else 'upper'} strip edge; the cut-off punch cuts it "
                      "at the last station and the part slides off the die (chute).")
+        if flange_tab:
+            # the cut-off punch must cut through the tab before the wiping punch touches the flange: it leads the wiper by
+            # the flange lift + t + 1.5 mm (a longer punch); the wiper is relieved round the cut-off punch + the stripper gap
+            fl_ = station_plan.flanges(fp)
+            lifts = [f["length_mm"] - float(fp["bends"][f["i"]].get("developed_mm") or 0) / 2 + f["radius_mm"] + t
+                     for f in fl_ if f["i"] in sp["last_bends"]]
+            cut_lead = max(lifts or [0.0]) + 1.5 + t
+            keep_out.append((st_blank, Polygon(cut).buffer(rules("punch_head_extra_mm") / 2 + rules("stripper_opening_mm"),
+                                                            join_style=2)))      # the punch head + the stripper gap
+            notes.append(f"Cut-off and form: the cut-off punch is {cut_lead:.1f} mm longer than the cutting punches, so the tab is cut "
+                         "before the wiping punch reaches the flange; the pad / ejector lifts the formed part out of the relief.")
     for o in cut_open:
         bp.opening(_move(_offset(o, relief), DL / 2, DW / 2), "Slug relief")
         bshoe.opening(_move(_offset(o, 2 * relief), SL / 2, SW / 2), "Slug escape")
@@ -660,7 +685,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
             x0, y0 = min(q[0] for q in head), min(q[1] for q in head)
             local, hlocal = _move(pts, -x0, -y0), _move(head, -x0, -y0)
             hh = ph_extra * 1.5
-            body = _prism(local, 0, plen).union(_prism(hlocal, plen - hh, hh))
+            ext = cut_lead if pkind == "cutoff" else 0.0             # stage 77c: a leading cut-off punch (cut-off and form)
+            body = _prism(local, -ext, plen + ext).union(_prism(hlocal, plen - hh, hh))
             # a pilot through the punch or next to its head (the head is wider than the profile): hole + counterbore
             bpil = [(x - x0, y - y0, d_) for (x, y, d_) in pilots
                     if Polygon(head).buffer((d_ + ph_extra) / 2 + rules("stripper_opening_mm")).contains(Point(x, y))]
@@ -674,7 +700,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
             if pkind == "notch" and any(k_.name == pname for k_ in comps):
                 pname += f" {sum(1 for k_ in comps if k_.name.startswith('Notching punch')) + 1}"
             comps.append(Comp(pname, body.val(), [(x0, y0, z_ptip)], material=pm, hardness=phd,
-                              size=(max(q[0] for q in hlocal), max(q[1] for q in hlocal), plen), color="hard", drawing="solid",
+                              size=(max(q[0] for q in hlocal), max(q[1] for q in hlocal), plen + ext), color="hard", drawing="solid",
                               openings=[{"pts": local, "label": {"blank": "Punch profile = blank − clearance",
                                                                  "notch": "Punch profile = scrap round the part",
                                                                  "cutoff": "Punch profile = carrier tab"}.get(pkind, "Punch profile = hole size"),
@@ -688,7 +714,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
                                      pkind, f"Profile = hole outline (piercing: punch = hole size), {tol['punch_tol']} mm"),
                                      f"Head {ph_extra / 2:g} mm per side × {hh:g} mm: held between the punch holder and the backing plate",
                                      tol["heat_treat_note"], f"Working faces {tol['finish_working']}"]
-                              + ([f"{len(bpil)} pilot(s) pass through the punch"] if bpil else [])))
+                              + ([f"{len(bpil)} pilot(s) pass through the punch"] if bpil else [])
+                              + ([f"Leads the wiping punch: {ext:.1f} mm longer (cut-off and form)"] if ext else [])))
     if pilots:
         lead = rules("pilot_lead_t_factor") * t
         pl_len = plen + lead
@@ -707,7 +734,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
     if forms:
         k = {"rules": rules, "t": t, "fp": fp, "flanges": station_plan.flanges(fp), "web": station_plan.web(fp), "DL": DL, "DW": DW,
              "SL": SL, "SW": SW, "DH": DH, "back_h": back_h, "shoe_h": shoe_h, "z_die": z_die, "die_top": die_top, "z_pback": z_pback, "edge": edge,
-             "z_str_top": z_str + strip_h, "ox": ox, "oy": oy, "dp": dp, "bp": bp, "bshoe": bshoe, "st": st, "hp": hp, "lines": lines, "die_mat": die_mat}
+             "z_str_top": z_str + strip_h, "ox": ox, "oy": oy, "keep_out": keep_out, "dp": dp, "bp": bp, "bshoe": bshoe, "st": st, "hp": hp, "lines": lines, "die_mat": die_mat}
         for x_st, ids, no in forms:
             fc, fn = _wipe_station(k, x_st, ids, [x for x in xs if x > x_st + 1e-6], no)
             comps += fc

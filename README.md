@@ -2501,8 +2501,24 @@ and 15 false holes, and the bend groups gave one bending die per rib wall. Fixed
 
 Synthetic 0.5 mm panel 200 × 150, 3 ribs, 4 flanges with open corners, 4 holes: stage dies 19 → 5 (blank, pierce, rib forming,
 2 bending dies), tool ₹32.5 lakh → ₹8.67 lakh; progressive 21 → 7 stations, ₹53.4 lakh → ₹9.23 lakh (EXAMPLE rates).
-A part without ribs or formed holes is unchanged. Open point: a progressive die for a panel flanged on all four sides
-still shows a notch-punch overlap and a 0 mm carrier tab in its review (also without ribs).
+A part without ribs or formed holes is unchanged. The open point on panels flanged on all four sides is fixed in stage 77c.
+
+## Progressive die for parts flanged on both strip sides (stage 77c)
+
+A panel flanged on all four sides has a flat web that reaches neither strip edge. Thin slivers along the web edges made it
+look full, so the carrier went on one edge, the carrier tab came out 0 mm wide (the notch ring split into 2 overlapping
+punches) and the carrier-side flange was wiped down in a middle station on top of the carrier pilots (clash). Fixed as a
+rule for every such part, saved and new:
+
+| Rule | What it does |
+|---|---|
+| Web edge | `station_plan.carrier_side` opens the web by 0.25 mm first, so edge slivers do not count as web |
+| Tab on the flange tip | the part hangs on a tab at the free edge of its carrier-side flange (tab width = Design rules `tab_w_min_mm`, `tab_w_t_factor`) |
+| Cut-off and form | that flange is formed at the last station after the tab is cut: the cut-off punch is longer (flange lift + t + 1.5 mm) so it leads, the wiping punch is relieved round it (punch head + stripper gap), no pilot at that station |
+| Stage dies | unchanged: the bend groups of the stage dies stay one die per flange direction |
+
+Synthetic 0.5 mm panel 200 × 150, 4 flanges, 4 holes (with and without ribs): progressive review now 7 of 7 checks ok (the "No parts clash" check failed before),
+no clashes, carrier tab 0 → 4 mm. Station count and tool cost (₹) unchanged - only the order of the bends changes.
 
 ## User guide
 

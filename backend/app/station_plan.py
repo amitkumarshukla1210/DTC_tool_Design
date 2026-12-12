@@ -107,6 +107,9 @@ def bend_groups(fp: dict, fl: list[dict] | None = None) -> list[list[int]]:
 def carrier_side(fp: dict, w: Polygon | None = None) -> int:
     """−1: carrier along the low-y edge of the part, +1: high-y edge, 0: the web reaches neither edge (centre carrier)."""
     w = web(fp) if w is None else w
+    # slivers left along the edges by the flange cut (outline minus flanges) are not web: opened by 0.25 mm first
+    w2 = w.buffer(-0.25).buffer(0.25)
+    w = w2 if not w2.is_empty else w
     y0, y1 = _poly(fp["outline"]).bounds[1], _poly(fp["outline"]).bounds[3]
     lo, hi = w.bounds[1] <= y0 + 0.5, w.bounds[3] >= y1 - 0.5
     return -1 if lo else (1 if hi else 0)
@@ -118,6 +121,14 @@ def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict
     fl = flanges(fp) if "bend" in ops else []
     groups = bend_groups(fp, fl) if fl else []
     formed = bool(groups) or ("draw" in ops) or bool(ops & {"form", "flange", "emboss"})
+    side = carrier_side(fp, web(fp, fl)) if formed else -1
+    # stage 77c: a part flanged on both strip sides (the flat web reaches neither strip edge: a panel flanged all round)
+    # hangs on a tab at the free edge of its carrier-side flange (lower edge). That flange cannot be wiped down while
+    # the tab holds it, so it is formed at the last station, after the tab is cut ("cut-off and form").
+    last_bends, prog = [], groups                   # groups stay the bend groups of the stage dies (one die per group)
+    if side == 0 and groups:
+        last_bends = [f["i"] for f in fl if f["orient"] == "x" and f["side"] < 0]
+        prog = [g2 for g2 in ([i for i in g if i not in last_bends] for g in groups) if g2]
     st = [{"ops": ["pierce", "pilot_holes"], "name": "Pierce" + (" holes + pilot holes" if fp.get("holes") else " pilot holes")}]
     if formed:
         st.append({"ops": ["notch"], "name": "Notch: scrap cut, part on a tab to the carrier"})
@@ -125,18 +136,23 @@ def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict
     # stage 77b: ribs / beads / embosses are stretch-formed while the sheet is still flat, before any flange is bent
     for extra in sorted(ops & {"form", "emboss"}):
         st.append({"ops": [extra], "name": "Form ribs / beads (punch + pad)" if extra == "form" else extra.title()})
-    for k, g in enumerate(groups, start=1):
+    for k, g in enumerate(prog, start=1):
         st.append({"ops": ["bend"], "bends": g, "name": f"Form bend{'s' if len(g) > 1 else ''} {', '.join(str(i + 1) for i in g)} (wipe + pad)"})
     if "draw" in ops:
         for k in range(max(int(draws), 1)):
             st.append({"ops": ["draw"], "name": "Draw" if k == 0 else f"Redraw {k}"})
     for extra in sorted(ops & {"flange"}):
         st.append({"ops": [extra], "name": extra.title()})
-    st.append({"ops": ["cutoff"] if formed else ["blank"], "name": "Cut-off: tab cut, part drops" if formed else "Blank through: part drops"})
-    for n, s in enumerate(st, start=1):
-        s["no"] = n
+    if last_bends:
+        st.append({"ops": ["cutoff", "bend"], "bends": last_bends,
+                   "name": f"Cut-off and form bend{'s' if len(last_bends) > 1 else ''} {', '.join(str(i + 1) for i in last_bends)}: "
+                           "tab cut, then the carrier-side flange wiped (part drops)"})
+    else:
+        st.append({"ops": ["cutoff"] if formed else ["blank"], "name": "Cut-off: tab cut, part drops" if formed else "Blank through: part drops"})
+    for n, s_ in enumerate(st, start=1):
+        s_["no"] = n
     return {"stations": st, "count": len(st), "groups": groups, "formed": formed,
-            "carrier_side": carrier_side(fp, web(fp, fl)) if formed else -1}
+            "carrier_side": side, "flange_tab": bool(last_bends), "last_bends": last_bends}
 
 
 def stage_dies(ops: list[str], groups: list[list[int]]) -> list[dict]:
