@@ -27,7 +27,12 @@ def _drawn_bottom_holes(shape, l: float, w: float) -> list:
         faces = [f for f in shape.Faces() if f.geomType() == "PLANE" and abs(f.normalAt().z) > 0.99 and f.innerWires()]
         if not faces:
             return []
-        bb = shape.BoundingBox(optimal=False)        # the exact box takes seconds on a curved part; only its centre is used
+        from cadquery.occ_impl.geom import BoundBox
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        box = Bnd_Box()                               # the exact box takes seconds on a curved part; only its centre is used
+        BRepBndLib.Add_s(shape.wrapped, box, False)
+        bb = BoundBox(box)
         f = max(faces, key=lambda x: x.Area())
         swap = (bb.xlen >= bb.ylen) != (l >= w)
         out = []
