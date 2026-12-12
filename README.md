@@ -2431,6 +2431,24 @@ the part with the outside, so the punch could not be separated from the die.
 | Part really open on one side | drawing die designed as a forming die, trim die as a cutting die from the flat pattern, with a note - no error |
 | Tool cost (₹) | unchanged - the cost already counted the holes from the part features (test filter tray: ₹7.96 L for 4 dies) |
 
+## Faster part page and tool design (stage 76b)
+
+After the 76a update the part page of a drawn part (OM00123, 0.5 mm filter panel 389 × 287 mm with 39 pressed ribs and
+6 holes) took 40–75 s to settle and its tool design about 3 minutes.
+
+| Step (OM00123) | Before | Now |
+|---|---|---|
+| Part data (opens with the page) | 6.1 s | 1.0 s (2.3 s first time after a restart) |
+| Whole part page, tabs Input / Tool design / Tool cost | 42–77 s | 4.5–6.6 s |
+| Tool design (4 dies) | 77 s alone, ~170 s with the page open | 25 s |
+
+- The 3D file is read once and kept in memory (last 4 files) until it changes; sheet analyses are kept with it.
+- The holes of a drawn part's bottom no longer need the exact bounding box (2.9 s each time on a curved part).
+- Drawing die: holes closed first, punch / die split once; the trim die reuses "no punch region" from the drawing die.
+- Press direction = square to the part's largest flat face (OM00123 is modelled 14 mm deep along Y).
+- Only holes through the sheet are closed; the rounded edge of a pressed rib or bead is not a hole.
+- Tool cost (₹) unchanged.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

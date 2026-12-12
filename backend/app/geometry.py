@@ -7,6 +7,9 @@ that is the usual costing unit.
 
 from __future__ import annotations
 
+import collections
+import os
+import threading
 from dataclasses import dataclass, asdict
 
 import cadquery as cq
@@ -72,8 +75,62 @@ def solidify(shape):
     return solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids)
 
 
+_STEP_CACHE: "collections.OrderedDict" = collections.OrderedDict()
+_STEP_CACHE_LOCK = threading.Lock()
+_STEP_CACHE_SIZE = 4
+
+
 def load_step(path: str) -> cq.Shape:
-    """Read a STEP file and return a single shape holding all its solids."""
+    """Read a STEP file and return a single shape holding all its solids. The last few files are kept in memory (keyed by
+    path, size and time of change), so one page that asks for the part several times reads its 3D file once. Shapes are
+    never changed in place (every move / cut makes a new shape), so sharing them is safe."""
+    try:
+        st = os.stat(path)
+        key = (os.path.realpath(path), st.st_size, st.st_mtime_ns)
+    except OSError:
+        key = None
+    if key:
+        with _STEP_CACHE_LOCK:
+            hit = _STEP_CACHE.get(key)
+            if hit is not None:
+                _STEP_CACHE.move_to_end(key)
+                return hit
+    shape = _read_step(path)
+    if key:
+        with _STEP_CACHE_LOCK:
+            _STEP_CACHE[key] = shape
+            while len(_STEP_CACHE) > _STEP_CACHE_SIZE:
+                _STEP_CACHE.popitem(last=False)
+    return shape
+
+
+_SHAPE_MEMO: "collections.OrderedDict" = collections.OrderedDict()
+
+
+def _shape_memo(fn):
+    """Remember a shape analysis for the shapes load_step keeps (same object = same file), so a page does it once.
+    The shape is held with its result, so its id cannot be reused while the entry lives; results are copied out."""
+    import copy
+    import functools
+
+    @functools.wraps(fn)
+    def wrap(shape, *args):
+        key = (fn.__name__, id(shape), args)
+        with _STEP_CACHE_LOCK:
+            hit = _SHAPE_MEMO.get(key)
+            if hit is not None and hit[0] is shape:
+                _SHAPE_MEMO.move_to_end(key)
+                return copy.deepcopy(hit[1])
+        res = fn(shape, *args)
+        with _STEP_CACHE_LOCK:
+            _SHAPE_MEMO[key] = (shape, res)
+            while len(_SHAPE_MEMO) > 8 * _STEP_CACHE_SIZE:
+                _SHAPE_MEMO.popitem(last=False)
+        return copy.deepcopy(res)
+    return wrap
+
+
+def _read_step(path: str) -> cq.Shape:
     wp = cq.importers.importStep(path)
     solids = [s for obj in wp.vals() for s in solidify(obj).Solids()]
     if not solids:
@@ -405,12 +462,14 @@ def developed_blank(shape: cq.Shape, volume_mm3: float, bbox_mm: dict, thickness
 DOUBLY_CURVED = ("TORUS", "SPHERE", "BSPLINE", "BEZIER", "REVOLUTION", "OFFSET", "OTHER")
 
 
+@_shape_memo
 def drawn_share(shape: cq.Shape) -> float:
     """Share of the surface that is curved both ways (torus, sphere, free-form): corners of a drawn part."""
     total = sum(f.Area() for f in shape.Faces()) or 1.0
     return sum(f.Area() for f in shape.Faces() if f.geomType() in DOUBLY_CURVED) / total
 
 
+@_shape_memo
 def sheet_features(shape: cq.Shape, thickness: float) -> dict:
     """Holes and bend radii of a sheet-metal part.
 

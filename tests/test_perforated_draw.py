@@ -62,3 +62,35 @@ def test_perforated_drawn_part_gets_its_stage_dies(tmp_path, monkeypatch):
     tools = {x["name"].split(": ")[1]: x for x in r.json()["tools"]}
     assert "designed as a forming die" in tools["Drawing"]["notes"][0]
     assert "cutting die from the flat pattern" in tools["Trimming"]["notes"][0]
+
+
+def test_press_direction_follows_the_part(tmp_path):
+    """A part modelled with its depth along Y (OM00123: a 389 x 287 panel with flanges, 14 mm deep along Y) is drawn along Y;
+    a tray with its bottom on XY along Z."""
+    _, shape = _filter_tray(tmp_path)
+    assert tool_design.draw_axis(shape) == "z"
+    turned = shape.rotate((0, 0, 0), (1, 0, 0), 90)
+    assert tool_design.draw_axis(turned) == "y"
+    assert tool_design.close_pierced_holes(turned, 0.5)[1] == 160
+
+
+def test_embossed_rib_is_not_a_hole(tmp_path):
+    """The rounded edge of a rib pressed into the panel bounds an opening of the flat face but is not a hole: it is kept."""
+    t = 0.5
+    panel = cq.Workplane("XY").box(120, 80, t)
+    rib = (cq.Workplane("XY").box(60, 10, 3).edges("|X").fillet(1.4).translate((0, 0, 1.5 + t / 2))
+           .faces("<Z").shell(-t))
+    part = panel.union(rib).cut(cq.Workplane("XY").pushPoints([(-45, 0), (45, 0)]).circle(3).extrude(5, both=True)).val()
+    filled, n = tool_design.close_pierced_holes(part, t)
+    assert n == 2                                     # the two Ø6 holes, not the rib
+
+
+def test_step_file_is_read_once_until_it_changes(tmp_path):
+    from backend.app import geometry
+    path, _ = _filter_tray(tmp_path)
+    a = geometry.load_step(str(path))
+    assert geometry.load_step(str(path)) is a          # kept in memory
+    assert geometry.drawn_share(a) == geometry.drawn_share(a)
+    cq.exporters.export(cq.Workplane("XY").box(10, 10, 1), str(path))
+    b = geometry.load_step(str(path))                  # changed file: read again
+    assert b is not a and abs(b.Volume() - 100) < 1e-6

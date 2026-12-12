@@ -909,6 +909,49 @@ def _outline_at(solid, z: float):
     return [list(c) for c in u.exterior.coords]
 
 
+def _hole_walls(f, w, m, t: float):
+    """The wall faces of an opening w of face f when it is a hole through the sheet, else None. The wall is followed face by
+    face (a hole wall may be split into several faces) until it meets a flat face parallel to f one sheet thickness away
+    (the other skin). The rounded edge of an embossed rib or bead leads to the top of the rib, not the other skin."""
+    n, o = f.normalAt(), f.Center()
+    wire_edges = w.Edges()
+    walls = []
+    for e in wire_edges:
+        for g in m.FindFromKey(e.wrapped):
+            if not g.IsSame(f.wrapped) and not any(g.IsSame(x) for x in walls):
+                walls.append(g)
+    todo, skin = list(walls), 0
+    while todo:
+        g = todo.pop()
+        for e in cq.Face(g).Edges():
+            if any(e.wrapped.IsSame(x.wrapped) for x in wire_edges):
+                continue
+            for h in m.FindFromKey(e.wrapped):
+                if h.IsSame(f.wrapped) or any(h.IsSame(x) for x in walls):
+                    continue
+                hf = cq.Face(h)
+                if hf.geomType() == "PLANE" and abs(hf.normalAt().dot(n)) > 0.99:
+                    if not 0.5 * t <= abs((hf.Center() - o).dot(n)) <= 1.5 * t:
+                        return None             # a flat face at another height: top of a rib, not the other skin
+                    skin += 1
+                    continue
+                walls.append(h)                # wall continues (split wall face)
+                todo.append(h)
+                if len(walls) > 12:
+                    return None
+    return walls if skin else None
+
+
+def draw_axis(shape) -> str:
+    """Press direction of a drawn part: square to its largest flat face (the bottom of a tray, the panel of a filter)."""
+    faces = [f for f in shape.Faces() if f.geomType() == "PLANE"]
+    if not faces:
+        return "z"
+    v = max(faces, key=lambda f: f.Area()).normalAt()
+    a = max((abs(v.x), "x"), (abs(v.y), "y"), (abs(v.z), "z"))
+    return a[1] if a[0] > 0.99 else "z"
+
+
 def close_pierced_holes(shape, t: float):
     """(shape with its pierced holes closed, number closed). A perforated drawn part (filter, grille) links inside and outside
     through its holes, so the punch region could not be found; the holes are made by the piercing die anyway. A hole is an
@@ -931,13 +974,8 @@ def close_pierced_holes(shape, t: float):
     for f in s.Faces():
         keep, holes = [], []
         for w in f.innerWires():
-            walls = []
-            for e in w.Edges():
-                for g in m.FindFromKey(e.wrapped):
-                    if not g.IsSame(f.wrapped) and not any(g.IsSame(x) for x in walls):
-                        walls.append(g)
-            area = sum(cq.Face(g).Area() for g in walls)
-            if walls and area <= w.Length() * 2 * t:
+            walls = _hole_walls(f, w, m, t)
+            if walls and sum(cq.Face(g).Area() for g in walls) <= w.Length() * 2 * t:
                 holes.append(walls)
             else:
                 keep.append(w)
@@ -982,12 +1020,9 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
     shoe_h = float(base.get("clamp_plates_mm") or rules("die_plate_min_mm"))
     DL, DW = float(die["die_plate"]["die_l"]), float(die["die_plate"]["die_w"])
     back = rules("draw_die_backing_mm", 60)
-    sp = split_core_cavity(shape, "z", 0.0, DL, DW, back)
-    closed = 0
-    if sp["enclosed"] is None:              # perforated part: close the pierced holes and split again
-        filled, closed = close_pierced_holes(shape, t)
-        if closed:
-            sp = split_core_cavity(filled, "z", 0.0, DL, DW, back)
+    axis = draw_axis(shape)
+    filled, closed = close_pierced_holes(shape, t)    # perforated part: holes link inside and outside (piercing die makes them)
+    sp = split_core_cavity(filled if closed else shape, axis, 0.0, DL, DW, back)   # the split is the slow step: done once
     s, bb, pl, cavity, ha = sp["part"], sp["bb"], sp["pl"], sp["cavity"], sp["ha"]
     notes = list(sp["notes"])
     if closed and sp["enclosed"] is not None:

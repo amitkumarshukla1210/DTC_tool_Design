@@ -24,10 +24,10 @@ def _drawn_bottom_holes(shape, l: float, w: float) -> list:
     the bottom is hardly stretched, so the piercing die and its cost see them (a perforated filter, a grille)."""
     try:
         from .unfold import _wire_pts
-        bb = shape.BoundingBox()
         faces = [f for f in shape.Faces() if f.geomType() == "PLANE" and abs(f.normalAt().z) > 0.99 and f.innerWires()]
         if not faces:
             return []
+        bb = shape.BoundingBox(optimal=False)        # the exact box takes seconds on a curved part; only its centre is used
         f = max(faces, key=lambda x: x.Area())
         swap = (bb.xlen >= bb.ylen) != (l >= w)
         out = []
