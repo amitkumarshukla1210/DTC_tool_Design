@@ -19,21 +19,42 @@ from shapely.ops import polygonize, unary_union
 from . import formula, master_data, mould_db
 
 
-def _drawn_bottom_holes(shape, l: float, w: float) -> list:
-    """Holes of a drawn part's flat bottom (the largest face square to Z with holes), placed on the blank about its centre:
-    the bottom is hardly stretched, so the piercing die and its cost see them (a perforated filter, a grille)."""
+def _drawn_bottom_holes(shape, l: float, w: float, t: float) -> list:
+    """Holes of a drawn part's flat bottom placed on the blank about its centre, so the piercing die and its cost see them
+    (a perforated filter, a grille, a panel with flanges). The bottom is the largest flat face square to the press direction
+    (tool_design.draw_axis: the part may be modelled with its depth along X, Y or Z); only holes through the sheet count
+    (rule: Parameters hole_*), so pressed ribs and beads in the bottom are not pierced."""
     try:
+        from cadquery.occ_impl.geom import BoundBox
+        from OCP.Bnd import Bnd_Box
+        from OCP.BRepBndLib import BRepBndLib
+        from .tool_design import draw_axis, edge_face_map, through_holes
         from .unfold import _wire_pts
-        bb = shape.BoundingBox()
-        faces = [f for f in shape.Faces() if f.geomType() == "PLANE" and abs(f.normalAt().z) > 0.99 and f.innerWires()]
+        axis = draw_axis(shape)
+        k = "xyz".index(axis)
+        u, v = [i for i in range(3) if i != k]                 # the two directions of the bottom
+        faces = [f for f in shape.Faces() if f.geomType() == "PLANE" and abs(f.normalAt().toTuple()[k]) > 0.99 and f.innerWires()]
         if not faces:
             return []
         f = max(faces, key=lambda x: x.Area())
-        swap = (bb.xlen >= bb.ylen) != (l >= w)
+        found = through_holes(f, edge_face_map(shape), t, formed=True)
+        if not found:
+            return []
+        box = Bnd_Box()                               # the exact box takes seconds on a curved part; only its centre is used
+        BRepBndLib.Add_s(shape.wrapped, box, False)
+        bb = BoundBox(box)
+        c = bb.center.toTuple()
+        ext = (bb.xlen, bb.ylen, bb.zlen)
+        swap = (ext[u] >= ext[v]) != (l >= w)
         out = []
-        for wi in f.innerWires():
-            pts = [((p[1] - bb.center.y, p[0] - bb.center.x) if swap else (p[0] - bb.center.x, p[1] - bb.center.y))
-                   for p in _wire_pts(wi)]
+        for wi, _, pre in found:
+            if pre:                          # formed hole: pierced at its smallest diameter, then formed
+                ctr, dia = pre[0].toTuple(), pre[1]
+                ring = [tuple(ctr[i] + (dia / 2 * math.cos(a) if i == u else dia / 2 * math.sin(a) if i == v else 0)
+                              for i in range(3)) for a in [2 * math.pi * q / 32 for q in range(33)]]
+            else:
+                ring = _wire_pts(wi)
+            pts = [((p[v] - c[v], p[u] - c[u]) if swap else (p[u] - c[u], p[v] - c[v])) for p in ring]
             if len(pts) >= 3:
                 h = [[round(x + l / 2, 3), round(y + w / 2, 3)] for x, y in pts]
                 if all(0 < x < l and 0 < y < w for x, y in h):
@@ -87,7 +108,7 @@ def flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
             pass
     l, w = blank["length"], blank["width"]
     if drawn:
-        holes = _drawn_bottom_holes(shape, l, w)
+        holes = _drawn_bottom_holes(shape, l, w, thickness)
         return {"method": f"drawn part: {blank.get('method') or 'developed blank'} (blank before drawing; trimmed after)"
                           + (f"; {len(holes)} holes of the flat bottom placed on the blank" if holes else ""),
                 "outline": [[0, 0], [l, 0], [l, w], [0, w], [0, 0]], "holes": holes, "length_mm": l, "width_mm": w,

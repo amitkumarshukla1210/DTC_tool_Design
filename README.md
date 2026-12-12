@@ -2431,6 +2431,40 @@ the part with the outside, so the punch could not be separated from the die.
 | Part really open on one side | drawing die designed as a forming die, trim die as a cutting die from the flat pattern, with a note - no error |
 | Tool cost (₹) | unchanged - the cost already counted the holes from the part features (test filter tray: ₹7.96 L for 4 dies) |
 
+## Faster part page and tool design (stage 76b)
+
+After the 76a update the part page of a drawn part (OM00123, 0.5 mm filter panel 389 × 287 mm with 39 pressed ribs and
+6 holes) took 40–75 s to settle and its tool design about 3 minutes.
+
+| Step (OM00123) | Before | Now |
+|---|---|---|
+| Part data (opens with the page) | 6.1 s | 1.0 s (2.3 s first time after a restart) |
+| Whole part page, tabs Input / Tool design / Tool cost | 42–77 s | 4.5–6.6 s |
+| Tool design (4 dies) | 77 s alone, ~170 s with the page open | 25 s |
+
+- The 3D file is read once and kept in memory (last 4 files) until it changes; sheet analyses are kept with it.
+- The holes of a drawn part's bottom no longer need the exact bounding box (2.9 s each time on a curved part).
+- Drawing die: holes closed first, punch / die split once; the trim die reuses "no punch region" from the drawing die.
+- Press direction = square to the part's largest flat face (OM00123 is modelled 14 mm deep along Y).
+- Only holes through the sheet are closed; the rounded edge of a pressed rib or bead is not a hole.
+- Tool cost (₹) unchanged.
+
+## Holes and open corners by rule, for every part (stage 76c)
+
+Fixed as rules that work for any new part of the same kind, not only OM00123.
+
+| Rule | What it does | OM00123 |
+|---|---|---|
+| Press direction | square to the largest flat face (model may be along X, Y or Z) | Y |
+| Hole through the sheet | wall reaches the other skin `hole_skin_min_t_factor`–`hole_skin_max_t_factor` × t away, wall area ≤ length × `hole_wall_area_t_factor` × t | 2 × Ø6.5 |
+| Pressed rib / bead | wall leads to a face at another height: not a hole, never pierced | 39 ribs skipped |
+| Formed hole (countersunk / extruded) | wall deeper, but ≤ `hole_form_depth_t_factor` × t: pierced at its smallest diameter, then formed | 4 × Ø5.0 (Ø8.45 at top) |
+| Open-corner / flanged panel | forming punch = inside of the part within its outline seen along the press; trim die = cutting die | Die 3 has a draw punch |
+
+New Parameters (sheet_metal, EXAMPLE): `hole_skin_min_t_factor` 0.5, `hole_skin_max_t_factor` 1.5, `hole_wall_area_t_factor` 2,
+`hole_form_depth_t_factor` 6. Piercing die of OM00123: 6 punches (before: 0); tool design 30 s. Tool cost (₹) unchanged
+(the cost counts holes from the part features).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

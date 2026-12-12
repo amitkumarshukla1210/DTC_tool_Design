@@ -909,11 +909,120 @@ def _outline_at(solid, z: float):
     return [list(c) for c in u.exterior.coords]
 
 
+# stage 76c: what counts as a hole through the sheet (Master data -> Parameters, sheet_metal; EXAMPLE values)
+HOLE_PARAMETERS = {
+    "hole_skin_min_t_factor": (0.5, "x t", "Hole through the sheet: the other skin is at least this x t away (smaller = same face)"),
+    "hole_skin_max_t_factor": (1.5, "x t", "Hole through the sheet: the other skin is at most this x t away (more = top of a pressed rib / bead, not a hole)"),
+    "hole_wall_area_t_factor": (2.0, "x t", "Hole through the sheet: wall area at most opening length x this x t (a deeper wall is a formed hole, a flange or the open side of the part)"),
+    "hole_form_depth_t_factor": (6.0, "x t", "Formed hole (countersunk / extruded / dimpled): wall at most this x t deep; pierced at its smallest diameter, then formed"),
+}
+
+
+def hole_rule(name: str) -> float:
+    from . import master_data
+    v = master_data.parameters("sheet_metal").get(name)
+    return float(v) if isinstance(v, (int, float)) else HOLE_PARAMETERS[name][0]
+
+
+def seed_hole_rules() -> int:
+    """Add the hole-rule Parameters that are missing (existing rows are never changed)."""
+    from . import master_data
+    sheets = master_data.tables()
+    have = {(r["part_type"], r["parameter"]) for r in sheets["Parameters"]}
+    n = 0
+    for k, (v, u, desc) in HOLE_PARAMETERS.items():
+        if ("sheet_metal", k) not in have:
+            sheets["Parameters"].append({"part_type": "sheet_metal", "parameter": k, "value": v, "unit": u, "description": desc + " (EXAMPLE)"})
+            n += 1
+    if n:
+        master_data.write(sheets)
+    return n
+
+
+def through_holes(f, m, t: float, formed: bool = False) -> list:
+    """[(inner wire, wall faces)] of face f that are holes through the sheet (rule: Parameters hole_*). formed=True: also the
+    formed holes (countersunk / extruded / dimpled: wall deeper than a plain hole but at most hole_form_depth_t_factor x t)
+    as (inner wire, wall faces, (centre, smallest diameter)) - the piercing die pierces the smallest diameter."""
+    out = []
+    wires = f.innerWires()
+    if not wires:
+        return out
+    lim = hole_rule("hole_wall_area_t_factor")
+    lo, hi = hole_rule("hole_skin_min_t_factor") * t, hole_rule("hole_skin_max_t_factor") * t
+    deep = hole_rule("hole_form_depth_t_factor") * t
+    n, o = f.normalAt(), f.Center()
+    for w in wires:
+        walls = _hole_walls(f, w, m, lo, hi)
+        if not walls:
+            continue
+        if sum(cq.Face(g).Area() for g in walls) <= w.Length() * lim * t:
+            out.append((w, walls) if not formed else (w, walls, None))
+        elif formed:
+            circles = [e for g in walls for e in cq.Face(g).Edges()          # circles round the hole axis (not the
+                       if e.geomType() == "CIRCLE" and abs(e.normal().dot(n)) > 0.99]   # small radii of the rounded edge)
+            depth = max((abs((e.Center() - o).dot(n)) for e in circles), default=0.0)
+            if circles and depth <= deep:
+                e = min(circles, key=lambda x: x.radius())
+                out.append((w, walls, (e.arcCenter(), 2 * e.radius())))
+    return out
+
+
+def edge_face_map(shape):
+    from OCP.TopAbs import TopAbs_EDGE, TopAbs_FACE
+    from OCP.TopExp import TopExp
+    from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
+    m = TopTools_IndexedDataMapOfShapeListOfShape()
+    TopExp.MapShapesAndAncestors_s(shape.wrapped, TopAbs_EDGE, TopAbs_FACE, m)
+    return m
+
+
+def _hole_walls(f, w, m, lo: float, hi: float):
+    """The wall faces of an opening w of face f when it is a hole through the sheet, else None. The wall is followed face by
+    face (a hole wall may be split into several faces) until it meets a flat face parallel to f one sheet thickness away
+    (the other skin). The rounded edge of an embossed rib or bead leads to the top of the rib, not the other skin."""
+    n, o = f.normalAt(), f.Center()
+    wire_edges = w.Edges()
+    walls = []
+    for e in wire_edges:
+        for g in m.FindFromKey(e.wrapped):
+            if not g.IsSame(f.wrapped) and not any(g.IsSame(x) for x in walls):
+                walls.append(g)
+    todo, skin = list(walls), 0
+    while todo:
+        g = todo.pop()
+        for e in cq.Face(g).Edges():
+            if any(e.wrapped.IsSame(x.wrapped) for x in wire_edges):
+                continue
+            for h in m.FindFromKey(e.wrapped):
+                if h.IsSame(f.wrapped) or any(h.IsSame(x) for x in walls):
+                    continue
+                hf = cq.Face(h)
+                if hf.geomType() == "PLANE" and abs(hf.normalAt().dot(n)) > 0.99:
+                    if not lo <= abs((hf.Center() - o).dot(n)) <= hi:
+                        return None             # a flat face at another height: top of a rib, not the other skin
+                    skin += 1
+                    continue
+                walls.append(h)                # wall continues (split wall face)
+                todo.append(h)
+                if len(walls) > 12:
+                    return None
+    return walls if skin else None
+
+
+def draw_axis(shape) -> str:
+    """Press direction of a drawn part: square to its largest flat face (the bottom of a tray, the panel of a filter)."""
+    faces = [f for f in shape.Faces() if f.geomType() == "PLANE"]
+    if not faces:
+        return "z"
+    v = max(faces, key=lambda f: f.Area()).normalAt()
+    a = max((abs(v.x), "x"), (abs(v.y), "y"), (abs(v.z), "z"))
+    return a[1] if a[0] > 0.99 else "z"
+
+
 def close_pierced_holes(shape, t: float):
     """(shape with its pierced holes closed, number closed). A perforated drawn part (filter, grille) links inside and outside
-    through its holes, so the punch region could not be found; the holes are made by the piercing die anyway. A hole is an
-    inner opening of a face whose wall is no deeper than the sheet (wall area <= opening length x 2 t), so the open side of
-    a cup or tray (walls as deep as the part) is never closed."""
+    through its holes, so the punch region could not be found; the holes are made by the piercing die anyway. Only holes
+    through the sheet are closed (through_holes: Parameters hole_*), so the open side of a cup or tray and pressed ribs stay."""
     from OCP.BRep import BRep_Tool
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
     from OCP.BRepTools import BRepTools, BRepTools_ReShape
@@ -929,18 +1038,9 @@ def close_pierced_holes(shape, t: float):
     TopExp.MapShapesAndAncestors_s(s.wrapped, TopAbs_EDGE, TopAbs_FACE, m)
     rs, n, gone = BRepTools_ReShape(), 0, []
     for f in s.Faces():
-        keep, holes = [], []
-        for w in f.innerWires():
-            walls = []
-            for e in w.Edges():
-                for g in m.FindFromKey(e.wrapped):
-                    if not g.IsSame(f.wrapped) and not any(g.IsSame(x) for x in walls):
-                        walls.append(g)
-            area = sum(cq.Face(g).Area() for g in walls)
-            if walls and area <= w.Length() * 2 * t:
-                holes.append(walls)
-            else:
-                keep.append(w)
+        found = through_holes(f, m, t)
+        holes = [walls for _, walls in found]
+        keep = [w for w in f.innerWires() if not any(w.wrapped.IsSame(x.wrapped) for x, _ in found)]
         if not holes:
             continue
         fo = TopoDS.Face_s(f.wrapped.Oriented(TopAbs_FORWARD))
@@ -968,6 +1068,26 @@ def close_pierced_holes(shape, t: float):
     return shape, 0
 
 
+def _outline_punch(s, bb, pl: float, t: float):
+    """Forming punch of a part that is open at its corners or sides (a panel with flanges, an open-corner tray): the space
+    inside the part's outline seen along the press (convex hull of its corners), from the parting plane up to the part,
+    less the part. None when there is no such space."""
+    from shapely.geometry import MultiPoint
+    pts = [(v.X, v.Y) for v in s.Vertices()]
+    if len(pts) < 3:
+        return None
+    hull = MultiPoint(pts).convex_hull.buffer(-0.25 * t, join_style=2)   # edge inside the flange metal (no shared faces)
+    if hull.geom_type != "Polygon" or hull.area < 1:
+        return None
+    ring = [tuple(c) for c in list(hull.exterior.coords)[:-1]]
+    z0 = pl + 0.25 * t                             # no face shared with the flange ends or the panel (the cut fails on those)
+    prism = cq.Workplane("XY").workplane(offset=z0).polyline(ring).close().extrude(bb.zmax - 0.25 * t - z0).val()
+    pieces = sorted(prism.cut(s).Solids(), key=lambda x: -x.Volume())
+    if not pieces or pieces[0].Volume() < 0.05 * prism.Volume():
+        return None
+    return pieces[0]
+
+
 def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: bool = False) -> dict:
     """Drawing die: punch (inside of the part) on the bottom shoe, blank holder round it on cushion pins, die (outside of
     the part) on the top shoe, guide pillars and bushes. Closed position.
@@ -982,14 +1102,17 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
     shoe_h = float(base.get("clamp_plates_mm") or rules("die_plate_min_mm"))
     DL, DW = float(die["die_plate"]["die_l"]), float(die["die_plate"]["die_w"])
     back = rules("draw_die_backing_mm", 60)
-    sp = split_core_cavity(shape, "z", 0.0, DL, DW, back)
-    closed = 0
-    if sp["enclosed"] is None:              # perforated part: close the pierced holes and split again
-        filled, closed = close_pierced_holes(shape, t)
-        if closed:
-            sp = split_core_cavity(filled, "z", 0.0, DL, DW, back)
+    axis = draw_axis(shape)
+    filled, closed = close_pierced_holes(shape, t)    # perforated part: holes link inside and outside (piercing die makes them)
+    sp = split_core_cavity(filled if closed else shape, axis, 0.0, DL, DW, back)   # the split is the slow step: done once
     s, bb, pl, cavity, ha = sp["part"], sp["bb"], sp["pl"], sp["cavity"], sp["ha"]
     notes = list(sp["notes"])
+    if sp["enclosed"] is None and not trim:      # open corners / sides: forming punch = inside of the part within its outline
+        sp["enclosed"] = _outline_punch(s, bb, pl, t)
+        if sp["enclosed"] is not None:
+            notes = [n for n in notes if not n.startswith("Core and cavity could not be separated")]
+            notes.append("Open corners: forming die - punch = inside of the part within its outline (seen along the press), "
+                         "die = outside of the part.")
     if closed and sp["enclosed"] is not None:
         notes.append(f"Perforated part: {closed} pierced holes are closed in the punch and die (they link inside and outside); "
                      "they are made by the piercing die.")
@@ -1087,6 +1210,7 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
                f"Closed: shut height {shut:.1f} mm; blank holder on the press cushion ({len(cush)} cushion pins)."]) + [
         f"Press {((die.get('press') or {}).get('machine_id')) or '-'} for {die.get('force_t') or 0:.1f} t."]
     return {"name": die["name"], "key": die["key"], "components": order, "notes": notes, "shut_height": round(shut, 1),
+            **({"open_corners": True} if any(n.startswith("Open corners") for n in notes) else {}),
             "die_set": f"{base.get('series', '')} {base.get('size_code', '')} {SL:.0f} × {SW:.0f}",
             "rules_are_examples": rules.is_example, "punch_len": bb.zlen + hb}
 
