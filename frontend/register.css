@@ -269,3 +269,13 @@ body.rev-old .pp-pane form, body.rev-old .pp-pane .btn-primary { opacity: .55; p
 .rag-red { color: #b91c1c; }
 .rag-amber { color: #b45309; }
 .rag-green { color: #15803d; }
+
+/* stage 77: Design analysis tab */
+#daBox .da-h { margin: 16px 0 6px; font-size: 13.5px; font-weight: 800; color: var(--ink); }
+#daBox .da-feat td:first-child { white-space: nowrap; }
+#daBox details.da-logic { margin: 8px 0; border: 1px solid var(--grey-border); border-radius: 6px; padding: 6px 10px; }
+#daBox details.da-logic summary { cursor: pointer; }
+#daBox code { font-size: 11.5px; white-space: pre-wrap; word-break: break-word; }
+#daBox button.link { background: none; border: 0; padding: 0; color: var(--brand); text-decoration: underline dotted; cursor: pointer; font: inherit; }
+#daBox .da-notes { margin: 8px 0; }
+#daBox .table-wrap { max-height: none; }

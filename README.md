@@ -2465,6 +2465,28 @@ New Parameters (sheet_metal, EXAMPLE): `hole_skin_min_t_factor` 0.5, `hole_skin_
 `hole_form_depth_t_factor` 6. Piercing die of OM00123: 6 punches (before: 0); tool design 30 s. Tool cost (₹) unchanged
 (the cost counts holes from the part features).
 
+## Design analysis tab and Parts filters in two lines (stage 77)
+
+**Part page → Tool & mould parts → Design analysis** (first sub-tab, before Tool design; `GET /api/parts/{id}/design-analysis`,
+PDF `…/design-analysis.pdf`, module `design_analysis.py`, page script `frontend/design-analysis.js`). It explains the design,
+it changes no cost:
+
+| Block | What it shows |
+|---|---|
+| Part from the 3D model | size, volume, weight (volume × density), surface, projected area along the pull direction, wall / sheet thickness |
+| Sheet-metal features | thickness, press direction, developed blank, holes (plain by Ø, formed / countersunk with the Ø pierced), smallest hole against `min_hole_factor` × t, pressed ribs / beads, bends (folds) with angles, bend radius against `min_bend_r_factor` × t, flanges at the part edge, flange corners closed / open, draw depth, box-corner radii, crack check (worst of each kind), operations and press force |
+| Moulding features (plastic, die casting, foundry, EPS, blow) | opening direction (ranked by undercut area), undercut regions → slides / lifters, low-draft / thin / thick areas, holes and pins / bosses by Ø, corner radii |
+| Machined / forging | route, turned size, drilled holes; forging outline along the stroke |
+| How the tool will be designed | every rule with its formula and the value for this part: Sheet rules, Sheet checks, operations and force, Crack rules, hole rules (Parameters), Concept rules, Simulation rules, mould base / die set, tool sizes (Sizing / Design rules), tool parts and quantities (BOM rules), force and machine. Values from the tool cost trace open the trace; rows the same in several dies are shown once with the dies named |
+| Design rules | all Design rules of the part type that the 3D tool design reads |
+
+New Parameters (EXAMPLE, added by `design_analysis.seed()`): sheet_metal `analysis_flange_min_t_factor` 3,
+`analysis_corner_near_mm` 25, `analysis_corner_closed_t_factor` 4; plastic `analysis_round_min_span_deg` 320.
+Assemblies have no Design analysis (their tabs are Joints, Line balancing, Fixtures).
+
+**Parts page:** the filters take two lines: search, project, process, status, sourcing, rev, sort on line 1; target / RM / tool
+₹ from – to, the three tick boxes, Export Excel and + Import parts on line 2 (fits from 1366 px wide).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

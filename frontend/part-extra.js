@@ -18,6 +18,10 @@ window.PartExtra = (function () {
     part = p;
     if (!ps.bom.querySelector("#tbBox")) ps.bom.insertAdjacentHTML("afterbegin", '<div class="card" id="tbBox"><p class="note">Opening the tool BOM…</p></div>');
     if (!ps.files.querySelector("#ofBox")) ps.files.insertAdjacentHTML("afterbegin", '<div class="card" id="ofBox"><p class="note">Opening the outputs…</p></div>');
+    // stage 77: Design analysis (before Tool design) for a part with a 3D file and a tool of its own
+    if (ps.analysis && !ps.analysis.querySelector("#daBox") && window.DesignAnalysis && !p.is_assembly && p.revisions?.[0]?.file_id) {
+      ps.analysis.insertAdjacentHTML("afterbegin", window.DesignAnalysis.block());
+    }
     if (!ps.history.querySelector("#hiBox")) ps.history.insertAdjacentHTML("afterbegin", '<div class="card" id="hiBox"><p class="note">Opening the history…</p></div>');
     const old = ps.bom.querySelector("details.tool-bom-table > summary");
     if (old) old.textContent = "More BOM edits: standard part, my default, + new grade / standard part";
@@ -28,6 +32,7 @@ window.PartExtra = (function () {
     part = p;
     if (k === "bom" && !loaded.bom) { loaded.bom = 1; bom(); }
     if (k === "files" && !loaded.files) { loaded.files = 1; files(); }
+    if (k === "analysis" && !loaded.analysis && document.getElementById("daBox")) { loaded.analysis = 1; window.DesignAnalysis?.load(p); }
     if (k === "history" && !loaded.history) { loaded.history = 1; history(); }
   }
 
