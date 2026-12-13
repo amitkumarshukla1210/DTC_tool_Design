@@ -2525,6 +2525,14 @@ rule for every such part, saved and new:
 Synthetic 0.5 mm panel 200 × 150, 4 flanges, 4 holes (with and without ribs): progressive review now 7 of 7 checks ok (the "No parts clash" check failed before),
 no clashes, carrier tab 0 → 4 mm. Station count and tool cost (₹) unchanged - only the order of the bends changes.
 
+**Faster and correct flattening of formed holes and ribs (stage 77g).** A part with many countersunk / extruded holes kept
+the part page on "Loading the part..." for minutes the first time it was opened after stage 77b: every opening was cut and
+filled with its own 3D boolean on the whole part. Now all openings go in one cut, one fuse and one pierce, and "is the
+opening closed over" is a ray test - 100 formed holes 2 s (was > 5 min), 225 holes 7 s. Two older faults found on the way
+are fixed too: a hole outline whose edges carry a location (moved shapes, STEP assemblies) was widened at twice its
+position, and the widening of an inner (hole) outline shrank it - the flattening was given up and the formed holes stayed
+in the part. Test: a 0.5 mm panel flanged all round with 100 moved countersinks (4 bends, 100 holes pierced at Ø4.0).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
