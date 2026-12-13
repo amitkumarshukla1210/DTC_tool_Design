@@ -828,7 +828,7 @@ document.addEventListener("click", async (e) => {
   const t = e.target;
   if (t.id === "pkStart" && part) {
     t.disabled = true;
-    try { await api(`/api/parts/${part.id}/output-packs`, { method: "POST", body: JSON.stringify({ force: true }) }); }
+    try { await api(`/api/parts/${part.id}/output-packs`, { method: "POST", body: JSON.stringify({ force: false }) }); }
     catch (err) { status($("pkStatus"), err.message, "error"); }
     packLoad();
   } else if (t.classList.contains("pk-stop")) {

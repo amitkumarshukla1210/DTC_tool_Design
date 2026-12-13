@@ -289,6 +289,15 @@ def outputs(part_id: int) -> dict:
     ov = output_pack.overview(part_id)
     latest = ov["packs"][0] if ov["packs"] else None
     done = {it["label"]: it for it in (latest or {}).get("items") or []} if latest else {}
+    # stage 77h: a file made by an earlier pack stays usable while a newer pack waits, runs, failed or was stopped - the
+    # newest DONE file of each item is shown (with its revision), not "waiting"
+    older = {}
+    for pk in ov["packs"][1:] if latest else []:
+        if pk.get("status") not in ("done", "failed", "stopped"):
+            continue
+        for k, it in enumerate(pk.get("items") or []):
+            if it.get("status") == "done" and it["label"] not in older:
+                older[it["label"]] = (pk, k)
     groups = []
     for col in ov["columns"]:
         items = []
@@ -304,8 +313,23 @@ def outputs(part_id: int) -> dict:
             link = f"/api/parts/{part_id}/{x['path']}" if x["kind"] == "get" else None
             pack_file = (f"/api/parts/{part_id}/output-packs/{latest['id']}/items/{it.get('n', list(done).index(x['label']))}"
                          if it and it.get("status") == "done" and latest else None)
+            if not pack_file and x["label"] in older:
+                pk, k = older[x["label"]]
+                pack_file = f"/api/parts/{part_id}/output-packs/{pk['id']}/items/{k}"
+                if latest.get("status") not in ("running", "queued"):
+                    state, reason = "ready", f"from {pk['rev']}"        # the newer pack stopped / failed: the older file stands
+                else:                                                  # the newer pack is on its way: its state and %, the
+                    reason = f"{pk['rev']} file meanwhile"             # older file downloadable meanwhile
+                if ov["out_of_date"]:
+                    reason += " (made before the last change)"
+            raw = (it or {}).get("status")
+            pct = 100 if state == "ready" else ((it or {}).get("pct") or 0) if raw == "running" else 0 if raw == "waiting" else None
             items.append({"label": x["label"], "kind": x["kind"], "link": link, "pack_file": pack_file, "state": state, "reason": reason,
+                          "pct": pct,
                           "tab": {"sim": "sim", "fea": "fea"}.get(x["group"]) if x["kind"] != "get" else None})
         groups.append({"key": col["key"], "label": col["label"], "items": items})
+    every = [it for g in groups for it in g["items"]]
     return {"part_id": part_id, "part_type": ov["part_type"], "groups": groups, "out_of_date": ov["out_of_date"],
+            "files_ready": sum(1 for it in every if it["state"] == "ready"), "files_total": len(every),
+            "files_with_file": sum(1 for it in every if it["pack_file"]),
             "latest": {k: latest.get(k) for k in ("id", "rev", "status", "progress", "zip_name", "created_at")} if latest else None}

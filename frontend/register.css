@@ -283,3 +283,7 @@ body.rev-old .pp-pane form, body.rev-old .pp-pane .btn-primary { opacity: .55; p
 #daBox button.link { background: none; border: 0; padding: 0; color: var(--brand); text-decoration: underline dotted; cursor: pointer; font: inherit; }
 #daBox .da-notes { margin: 8px 0; }
 #daBox .table-wrap { max-height: none; }
+
+/* stage 77i: how far each output of the pack is */
+.of-bar { height: 4px; background: #e3e8ef; border-radius: 2px; margin-top: 4px; overflow: hidden; max-width: 160px; }
+.of-bar span { display: block; height: 100%; background: #1f5fa8; }

@@ -117,14 +117,16 @@ window.PartExtra = (function () {
     const run = o.latest && (o.latest.status === "running" || o.latest.status === "queued");
     box.innerHTML = `<div class="px-head"><h3 class="block-title" style="margin:0">Outputs of ${esc(part.part_code)}</h3>
         <div><button type="button" class="btn btn-primary small" id="ofMake" ${run ? "disabled" : ""}>${run ? `Making… ${Math.round(o.latest.progress || 0)} %` : "Make output pack"}</button>
+        ${o.latest?.status === "done" && !o.out_of_date && !run ? '<button type="button" class="btn btn-outline small" id="ofMakeAgain" title="Make every file again although the part did not change">Make again anyway</button>' : ""}
         ${o.latest?.status === "done" ? `<a class="btn btn-outline small" href="/api/parts/${part.id}/output-packs/${o.latest.id}/pack.zip">⬇ Latest pack (ZIP)</a>` : ""}</div></div>
-      <p class="note">${o.latest ? `Latest pack ${esc(o.latest.status)} · ${esc(when(o.latest.created_at))}.` : "No output pack made yet."}
+      <p class="note">${o.latest ? `Latest pack ${esc(o.latest.status)}${run ? ` ${Math.round(o.latest.progress || 0)} %` : ""} · ${esc(when(o.latest.created_at))} · <b>${o.files_ready} of ${o.files_total} files ready</b>${run && o.files_with_file > o.files_ready ? ` (earlier files of ${o.files_with_file} items can be downloaded meanwhile)` : ""}.` : "No output pack made yet."}
         ${o.out_of_date ? '<b>The part changed after the latest pack: make it again.</b>' : ""}
         Green = file ready; grey = not possible for this part (reason shown). Open = make the file now from the current data.</p>
       <p class="status" id="ofStatus"></p>
       <div class="of-groups">${o.groups.filter((g) => g.items.length).map((g) => `<section class="of-group"><h4>${esc(g.label)}</h4>
         ${g.items.map((it) => { const [c, w] = STATE[it.state] || ["", it.state];
-          return `<div class="of-card ${c}"><div><b>${esc(it.label)}</b><div class="note">${esc(w)}${it.reason ? ` · ${esc(it.reason)}` : ""}</div></div><div class="of-btns">
+          return `<div class="of-card ${c}"><div><b>${esc(it.label)}</b><div class="note">${esc(w)}${it.pct != null ? ` · ${it.pct} %` : ""}${it.reason ? ` · ${esc(it.reason)}` : ""}</div>
+            ${it.pct != null && it.pct < 100 ? `<div class="of-bar"><span style="width:${it.pct}%"></span></div>` : ""}</div><div class="of-btns">
             ${it.link && view(it.link) ? `<a class="btn btn-primary small" target="_blank" rel="noopener" href="${esc(view(it.link, it.label))}">🧊 View</a>` : ""}
             ${it.link ? `<a class="btn btn-outline small" href="${esc(it.link)}" target="_blank" rel="noopener">${view(it.link) ? "⬇" : "Open"}</a>` : ""}
             ${it.pack_file ? `<a class="btn btn-outline small" href="${esc(it.pack_file)}">⬇ From pack</a>` : ""}
@@ -132,9 +134,17 @@ window.PartExtra = (function () {
     if (run) setTimeout(() => { if (document.getElementById("ofBox")) files(); }, 4000);
   }
   document.addEventListener("click", async (e) => {
-    if (e.target.id !== "ofMake") return;
+    if (e.target.id !== "ofMake" && e.target.id !== "ofMakeAgain") return;
     e.target.disabled = true;
-    try { await api(`/api/parts/${part.id}/output-packs`, { method: "POST", body: JSON.stringify({ force: true }) }); files(); }
+    // stage 77h: "Make output pack" reuses the latest finished pack when the part did not change (no new revision);
+    // "Make again anyway" forces a new one
+    const force = e.target.id === "ofMakeAgain";
+    try {
+      const r = await api(`/api/parts/${part.id}/output-packs`, { method: "POST", body: JSON.stringify({ force }) });
+      await files();
+      if (!force && r.status === "done") window.DTC.status(document.getElementById("ofStatus"),
+        `The part did not change since ${r.rev}: its files are used (nothing made again).`, "ok");
+    }
     catch (err) { window.DTC.status(document.getElementById("ofStatus"), err.message, "error"); e.target.disabled = false; }
   });
 
