@@ -4,11 +4,11 @@
 window.PartTabs = (function () {
   // stage 73: five main tabs; Tool & mould parts and Output have a second row (each block keeps its own data-tab key)
   const SUB = {
-    input: "Input data", joints: "Joints", line: "Line balancing", fixture: "Fixtures", design: "Tool design", strip: "Strip layout",
+    input: "Input data", joints: "Joints", line: "Line balancing", fixture: "Fixtures", analysis: "Design analysis", design: "Tool design", strip: "Strip layout",
     sim: "Simulation", fea: "FEA analysis", tool: "Tool / mould cost", gross: "Gross weight", bom: "Tool BOM", files: "Files",
     costing: "Part costing", pack: "Output pack", history: "History",
   };
-  const GROUPS = [["input", "Input data", ["input"]], ["tool", "Tool & mould parts", ["design", "strip", "sim", "fea", "tool", "gross", "joints", "line", "fixture"]],
+  const GROUPS = [["input", "Input data", ["input"]], ["tool", "Tool & mould parts", ["analysis", "design", "strip", "sim", "fea", "tool", "gross", "joints", "line", "fixture"]],
     ["bom", "Tool BOM", ["bom"]], ["output", "Output", ["files", "costing", "pack"]], ["history", "History", ["history"]]];
   const TABS = Object.entries(SUB);
   const groupOf = (k) => (GROUPS.find((g) => g[2].includes(k)) || GROUPS[0]);

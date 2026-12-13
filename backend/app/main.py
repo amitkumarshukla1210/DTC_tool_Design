@@ -1440,6 +1440,27 @@ def _page(fn):
         raise HTTPException(400, str(exc)) from None
 
 
+@app.get("/api/parts/{part_id}/design-analysis")
+def part_design_analysis(part_id: int):
+    """Design analysis (stage 77): features of the 3D model (holes, ribs, bends, flanges, corners, draw depth, undercuts,
+    draft, radii …) and the rules, formulas and values the tool / mould design uses for this part."""
+    from . import design_analysis
+    try:
+        return design_analysis.run(part_id)
+    except (register.RegisterError, register.ToolNotApplicable, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/design-analysis.pdf")
+def part_design_analysis_pdf(part_id: int):
+    from . import design_analysis
+    try:
+        data, name = design_analysis.pdf(part_id)
+    except (register.RegisterError, register.ToolNotApplicable, ValueError) as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @app.get("/api/parts/{part_id}/tool-bom")
 def part_tool_bom(part_id: int):
     """Tool parts of the 3D tool design and the tool cost BOM (assemblies: the fixture BOM of each station)."""

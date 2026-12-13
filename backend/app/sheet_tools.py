@@ -26,6 +26,8 @@ FEATURES = {
     "bend_radius": "Inside bend radius (mm)", "draw_depth": "Draw depth (mm), 0 = not drawn", "draw_dia": "Equivalent punch diameter (mm)",
     "part_l": "Part length (mm)", "part_w": "Part width (mm)", "part_h": "Part height (mm)", "weight_g": "Net part weight (g)",
     "annual_volume": "Annual volume (parts/yr)", "programme_years": "Programme years",
+    "ribs": "Pressed ribs / beads / embosses (stage 77b)", "rib_len": "Total rib outline length (mm)",
+    "rib_area": "Total rib area on the sheet (mm²)", "rib_h": "Highest rib above the sheet (mm)",
 }
 MATERIAL_VARS = ("shear_mpa", "tensile_mpa", "yield_mpa", "e_gpa", "min_bend_r_factor", "min_hole_factor", "ldr")
 
@@ -74,8 +76,12 @@ def validate(clean: dict) -> None:
 
 def features(shape, geometry: dict, blank: dict, typed: dict, density: float, annual_volume, years) -> dict:
     from .geometry import drawn_share, sheet_features
+    from .tool_design import flatten_ribs
     t = geometry.get("wall_mm") or 1.0
-    f = sheet_features(shape, t)
+    # stage 77b: pressed ribs / beads and formed holes are formed, not bent: holes, bends and the drawn check are read on
+    # the part with them filled flat (formed holes as pierced at their smallest Ø); the ribs go to the 'form' operation
+    flat, rib = flatten_ribs(shape, t)
+    f = sheet_features(flat, t)
     holes, bends = f["holes"], f["bends"]
     b = geometry["bbox_mm"]
     params = master_data.parameters("sheet_metal")
@@ -84,12 +90,12 @@ def features(shape, geometry: dict, blank: dict, typed: dict, density: float, an
         radius = min((x["inner_radius_mm"] for x in bends), default=None)
     if radius is None:
         radius = params.get("default_bend_radius_factor", 1.0) * t
-    n_bends = max(len(bends), geometry.get("bend_count") or 0, blank.get("bends") or 0)
+    n_bends = max(len(bends), 0 if flat is not shape else (geometry.get("bend_count") or 0), blank.get("bends") or 0)
     # bend line length: from the bend cylinders, else bends × strip width of the developed blank
     strip_w = blank["width"] if str(blank.get("method", "")).startswith("Developed") else b["width"]
     bend_len = sum(x["length_mm"] for x in bends) or n_bends * strip_w
     depth = typed.get("draw_depth_mm")
-    drawn = drawn_share(shape) > params.get("drawn_min_share", 0.001)       # corners curved both ways: a drawn part
+    drawn = drawn_share(flat) > params.get("drawn_min_share", 0.001)        # corners curved both ways: a drawn part
     if depth is None:
         depth = (b["height"] - t) if (b["height"] > params.get("draw_height_ratio", 5) * t and (not n_bends or drawn)) else 0.0
     if depth and drawn and typed.get("bend_radius_mm") is None:
@@ -107,6 +113,7 @@ def features(shape, geometry: dict, blank: dict, typed: dict, density: float, an
         "weight_g": geometry["volume_mm3"] / 1000 * density,
         "annual_volume": annual_volume or params.get("annual_volume", 0), "programme_years": years or params.get("programme_years", 0),
         "density": density,
+        "ribs": rib["ribs"], "rib_len": rib["rib_len"], "rib_area": rib["rib_area"], "rib_h": rib["rib_h"],
     }
 
 
