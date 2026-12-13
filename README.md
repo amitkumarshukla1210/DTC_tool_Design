@@ -2555,6 +2555,14 @@ is never interrupted; a restart still makes again the one output that was being 
 The output cards on the Files tab take their colour from the percent shown: 100 % green with white text, 1 % to 99.99 %
 dark grey with white text, below 1 % white with black text.
 
+**No new revision after an update alone, and finished files stay green (stage 77k).** An update unpacks the program
+again, so the drawing logo file got a new file time; the part state counted the logo by that time, so after every update
+every part with Auto on looked changed and got a new revision two minutes later (those automatic packs then filled the
+line). Now the logo counts by what it holds (a new logo is still a change), and packs made before keep counting as up to
+date. While a newer pack waits or runs, the files of the finished earlier pack count as ready on the Files tab (green,
+"from Rev.00 · Rev.01 in line" or "Rev.01 making 40 %"), the count says "29 of 30 files ready (29 from an earlier pack
+...)", and the button of a waiting pack says *Waiting in line* (it said "Making… 0 %").
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
