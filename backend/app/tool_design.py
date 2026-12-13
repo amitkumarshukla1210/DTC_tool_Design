@@ -1084,7 +1084,7 @@ def flatten_ribs(shape, t: float):
                     f0 = cq.Face.makeFromWires(w)
                     # the opening of one skin is a sheet thickness smaller or larger than the other's: widened by 1.5 x t
                     # so the whole rib wall / formed collar goes
-                    f = cq.Face.makeFromWires(w.offset2D(1.5 * t, "intersection")[0])
+                    f = _widened(w, 1.5 * t)
                     prism = cq.Solid.extrudeLinear(f, n * big).fuse(cq.Solid.extrudeLinear(f, n * -big))
                     prisms.append(prism)
                     patches.append(cq.Solid.extrudeLinear(f, n * -t))        # the sheet under the rib, one thickness thick
@@ -1108,6 +1108,35 @@ def flatten_ribs(shape, t: float):
             if len(sol) == 1 and sol[0].isValid():
                 res = (sol[0], info)
     return _keep(shape, t, res)
+
+
+def _baked(w):
+    """The wire with every location (of the wire and of its edges) built into its geometry. offset2D of a wire whose edges
+    carry a location (a moved shape, a STEP assembly) put the offset at twice the position: the filling patch of a rib /
+    formed hole landed beside it and the flattening was given up."""
+    import cadquery as cq
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeWire, BRepBuilderAPI_Transform
+    from OCP.TopLoc import TopLoc_Location
+    if all(e.wrapped.Location().IsIdentity() for e in w.Edges()) and w.wrapped.Location().IsIdentity():
+        return w
+    mk = BRepBuilderAPI_MakeWire()
+    for e in w.Edges():                      # edges in wire order, each with its full (wire + edge) location applied
+        loc = e.wrapped.Location()
+        mk.Add(cq.Edge(BRepBuilderAPI_Transform(e.wrapped.Located(TopLoc_Location()), loc.Transformation(), True).Shape()).wrapped)
+    return cq.Wire(mk.Wire())
+
+
+def _widened(w, d: float):
+    """The face of opening w made d larger all round. offset2D grows or shrinks a wire by its direction (an inner wire of a
+    face runs the other way round), so both are tried and the larger one is taken."""
+    import cadquery as cq
+    b, faces = _baked(w), []
+    for k in (d, -d):
+        try:
+            faces.append(cq.Face.makeFromWires(b.offset2D(k, "intersection")[0]))
+        except Exception:                              # noqa: BLE001 - a small opening cannot shrink by d
+            pass
+    return max(faces, key=lambda f: f.Area())
 
 
 def _closed_over(shape, w, face) -> bool:
