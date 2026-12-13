@@ -10,6 +10,10 @@ After the first pack, every saved change of the part starts the next revision by
 has not changed for AUTO_DELAY_S seconds (auto, switch off per part). Every revision stays downloadable (each file and
 the ZIP). A pack that was running when the app stopped is started again when the app starts.
 
+The packs run one at a time, in this order (stage 77j): a pack you moved to the front ("Make this pack next", newest press
+first), then the packs a person asked for, then the automatic revisions; oldest first within each. The same order holds
+after a restart. A waiting pack says where it is in the line and which pack is being made now.
+
 The pack makes its files through the app's own download addresses, logged in as the user who started it (a short service
 session), so permissions and tool groups apply as everywhere; a download that does not apply to the part (e.g. a strip
 layout for a mould) is listed as "not applicable" with the reason.
@@ -181,6 +185,52 @@ def _row(r) -> dict:
     return d
 
 
+def _order_key(row) -> tuple:
+    """Stage 77j: which waiting pack runs first - moved to the front (newest press first), then asked for by a person, then
+    automatic revisions; oldest first within each."""
+    return (-(row.get("priority") or 0), bool(row.get("auto")), row["id"])
+
+
+def line(groups=None) -> dict:
+    """The packs being made now and the waiting ones in the order they will run (stage 77j). Part codes of parts outside
+    the user's tool groups are not shown (groups = scope.groups())."""
+    from . import scope
+    c = db.output_packs.c
+    with db.engine().connect() as conn:
+        rows = [dict(r) for r in conn.execute(
+            select(c.id, c.part_id, c.rev_no, c.status, c.progress, c.step, c.auto, c.priority, db.parts.c.part_code)
+            .join(db.parts, db.parts.c.id == c.part_id).where(c.status.in_(("queued", "running")))).mappings()]
+        for r in rows:
+            r["rev"] = rev_label(r["rev_no"])
+            if not scope.part_ok(conn, r["part_id"], groups):
+                r["part_code"] = "another part"
+    running = sorted((r for r in rows if r["status"] == "running"), key=lambda r: r["id"])
+    waiting = sorted((r for r in rows if r["status"] == "queued"), key=_order_key)
+    return {"running": running, "waiting": waiting}
+
+
+def _line_text(pack_id: int, ln: dict) -> tuple[int | None, str]:
+    """(place in the line, 1 = next; the words the page shows) of a waiting pack."""
+    ids = [r["id"] for r in ln["waiting"]]
+    if pack_id not in ids:
+        return None, ""
+    place = ids.index(pack_id) + 1
+    now = "; ".join(f"{r['part_code']} {r['rev']} ({round(r['progress'] or 0)} %)" for r in ln["running"])
+    before = place - 1
+    if before:
+        text = f"Waiting in line: {before} pack{'s' if before > 1 else ''} before this one"
+    else:
+        text = "Next in line"
+    text += f". Now making {now}." if now else ": starts in a moment."
+    return place, text
+
+
+def _with_line(d: dict, ln: dict) -> dict:
+    if d.get("status") == "queued":
+        d["place"], d["line_text"] = _line_text(d["id"], ln)
+    return d
+
+
 def _public(d: dict) -> dict:
     out = {k: v for k, v in d.items() if k not in ("state",)}
     by = {}
@@ -224,8 +274,10 @@ def set_auto(part_id: int, enabled: bool) -> dict:
 
 def overview(part_id: int) -> dict:
     """What the part panel shows: the columns, every revision (newest first), auto on / off, out of date."""
+    from . import scope
     pt = part_type(part_id)
-    ps = packs(part_id)
+    ln = line(scope.groups())
+    ps = [_with_line(p, ln) for p in packs(part_id)]
     st, _full, auto_h = _states(part_id)
     latest = ps[0] if ps else None
     out_of_date = bool(latest and latest["status"] in ("done", "failed", "stopped") and not _same_auto(latest, st, auto_h))
@@ -283,6 +335,20 @@ def stop(part_id: int, pack_id: int) -> dict:
     return _public(get_pack(part_id, pack_id))
 
 
+def make_next(part_id: int, pack_id: int) -> dict:
+    """Stage 77j: a waiting pack runs next, right after the one being made now (the newest press goes first)."""
+    p = get_pack(part_id, pack_id)
+    if p["status"] != "queued":
+        raise PackError(f"{p['rev']} is {p['status']}: only a waiting pack can be moved to the front of the line.")
+    _update(pack_id, priority=time.time_ns() // 1_000_000)
+    with _LOCK:
+        if pack_id not in _QUEUE:           # waiting in the database but not in the line (e.g. the line was lost): put it back
+            _QUEUE.append(pack_id)
+    _ensure_threads()
+    _WAKE.set()
+    return _public(_with_line(get_pack(part_id, pack_id), line()))
+
+
 def _detail(part_id: int) -> dict:
     from . import register
     return register.part_detail(part_id, with_rm=False)
@@ -306,10 +372,31 @@ def _ensure_threads() -> None:
             _WATCHER.start()
 
 
+def _take_next() -> int | None:
+    """The waiting pack that runs now, by _order_key (stage 77j; before: always the oldest, so a pack you asked for waited
+    behind every older automatic revision and every pack started again after a restart)."""
+    with _LOCK:
+        ids = list(_QUEUE)
+    if not ids:
+        return None
+    try:
+        with db.engine().connect() as conn:
+            rows = {r["id"]: dict(r) for r in conn.execute(
+                select(db.output_packs.c.id, db.output_packs.c.auto, db.output_packs.c.priority)
+                .where(db.output_packs.c.id.in_(ids))).mappings()}
+    except Exception:  # noqa: BLE001 - the line still moves (oldest first)
+        rows = {}
+    with _LOCK:
+        for pid in sorted(ids, key=lambda i: _order_key(rows.get(i) or {"id": i})):
+            if pid in _QUEUE:                 # not stopped meanwhile
+                _QUEUE.remove(pid)
+                return pid
+    return None
+
+
 def _work_loop() -> None:
     while True:
-        with _LOCK:
-            pid = _QUEUE.pop(0) if _QUEUE else None
+        pid = _take_next()
         if pid is None:
             _WAKE.wait(5)
             _WAKE.clear()
@@ -746,9 +833,10 @@ def listing(project_id: int | None = None, group: str = "") -> dict:
         parts = [dict(r) for r in conn.execute(q.order_by(db.projects.c.code, db.parts.c.part_code)).mappings()]
         rows = conn.execute(select(db.output_packs).order_by(db.output_packs.c.rev_no.desc())).mappings().all()
         allowed = {p["id"] for p in parts if scope.part_ok(conn, p["id"], g)}
+    ln = line(g)
     by: dict[int, list] = {}
     for r in rows:
-        by.setdefault(r["part_id"], []).append(_public(_row(r)))
+        by.setdefault(r["part_id"], []).append(_public(_with_line(_row(r), ln)))
     out = []
     for p in parts:
         if p["id"] not in allowed:
@@ -805,8 +893,9 @@ def watch_once(now: float | None = None) -> list[int]:
 def resume() -> int:
     """App start: packs that were queued or running when the app stopped run again (what was made stays)."""
     with db.engine().begin() as conn:
-        rows = conn.execute(select(db.output_packs.c.id).where(db.output_packs.c.status.in_(("queued", "running")))
-                            .order_by(db.output_packs.c.id)).all()
+        found = [dict(r) for r in conn.execute(select(db.output_packs.c.id, db.output_packs.c.auto, db.output_packs.c.priority)
+                                                   .where(db.output_packs.c.status.in_(("queued", "running")))).mappings()]
+        rows = [(r["id"],) for r in sorted(found, key=_order_key)]       # stage 77j: same order as the line, not oldest first
         for (pid,) in rows:
             conn.execute(db.output_packs.update().where(db.output_packs.c.id == pid).values(status="queued", step="Started again after the app restarted"))
     with _LOCK:

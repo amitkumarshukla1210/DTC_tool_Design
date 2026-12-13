@@ -43,7 +43,7 @@ window.OutputPacks = (function () {
     const run = p.status === "running" || p.status === "queued";
     const word = p.status === "done" ? "Yes · 100 %" : run ? `${pct} %` : `${p.status} · ${pct} %`;
     return `<div class="pk-bar${run ? " run" : ""}${p.status === "done" ? " ok" : ""}"><span style="width:${pct}%"></span></div>
-      <div class="pk-word">${esc(word)}</div>${run ? `<div class="note">${esc(p.step || "")}</div>` : p.status === "failed" ? `<div class="status error">${esc(p.error || "")}</div>` : ""}`;
+      <div class="pk-word">${esc(word)}</div>${run ? `<div class="note">${esc(p.step || "")}</div>` : ""}${p.line_text ? `<div class="note pk-line">${esc(p.line_text)}</div>` : ""}${run ? "" : p.status === "failed" ? `<div class="status error">${esc(p.error || "")}</div>` : ""}`;
   }
 
   function rows(pid, packs, cols, opts = {}) {
@@ -52,7 +52,7 @@ window.OutputPacks = (function () {
         <td><b>${esc(p.rev)}</b><div class="note">${esc(when(p.created_at))}<br/>${esc(p.created_by)}${p.auto ? " · auto" : ""}</div>
           ${p.changed && p.changed !== "first pack" ? `<div class="note" title="What changed">${esc(p.changed)}</div>` : ""}</td>
         <td>${esc(p.design_stage || "")}</td>
-        <td class="pk-prog">${progress(p)}${p.status === "running" || p.status === "queued" ? ` <button type="button" class="btn btn-outline small pk-stop" data-part="${pid}" data-pack="${p.id}">Stop</button>` : ""}</td>
+        <td class="pk-prog">${progress(p)}${p.status === "running" || p.status === "queued" ? ` <button type="button" class="btn btn-outline small pk-stop" data-part="${pid}" data-pack="${p.id}">Stop</button>` : ""}${p.status === "queued" && p.place > 1 ? ` <button type="button" class="btn btn-outline small pk-next" data-part="${pid}" data-pack="${p.id}" title="Run this pack right after the one being made now">Make this pack next</button>` : ""}</td>
         ${cols.map((c) => `<td>${cell(pid, p, (p.groups || {})[c.key])}</td>`).join("")}
         <td>${p.zip_file_id ? `<a class="btn ${p.zip_stage === "quick" ? "btn-outline" : "btn-primary"} small" href="/api/parts/${pid}/output-packs/${p.id}/pack.zip" title="${esc(p.zip_name)}">⬇ ZIP</a>
           <div class="note">${kb(p.zip_size || 0)}${p.zip_stage === "quick" ? "<br/>files only: simulation and FEA still running" : ""}</div>` : ""}</td>
@@ -107,7 +107,7 @@ window.OutputPacks = (function () {
         <span class="pk-auto"><input type="checkbox" id="pkAuto" ${o.auto ? "checked" : ""}/> <label for="pkAuto">Auto: a saved change makes the next revision</label></span>
         ${o.out_of_date ? '<span class="badge missing">Out of date: the part changed</span>' : ""}
         <span class="status" id="pkStatus"></span></div>
-      ${latest ? `<div class="pk-latest">${progress(latest)}</div>` : ""}
+      ${latest ? `<div class="pk-latest">${progress(latest)}${latest.status === "queued" && latest.place > 1 ? ` <button type="button" class="btn btn-outline small pk-next" data-part="${o.part_id}" data-pack="${latest.id}" title="Run this pack right after the one being made now">Make this pack next</button>` : ""}</div>` : ""}
       <div class="table-wrap"><table class="cost-table pk-rows"><thead><tr><th>Output</th><th>Status</th><th>Revision</th><th>Made</th><th>Download</th></tr></thead><tbody>
       ${items.map((it) => { const g = it.group !== group ? (group = it.group, `<tr class="vs-head"><th colspan="5">${esc(label[it.group] || it.group)}</th></tr>`) : "";
         return `${g}<tr><td>${esc(it.label)}</td><td>${word(it)}</td><td>${latest && it.status !== "not made" ? esc(latest.rev) : "—"}</td>

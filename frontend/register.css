@@ -240,6 +240,16 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .of-card.ok { border-left-color: #2e8b57; background: #f1faf4; }
 .of-card.na { opacity: .7; background: var(--grey-light); }
 .of-card.bad { border-left-color: #c0392b; }
+/* stage 77j: card colour by the % shown - 100 % green, 1-99.99 % dark grey (white text), below 1 % white (black text) */
+.of-card.of-done { background: #1e7b45; border-color: #1e7b45; border-left-color: #145c33; color: #fff; opacity: 1; }
+.of-card.of-run { background: #4a4f57; border-color: #4a4f57; border-left-color: #2f3338; color: #fff; opacity: 1; }
+.of-card.of-wait { background: #fff; color: #000; }
+.of-card.of-done .note, .of-card.of-run .note, .of-card.of-done b, .of-card.of-run b { color: #fff; }
+.of-card.of-wait .note, .of-card.of-wait b { color: #000; }
+.of-card.of-done .btn-outline, .of-card.of-run .btn-outline { background: #fff; color: #1a1a1a; border-color: #fff; }
+.of-card.of-done .btn-primary, .of-card.of-run .btn-primary { border-color: #fff; }
+.of-card.of-run .of-bar { background: #2f3338; }
+.of-card.of-run .of-bar span { background: #fff; }
 .of-btns .btn { white-space: nowrap; }
 .of-btns { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 .hi-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }

@@ -1987,7 +1987,8 @@ when a new revision waits or runs (e.g. auto after an update), the **last finish
 **Revisions:** after your first click, *Auto* is on for the part: every saved change (new STEP revision, material, cavities,
 press, inputs, rates or master data) makes the next revision by itself once the part has not changed for 2 minutes. The pack's
 own simulation and FEA runs do not count as a change. Switch *Auto* off per part; *Make a new revision now* always works. Every
-revision stays in the table and in the database (backups include them). One pack runs at a time; the others wait in line.
+revision stays in the table and in the database (backups include them). One pack runs at a time; the others wait in line
+(order and *Make this pack next*: stage 77j below).
 With logins on, a pack runs as the user who started it (their permissions and tool groups); the page lists only your tool groups.
 
 **Faster packs (stage 66b):**
@@ -2541,6 +2542,18 @@ failed / was stopped), the Files tab shows the last finished file of every item 
 state with "· NN %" and a bar (0 % waiting, the live % while it is made, 100 % ready); the header shows the pack % and "x of N files
 ready". While a newer pack runs, the earlier file stays downloadable ("Rev.xx file meanwhile"). On the 3D tool design page, right-click
 a part in the right-hand tool BOM list → "🧊 Open 3D viewer in new window" (or ⬇ STEP / ⬇ STL of that part).
+
+**The line of output packs: the pack you asked for first, and it says where it is (stage 77j).** The app makes one pack at
+a time. Before, the line was strictly oldest first, also after a restart (update, PC restart): a pack you clicked waited
+behind every older automatic revision of other parts and every pack started again after the restart, and its cards only
+said "waiting · 0 %" (a sheet-metal part waited a day at 0 of 30 files). Now the order is: a pack moved to the front with
+**Make this pack next** (the newest press first), then the packs a person asked for, then the automatic revisions - oldest
+first within each, and the same after a restart. A waiting pack says "Waiting in line: 3 packs before this one. Now making
+<part> Rev.06 (82 %)" (Files tab, Output pack tab, Output packs page; each card "in line, place 4"), and **Make this pack next**
+runs it right after the pack being made now. A part outside your tool groups is shown as "another part". The pack being made
+is never interrupted; a restart still makes again the one output that was being made (the finished ones stay).
+The output cards on the Files tab take their colour from the percent shown: 100 % green with white text, 1 % to 99.99 %
+dark grey with white text, below 1 % white with black text.
 
 ## User guide
 

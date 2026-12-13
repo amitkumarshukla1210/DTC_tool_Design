@@ -122,10 +122,12 @@ window.PartExtra = (function () {
       <p class="note">${o.latest ? `Latest pack ${esc(o.latest.status)}${run ? ` ${Math.round(o.latest.progress || 0)} %` : ""} · ${esc(when(o.latest.created_at))} · <b>${o.files_ready} of ${o.files_total} files ready</b>${run && o.files_with_file > o.files_ready ? ` (earlier files of ${o.files_with_file} items can be downloaded meanwhile)` : ""}.` : "No output pack made yet."}
         ${o.out_of_date ? '<b>The part changed after the latest pack: make it again.</b>' : ""}
         Green = file ready; grey = not possible for this part (reason shown). Open = make the file now from the current data.</p>
+      ${o.latest?.status === "queued" && o.latest.line_text ? `<p class="note of-line"><b>${esc(o.latest.line_text)}</b>
+        ${o.latest.place > 1 ? ' <button type="button" class="btn btn-outline small" id="ofNext" title="Run this pack right after the one being made now">Make this pack next</button>' : ""}</p>` : ""}
       <p class="status" id="ofStatus"></p>
       <div class="of-groups">${o.groups.filter((g) => g.items.length).map((g) => `<section class="of-group"><h4>${esc(g.label)}</h4>
         ${g.items.map((it) => { const [c, w] = STATE[it.state] || ["", it.state];
-          return `<div class="of-card ${c}"><div><b>${esc(it.label)}</b><div class="note">${esc(w)}${it.pct != null ? ` · ${it.pct} %` : ""}${it.reason ? ` · ${esc(it.reason)}` : ""}</div>
+          return `<div class="of-card ${c} of-${esc(it.band || "wait")}"><div><b>${esc(it.label)}</b><div class="note">${esc(w)}${it.pct != null ? ` · ${it.pct} %` : ""}${it.reason ? ` · ${esc(it.reason)}` : ""}</div>
             ${it.pct != null && it.pct < 100 ? `<div class="of-bar"><span style="width:${it.pct}%"></span></div>` : ""}</div><div class="of-btns">
             ${it.link && view(it.link) ? `<a class="btn btn-primary small" target="_blank" rel="noopener" href="${esc(view(it.link, it.label))}">🧊 View</a>` : ""}
             ${it.link ? `<a class="btn btn-outline small" href="${esc(it.link)}" target="_blank" rel="noopener">${view(it.link) ? "⬇" : "Open"}</a>` : ""}
@@ -133,6 +135,15 @@ window.PartExtra = (function () {
             ${it.tab ? `<button type="button" class="btn btn-outline small" data-ptab="${esc(it.tab)}">Go to tab</button>` : ""}</div></div>`; }).join("")}</section>`).join("")}</div>`;
     if (run) setTimeout(() => { if (document.getElementById("ofBox")) files(); }, 4000);
   }
+  document.addEventListener("click", async (e) => {                // stage 77j: the waiting pack runs next
+    if (e.target.id !== "ofNext") return;
+    e.target.disabled = true;
+    try {
+      const o = await api(`/api/parts/${part.id}/outputs`);
+      if (o.latest?.status === "queued") await api(`/api/parts/${part.id}/output-packs/${o.latest.id}/next`, { method: "POST" });
+      await files();
+    } catch (err) { window.DTC.status(document.getElementById("ofStatus"), err.message, "error"); e.target.disabled = false; }
+  });
   document.addEventListener("click", async (e) => {
     if (e.target.id !== "ofMake" && e.target.id !== "ofMakeAgain") return;
     e.target.disabled = true;

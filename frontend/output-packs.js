@@ -54,6 +54,11 @@
       t.disabled = true;
       await api(`/api/parts/${t.dataset.part}/output-packs/${t.dataset.pack}/stop`, { method: "POST" }).catch(() => null);
       load();
+    } else if (t.classList.contains("pk-next")) {                   // stage 77j: this waiting pack runs next
+      t.disabled = true;
+      try { await api(`/api/parts/${t.dataset.part}/output-packs/${t.dataset.pack}/next`, { method: "POST" }); }
+      catch (err) { window.DTC.status($("status"), err.message, "error"); }
+      load();
     }
   });
   form.addEventListener("change", load);
