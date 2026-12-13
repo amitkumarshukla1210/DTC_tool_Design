@@ -117,3 +117,32 @@ def test_ribbed_panel_progressive(tmp_path):
     des = client.get(f"/api/parts/{pid}/tool-design").json()["tools"][0]
     st = next(n for n in des["notes"] if n.startswith("Progressive die stations"))
     assert st.index("Form ribs") < st.index("Form bends")
+
+
+def perforated_panel(n_side, t=T):
+    """0.5 mm panel flanged all round with n_side x n_side countersunk (formed) holes on a 20 mm pitch, built from MOVED
+    copies of one countersink - so the hole edges carry a location, as in a STEP assembly."""
+    W = 20 * n_side + 40
+    p = cq.Workplane("XY").box(W, W, 8).translate((0, 0, -4)).edges("|X or |Y").edges(">Z").fillet(1.5).faces("<Z").shell(-t)
+    pts = [(-W / 2 + 30 + 20 * i, -W / 2 + 30 + 20 * j) for i in range(n_side) for j in range(n_side)]
+    prof = [(6, 0), (3.225, 0), (2.0, -1.2), (2.3, -1.5), (3.6, -0.5), (6, -0.5)]
+    p = p.cut(cq.Workplane("XY").pushPoints(pts).circle(6).extrude(5, both=True))
+    csk = cq.Workplane("XZ").polyline(prof).close().revolve(360, (0, 0, 0), (0, 1, 0))
+    p = p.union(cq.Workplane("XY").pushPoints(pts).eachpoint(lambda loc: csk.val().moved(loc), combine=True))
+    return p.clean().val()
+
+
+def test_many_formed_holes_flatten_fast_and_in_place():
+    """Stage 77g: one boolean per opening took minutes on a perforated panel (the part page hung on 'Loading the part');
+    the filling patch of a hole whose edges carry a location landed at twice its position, and an inner wire's 'widening'
+    shrank it - the flattening was given up. Now: all openings in one boolean, patches in place."""
+    import time
+    s = perforated_panel(10)                                        # 100 formed holes
+    t0 = time.time()
+    flat, info = tool_design.flatten_ribs(s, T)
+    assert time.time() - t0 < 60                                   # was > 5 min
+    assert flat is not s and info["ribs"] == 0 and len(flat.Solids()) == 1
+    u = unfold(flat, T, 0.33)
+    assert len(u["bends"]) == 4 and len(u["holes"]) == 100
+    dia = {round(max(p[0] for p in h) - min(p[0] for p in h), 1) for h in u["holes"]}
+    assert dia == {4.0}                                             # pierced at the smallest Ø of the countersink

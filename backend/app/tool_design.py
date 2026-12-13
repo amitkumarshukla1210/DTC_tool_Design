@@ -1071,38 +1071,72 @@ def flatten_ribs(shape, t: float):
         ribs = [w for w in main.innerWires() if not any(w.wrapped.IsSame(h[0].wrapped) for h in holes) and _closed_over(shape, w, main)]
         formed = [h for h in holes if h[2] is not None]      # countersunk / extruded: flat, pierced at the smallest Ø
         if ribs or formed:
+            # all openings in ONE cut / fuse / cut (stage 77g): one boolean per opening on the whole part took minutes on
+            # a perforated panel (hundreds of formed holes) and the part page hung on "Loading the part..."
             n = main.normalAt()
             bb = shape.BoundingBox()
             big = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 10
-            out, info = shape, dict(none)
-            for w in ribs + [h[0] for h in formed]:
-                is_rib = not any(w is h[0] for h in formed)
-                try:
+            info = dict(none)
+            prisms, patches, pierce = [], [], []
+            try:
+                for w in ribs + [h[0] for h in formed]:
+                    is_rib = not any(w is h[0] for h in formed)
                     f0 = cq.Face.makeFromWires(w)
                     # the opening of one skin is a sheet thickness smaller or larger than the other's: widened by 1.5 x t
                     # so the whole rib wall / formed collar goes
-                    f = cq.Face.makeFromWires(w.offset2D(1.5 * t, "intersection")[0])
+                    f = _widened(w, 1.5 * t)
                     prism = cq.Solid.extrudeLinear(f, n * big).fuse(cq.Solid.extrudeLinear(f, n * -big))
-                    removed = shape.intersect(prism)
-                    vs = [v.Center().dot(n) for v in removed.Vertices()] or [0.0]
-                    patch = cq.Solid.extrudeLinear(f, n * -t)        # the sheet under the rib, one thickness thick
-                    out = out.cut(prism).fuse(patch).clean()
+                    prisms.append(prism)
+                    patches.append(cq.Solid.extrudeLinear(f, n * -t))        # the sheet under the rib, one thickness thick
                     if not is_rib:                   # the formed hole as the pierced hole it starts from
                         c, d = next(h[2] for h in formed if h[0] is w)
                         at = c - n * (c - f0.Center()).dot(n)
-                        out = out.cut(cq.Solid.makeCylinder(d / 2, big, at - n * (big / 2), n)).clean()
-                except Exception:                    # noqa: BLE001 (OCC boolean failed: keep the part as it is)
-                    return _keep(shape, t, res)
-                if not is_rib:
-                    continue
-                info["ribs"] += 1
-                info["rib_len"] += w.Length()
-                info["rib_area"] += f0.Area()
-                info["rib_h"] = max(info["rib_h"], max(vs) - min(vs) - t)
+                        pierce.append(cq.Solid.makeCylinder(d / 2, big, at - n * (big / 2), n))
+                        continue
+                    vs = [v.Center().dot(n) for v in shape.intersect(prism).Vertices()] or [0.0]
+                    info["ribs"] += 1
+                    info["rib_len"] += w.Length()
+                    info["rib_area"] += f0.Area()
+                    info["rib_h"] = max(info["rib_h"], max(vs) - min(vs) - t)
+                out = shape.cut(*prisms).fuse(*patches)
+                if pierce:
+                    out = out.cut(*pierce)
+                out = out.clean()
+            except Exception:                        # noqa: BLE001 (OCC boolean failed: keep the part as it is)
+                return _keep(shape, t, res)
             sol = out.Solids()
             if len(sol) == 1 and sol[0].isValid():
                 res = (sol[0], info)
     return _keep(shape, t, res)
+
+
+def _baked(w):
+    """The wire with every location (of the wire and of its edges) built into its geometry. offset2D of a wire whose edges
+    carry a location (a moved shape, a STEP assembly) put the offset at twice the position: the filling patch of a rib /
+    formed hole landed beside it and the flattening was given up."""
+    import cadquery as cq
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeWire, BRepBuilderAPI_Transform
+    from OCP.TopLoc import TopLoc_Location
+    if all(e.wrapped.Location().IsIdentity() for e in w.Edges()) and w.wrapped.Location().IsIdentity():
+        return w
+    mk = BRepBuilderAPI_MakeWire()
+    for e in w.Edges():                      # edges in wire order, each with its full (wire + edge) location applied
+        loc = e.wrapped.Location()
+        mk.Add(cq.Edge(BRepBuilderAPI_Transform(e.wrapped.Located(TopLoc_Location()), loc.Transformation(), True).Shape()).wrapped)
+    return cq.Wire(mk.Wire())
+
+
+def _widened(w, d: float):
+    """The face of opening w made d larger all round. offset2D grows or shrinks a wire by its direction (an inner wire of a
+    face runs the other way round), so both are tried and the larger one is taken."""
+    import cadquery as cq
+    b, faces = _baked(w), []
+    for k in (d, -d):
+        try:
+            faces.append(cq.Face.makeFromWires(b.offset2D(k, "intersection")[0]))
+        except Exception:                              # noqa: BLE001 - a small opening cannot shrink by d
+            pass
+    return max(faces, key=lambda f: f.Area())
 
 
 def _closed_over(shape, w, face) -> bool:
@@ -1111,12 +1145,11 @@ def _closed_over(shape, w, face) -> bool:
     import cadquery as cq
     try:
         f = cq.Face.makeFromWires(w)
-        bb = shape.BoundingBox()
-        big = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 10
         n = face.normalAt()
         c = f.Center()
-        probe = cq.Solid.makeCylinder(0.2, big, c - n * (big / 2), n)
-        return shape.intersect(probe).Volume() > 1e-6
+        # a ray along the press direction through the middle of the opening (stage 77g: before, a 3D intersection per
+        # opening): any face it meets is steel over / under the opening
+        return bool(shape.facesIntersectedByLine(c, n, tol=1e-4))
     except Exception:                               # noqa: BLE001
         return False
 
