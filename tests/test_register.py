@@ -254,3 +254,28 @@ def test_unticked_assembly_passes_children_up():
     bom = {b["name"]: b for b in client.get(f"/api/variants/{p['variants'][0]['id']}/bom").json()}
     assert "bracket_group" not in bom
     assert bom["bracket"]["depth"] == 1 and bom["bracket"]["quantity"] == 2   # now directly under the root
+
+
+def test_a_new_database_is_set_up_once_when_threads_open_it_together(tmp_path, monkeypatch):
+    """A request and the output-pack watcher opening a new database together both created its tables ('table projects
+    already exists'): the set-up now runs once."""
+    import threading
+
+    from backend.app import projects_db
+    errors = []
+    for k in range(5):
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / f'race{k}.sqlite'}")
+        go = threading.Barrier(8)
+
+        def open_db():
+            go.wait()
+            try:
+                projects_db.engine()
+            except Exception as exc:  # noqa: BLE001
+                errors.append(exc)
+        ts = [threading.Thread(target=open_db) for _ in range(8)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+    assert errors == []

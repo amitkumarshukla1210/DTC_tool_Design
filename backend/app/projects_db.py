@@ -10,6 +10,7 @@ SQLAlchemy Core keeps the same code working on SQLite now and PostgreSQL later.
 from __future__ import annotations
 
 import os
+import threading
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -685,5 +686,11 @@ def _add_new_columns(engine: Engine) -> None:
                     conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {c.name} {c.type.compile(engine.dialect)}'))
 
 
+_ENGINE_LOCK = threading.Lock()
+
+
 def engine() -> Engine:
-    return _engine(database_url())
+    # one thread at a time sets a new database up (create_all): two threads opening a new database together (a request
+    # and the output-pack watcher) both created the tables and the second failed with "table ... already exists"
+    with _ENGINE_LOCK:
+        return _engine(database_url())
