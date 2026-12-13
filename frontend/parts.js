@@ -46,16 +46,41 @@ if (LIST) {
   $("next").addEventListener("click", () => ((offset += PAGE), search()));
 }
 
+// stage 77m: the list is never an empty box - "Loading parts…" until the answer, the reason and Try again if it fails
+function listNote(html) {
+  if (LIST && !$("table").querySelector("tr[data-id]")) $("table").innerHTML = `<tbody><tr><td class="empty">${html}</td></tr></tbody>`;
+}
+const retryButton = (what) => ` <button type="button" class="btn btn-outline small" data-retry="${what}">Try again</button>`;
+
+async function start() {
+  if (LIST) {
+    listNote("Loading parts…");
+    $("count").textContent = "Loading…";
+  }
+  try {
+    await init();
+  } catch (err) {
+    const why = esc(err.message || "no answer from the app");
+    if (!LIST) return status($("status"), `Could not load the part: ${err.message || "no answer from the app"}. Reload the page to try again.`, "error");
+    $("count").textContent = "";
+    listNote(`Could not load the parts list: ${why}.${retryButton("start")}`);
+  }
+}
+
 async function search() {
   const q = filters();
   $("export").href = `/api/parts/export.xlsx?${q}`;
   q.set("limit", PAGE);
   q.set("offset", offset);
   let res;
+  $("count").textContent = "Loading…";
+  listNote("Loading parts…");
   try {
     res = await api(`/api/parts?${q}`);
   } catch (err) {
-    return status($("status"), err.message, "error");
+    $("count").textContent = "";
+    listNote(`Could not load the parts list: ${esc(err.message || "no answer from the app")}.${retryButton("search")}`);
+    return status($("status"), err.message || "No answer from the app.", "error");
   }
   status($("status"), "");
   $("count").textContent = res.total ? `${offset + 1}–${Math.min(offset + PAGE, res.total)} of ${fmt(res.total)} parts` : "No parts";
@@ -80,6 +105,8 @@ async function search() {
 }
 // stage 71c: a part row opens the part page (tabs) in a new browser tab
 if (LIST) $("table").addEventListener("click", (e) => {
+  const again = e.target.closest("[data-retry]");
+  if (again) return again.dataset.retry === "search" ? search() : start();
   const row = e.target.closest("tr[data-id]");
   if (row && !e.target.closest("a")) window.open(`/part?id=${Number(row.dataset.id)}`, "_blank");
 });
@@ -1179,7 +1206,12 @@ ROOT.addEventListener("click", async (e) => {
     finally { button.disabled = false; }
     return;
   }
-  if (e.target.id === "tdRun") return cavitiesFirst();
+  if (e.target.id === "tdRun") {
+    // stage 77m: your own press on a design already shown makes it fresh; opening the tab uses the kept design
+    tdFresh = e.isTrusted && !!$("tdOut")?.querySelector("[data-td-tool]");
+    return cavitiesFirst();
+  }
+  if (e.target.closest?.("[data-td-again]")) return toolDesignLoad("again");
   if (e.target.id === "fgFill") return forgingFillLoad();
   if (e.target.id === "tdCavities") return cavitiesForm(false);
   if (e.target.id === "tdMachine") return machineForm(false);
@@ -2040,15 +2072,72 @@ async function forgingFillLoad() {
   }
 }
 
-async function toolDesignLoad() {
+// stage 77m: the Tool design and FEA tabs show the kept design at once (kept until the part's data changes or you press
+// "Make the tool design" again); a design not kept yet is made in its own process while the tab says "Working… N min",
+// a problem shows its reason with Try again - never a line that waits for ever, never only the FEA intro text
+let tdFresh = false;
+const TD_BOXES = ["pdBox", "feBox", "ddBox", "rvBox"];
+function tdBoxes(html) {
+  // the boxes of an earlier design were moved into their tabs: removed first, so no box is there twice
+  for (const id of TD_BOXES) document.querySelectorAll(`#${id}`).forEach((el) => el.remove());
+  $("tdOut").innerHTML = html;
+  window.PartTabs?.layout(false);
+}
+function tdWorkingHtml(r) {
+  const mins = Math.floor((r.seconds || 0) / 60);
+  const text = r.by_pack
+    ? `Working… output pack ${esc(r.by_pack)} is making the tool design (${fmt(r.pct || 0, 0)} %). This tab fills in by itself when it is ready.`
+    : `Working… designing the tool(s) in 3D${mins >= 1 ? ` (${mins} min so far)` : ""}. A large tool takes some minutes, only the first time:
+       after that the design is kept. You can use the other pages meanwhile.`;
+  return `<p class="status" data-td-wait>${text}</p>
+    <div id="feBox" class="card" data-tab="fea"><h4>Strength check (FEA)</h4><p class="status" data-fea-wait>${text}</p>
+      <p class="note">The strength check needs the tool design; its table shows here by itself when the design is ready.</p></div>`;
+}
+function tdProblemHtml(msg) {
+  const again = '<button type="button" class="btn btn-outline small" data-td-again="1">Try again</button>';
+  return `<p class="status error">Could not make the tool design: ${esc(msg)}</p><p>${again}</p>
+    <div id="feBox" class="card" data-tab="fea"><h4>Strength check (FEA)</h4>
+      <p class="status error">The strength check needs the tool design, and it could not be made: ${esc(msg)}</p><p>${again}</p></div>`;
+}
+
+async function toolDesignLoad(mode) {
   const out = $("tdOut");
-  status($("tdStatus"), "Designing the tool(s) in 3D… (a few seconds per tool)");
+  if (!out) return;
+  const pid = part.id, fresh = tdFresh && mode !== "poll";
+  tdFresh = false;
+  const q = new URLSearchParams({ wait: "0" });
+  if (fresh) q.set("fresh", "1");
+  if (mode === "again") q.set("again", "1");
+  if (mode !== "poll") {
+    status($("tdStatus"), fresh ? "Making the tool design again…" : "Getting the tool design…");
+    if (mode === "again" || fresh) tdBoxes(tdWorkingHtml({}));
+  }
+  let r;
   try {
-    const r = await api(`/api/parts/${part.id}/tool-design`);
+    r = await api(`/api/parts/${pid}/tool-design?${q}`);
+  } catch (err) {
+    if (part?.id !== pid || $("tdOut") !== out) return;
     status($("tdStatus"), "");
-    out.innerHTML = r.tools.map((t) => {
+    return tdBoxes(tdProblemHtml(err.message || "no answer from the app"));
+  }
+  if (part?.id !== pid || $("tdOut") !== out) return;             // another part was opened meanwhile
+  if (r.failed) {
+    status($("tdStatus"), "");
+    return tdBoxes(tdProblemHtml(r.failed));
+  }
+  if (r.working) {
+    status($("tdStatus"), "");
+    tdBoxes(tdWorkingHtml(r));
+    setTimeout(() => { if (part?.id === pid && $("tdOut") === out) toolDesignLoad("poll"); }, 3000);
+    return;
+  }
+  try {
+    status($("tdStatus"), "");
+    const kept = r.kept ? `<p class="note" data-td-kept>Kept tool design, made ${esc(r.kept.at)}${r.kept.older_software ? " with the earlier software version" : ""}.
+      It is used until the part's data changes; press <b>Make the tool design</b> for a fresh one.</p>` : "";
+    tdBoxes(kept + r.tools.map((t) => {
       const q = r.tools.length > 1 || t.key !== "mould" ? `?die=${encodeURIComponent(t.key)}` : "";
-      return `<div class="card"><h4>Tool ${t.stage}: ${esc(t.name)}</h4>
+      return `<div class="card" data-td-tool><h4>Tool ${t.stage}: ${esc(t.name)}</h4>
         <img src="/api/parts/${part.id}/tool-design.png${q}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />
         <p class="note">${esc(t.die_set)} · shut / mould height ${fmt(t.shut_height, 1)} mm${t.rules_are_examples ? " · <b>uses EXAMPLE design rules</b>" : ""}</p>
         <p class="note">${t.notes.map(esc).join("<br/>")}</p>
@@ -2070,15 +2159,15 @@ async function toolDesignLoad() {
           </tbody></table></div></div>`;
     }).join("") + (r.tools.length > 1 ? `<p class="downloads"><a class="btn btn-primary dl-wait" href="/api/parts/${part.id}/tool-design.zip">⬇ Release pack of all ${r.tools.length} tools</a>
         <span class="note dl-status"></span></p>` : "")
-      + `<div id="pdBox" class="card" data-tab="tool"></div><div id="feBox" class="card" data-tab="fea">${feaWaitHtml()}</div><div id="ddBox" class="card"></div><div id="rvBox" class="card"></div>`;
-    window.PartTabs?.layout(false);
+      + `<div id="pdBox" class="card" data-tab="tool"></div><div id="feBox" class="card" data-tab="fea">${feaWaitHtml()}</div><div id="ddBox" class="card"></div><div id="rvBox" class="card"></div>`);
     // once every block of the panel has loaded, the server makes the drawing set and the release pack in the
     // background, so they are ready when clicked (it never slows the panel itself)
     const partId = part.id;
     Promise.allSettled([productionDataLoad(), feaLoad(), drawingDataLoad(), toolReviewLoad(), machineCheck()])
       .then(() => { if (part && part.id === partId) fetch(`/api/parts/${partId}/tool-design/prepare`).catch(() => {}); });
   } catch (err) {
-    status($("tdStatus"), err.message, "error");
+    status($("tdStatus"), "");
+    tdBoxes(tdProblemHtml(err.message || "the page could not show it"));
   }
 }
 
@@ -2193,8 +2282,7 @@ function feaWaitHtml(started) {
   const mins = started ? Math.floor((Date.now() - started) / 60000) : 0;
   return `<h4>Strength check (FEA)</h4>
     <p class="status" data-fea-wait>Working… getting the tool design ready for the strength check${mins >= 1 ? ` (${mins} min so far)` : ""}.</p>
-    <p class="note">The tool design is worked out again after a software update. This takes longer while an output pack of this part is being made;
-      the table fills in here by itself when it is ready. You can use the other tabs meanwhile.</p>`;
+    <p class="note">The table fills in here by itself when it is ready. You can use the other tabs meanwhile.</p>`;
 }
 
 async function feaLoad(again) {
@@ -2451,7 +2539,7 @@ ROOT.addEventListener("change", (e) => {
     }).join("")}</tbody></table></div>`;
 });
 
-init();
+start();
 
 // ---------- flow simulation, background jobs with progress, saved simulation runs (stage 39) ----------
 function flowBox(p) {

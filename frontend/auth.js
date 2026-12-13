@@ -18,9 +18,13 @@
   };
 })();
 
-(async function () {
+// stage 77m: the menu waits for /api/auth/me; while the app was busy that call could fail and the menu stayed short
+// (no Output packs, Admin, name or Log out). It is asked again a few times instead.
+(async function menu(tries = 0) {
   try {
-    const me = await (await fetch("/api/auth/me")).json();
+    const res = await fetch("/api/auth/me");
+    if (!res.ok) throw new Error(`answer ${res.status}`);
+    const me = await res.json();
     const foot = document.querySelector("footer .footnote");
     if (foot && me.version) foot.textContent = `© Design to Cost · Part Cost Estimator ${me.version}`;
     loadAssistant();
@@ -41,7 +45,7 @@
       admin.innerHTML = `<a href="/admin" ${location.pathname === "/admin" ? 'class="active" aria-current="page"' : ""}>Admin</a>`;
       ul.appendChild(admin);
     }
-    if (me.mode !== "server" || !me.user) return;
+    if (me.mode !== "server" || !me.user || ul.querySelector("li.who")) return;
     const li = document.createElement("li");
     li.className = "who";
     li.innerHTML = `<span title="Role: ${me.user.role}">${(me.user.name || me.user.username).replace(/[<>&"]/g, "")} · ${me.user.role}</span> · <a href="#" id="logoutLink">Log out</a>`;
@@ -51,7 +55,10 @@
       await fetch("/api/auth/logout", { method: "POST" });
       location.href = "/login";
     });
-  } catch { /* offline: ignore */ }
+  } catch {
+    if (tries < 20) setTimeout(() => menu(tries + 1), 3000);      // the app is busy or restarting: ask again
+    return;
+  }
 
   // AI assistant (stage 36): the chat panel, when the admin has switched it on and saved a key (Admin → AI assistant).
   async function loadAssistant() {

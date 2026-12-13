@@ -2577,6 +2577,23 @@ solved again on a coarser mesh*. The FEA tab shows a check that is running (also
 stopped, and an output pack started again after a restart no longer shows the reason of its last try while it runs
 (*trying again*).
 
+**Output packs are made in their own process (stage 77m).** After an update, the pack that was waiting at the restart starts at
+once and draws its tool design again (the kept designs belong to the old software). That 3D work (CadQuery / OpenCascade)
+holds Python's lock for seconds at a time, so a pack made inside the app froze every page: *Log in* did not answer for minutes.
+Now each pack is made in a separate Python process; the app (log in, pages) answers at once while it runs. *Stop* reaches the
+pack through a small file, and a pack process that ends early (e.g. the PC ran out of memory) leaves the pack *failed* with
+the reason instead of *running*. `DTC_PACK_PROCESS=0` makes packs inside the app again.
+
+**The tool design is kept over restarts and updates (stage 77m).** The kept tool design used to belong to one software version
+and to the master file dates, and an update rewrites both, so every update threw all kept designs away and opening *Tool design*
+made it again inside the app (minutes of a stuck page). Now a kept design is used until the **part's own data** changes, after a
+restart or an update too; the tab says when it was made. *Make the tool design* (your own press) makes a fresh one. When a design
+must be made, it is made in its own process: the *Tool design* and *FEA* tabs show *Working…* (or *output pack Rev.x is making it*)
+and fill in by themselves; a failure shows the reason with *Try again*. Files the output pack already saved are not made again
+when the part page opens. The parts list and the top menu never stay empty: *Loading…*, then the list, or the reason with
+*Try again*; the menu asks again until it has your name. The app also gets more request threads, so one slow page does not hold
+the quick ones.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

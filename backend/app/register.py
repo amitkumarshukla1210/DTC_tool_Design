@@ -2596,15 +2596,15 @@ def _simulate(part_id: int):
         if key in _SIMULATION_CACHE:                     # kept for the last parts opened, not only the last one
             _SIMULATION_CACHE.move_to_end(key)
             from . import saved_files
-            if not saved_files.disk_has("simulation", key):   # kept in memory only (e.g. made before): keep it on disk too
-                saved_files.disk_put("simulation", key, _SIMULATION_CACHE[key])
+            if not saved_files.disk_has("simulation", key, over_updates=True):   # kept in memory only (e.g. made before): keep it on disk too
+                saved_files.disk_put("simulation", key, _SIMULATION_CACHE[key], over_updates=True)
             return _SIMULATION_CACHE[key]
         from . import saved_files
-        value = saved_files.disk_get("simulation", key)          # stage 47: kept on disk across restarts
+        value = saved_files.disk_get("simulation", key, over_updates=True)          # stage 47: kept on disk across restarts
         if value is None:
             value = calculate()
             if _simulation_key(part_id) == key:
-                saved_files.disk_put("simulation", key, value)
+                saved_files.disk_put("simulation", key, value, over_updates=True)
         if _simulation_key(part_id) == key:
             _SIMULATION_CACHE[key] = value
             while len(_SIMULATION_CACHE) > _SIMULATION_CACHE_LIMIT:
@@ -3569,9 +3569,11 @@ def _file_stamp(path) -> tuple:
         return (str(path), None, None)
 
 
-def _design_fingerprint(part_id: int) -> str:
+def _design_fingerprint(part_id: int, files: bool = True) -> str:
     """Everything a tool design depends on: the part row (status = release), its revisions, stored tool costs, inserts,
-    drawing data, the design skills, and the master data files (rates, mould & die database, register setup, master data)."""
+    drawing data, the design skills, and the master data files (rates, mould & die database, register setup, master data).
+    files=False (stage 77m, the kept tool design): the part's own data only - an update rewrites the master data files
+    (merge), so their file times change although nothing in them did."""
     import hashlib
     import json
     from . import costing_db
@@ -3589,7 +3591,8 @@ def _design_fingerprint(part_id: int) -> str:
                                                          .where(db.tool_drawing_data.c.part_id == part_id))],
                 mx(db.design_skill_events.c.id), mx(db.design_skill_status.c.id),
                 mx(db.history.c.id, (db.history.c.entity == "part") & (db.history.c.entity_id == part_id))]
-    bits += [_file_stamp(costing_db.path()), _file_stamp(master_data.path())]
+    if files:
+        bits += [_file_stamp(costing_db.path()), _file_stamp(master_data.path())]
     return hashlib.sha1(json.dumps(bits, default=str, sort_keys=True).encode()).hexdigest()
 
 
@@ -3604,36 +3607,179 @@ def clear_design_cache() -> None:
     clear_file_cache()
 
 
+# Stage 77m: a finished tool design is kept until the PART's own data changes or you press "Make the tool design again".
+# Before, the kept design counted the software version and the file times of the master data, and an update changes
+# both (the program is new, the master data is merged), so after every update every tool design was made again when a
+# tab was opened - minutes for a large tool, while the output pack of the same data was finished and green
+# (Amit: "one output confirm, and closed app again, why we are not able to use re useable output data").
+def _fresh_path(part_id: int) -> Path:
+    from . import saved_files
+    return saved_files._disk_dir("fresh_design") / f"{part_id}.txt"
+
+
+def _fresh_after(part_id: int) -> float:
+    """Time of the last "make it fresh" of the part (0 = never): a kept design made before it is not used."""
+    try:
+        return float(_fresh_path(part_id).read_text().strip() or 0)
+    except (OSError, ValueError):
+        return 0.0
+
+
+def mark_fresh(part_id: int) -> None:
+    """The next tool design of the part is made fresh (current software and master data), in every process."""
+    import time
+    p = _fresh_path(part_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(repr(time.time()))
+    with _DESIGN_CACHE_LOCK:
+        for ck in [ck for ck in _DESIGN_CACHE if ck[0] == part_id]:
+            _DESIGN_CACHE.pop(ck, None)
+
+
+def _kept_design(part_id: int, ck):
+    """(value, made) kept in memory or on disk for ck, else None."""
+    from . import saved_files
+    after = _fresh_after(part_id)
+    with _DESIGN_CACHE_LOCK:
+        hit = _DESIGN_CACHE.get(ck)
+        if hit and hit[1]["at"] >= after:
+            _DESIGN_CACHE.move_to_end(ck)
+            return hit
+    got = saved_files.disk_get("tool_design", ck, over_updates=True)
+    if got is not None:
+        try:
+            value, made = got
+            if made["at"] >= after and value[2] is not None:
+                return value, made
+        except (TypeError, ValueError, KeyError, IndexError):      # kept by an older format: made again
+            return None
+    return None
+
+
+def tool_design_kept(part_id: int, key: str | None = None) -> dict | None:
+    """When the kept design of the part was made (None = none kept, it is made when asked)."""
+    ck = (part_id, key, _design_fingerprint(part_id, files=False))
+    hit = _kept_design(part_id, ck)
+    if not hit:
+        return None
+    from datetime import datetime as _dt
+    from . import saved_files
+    made = hit[1]
+    return {"at": _dt.fromtimestamp(made["at"]).strftime("%Y-%m-%d %H:%M"),
+            "older_software": made.get("software") != saved_files.software_stamp()[:16]}
+
+
 def tool_designs(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
-    """(part, revision, [(stage no, design)]): the kept design while nothing it depends on has changed, else designed now
+    """(part, revision, [(stage no, design)]): the kept design while the part's own data has not changed, else designed now
     (requests for the same part wait for one design instead of each making their own)."""
-    fp = _design_fingerprint(part_id)
+    import time
+    from . import saved_files
+    fp = _design_fingerprint(part_id, files=False)
     ck = (part_id, key, fp)
     with _DESIGN_CACHE_LOCK:
         lock = _DESIGN_KEY_LOCKS.setdefault((part_id, key), threading.Lock())
     with lock:
-        with _DESIGN_CACHE_LOCK:
-            hit = _DESIGN_CACHE.get(ck)
-            full = _DESIGN_CACHE.get((part_id, None, fp)) if key else None
-            if hit:
-                _DESIGN_CACHE.move_to_end(ck)
-        if hit:
-            return _design_copy(*hit)
-        if full and any(des["key"] == key for _, des in full[2]):
-            d, rev, designs = full
-            return _design_copy(d, rev, [(k, des) for k, des in designs if des["key"] == key])
-        from . import saved_files
-        value = saved_files.disk_get("tool_design", ck)          # stage 47: kept on disk, so a restart does not design again
-        if value is None:
+        hit = _kept_design(part_id, ck)
+        if hit is None and key:
+            full = _kept_design(part_id, (part_id, None, fp))
+            if full and any(des["key"] == key for _, des in full[0][2]):
+                d, rev, designs = full[0]
+                return _design_copy(d, rev, [(k, des) for k, des in designs if des["key"] == key])
+        if hit is None:
+            started = time.time()
             value = _tool_designs_build(part_id, key)
-            if _design_fingerprint(part_id) == fp:
-                saved_files.disk_put("tool_design", ck, value)
-        if _design_fingerprint(part_id) == fp:       # nothing changed while designing: keep it
+            made = {"at": started, "software": saved_files.software_stamp()[:16]}
+            if _design_fingerprint(part_id, files=False) == fp:      # nothing changed while designing: keep it
+                saved_files.disk_put("tool_design", ck, (value, made), over_updates=True)
+            hit = (value, made)
+        if _design_fingerprint(part_id, files=False) == fp:
             with _DESIGN_CACHE_LOCK:
-                _DESIGN_CACHE[ck] = value
+                _DESIGN_CACHE[ck] = hit
+                _DESIGN_CACHE.move_to_end(ck)
                 while len(_DESIGN_CACHE) > _DESIGN_CACHE_LIMIT:
                     _DESIGN_CACHE.popitem(last=False)
-        return _design_copy(*value)
+        return _design_copy(*hit[0])
+
+
+# Stage 77m: the Tool design and FEA tabs ask with ?wait=0. A design that is not kept yet is made in its own process
+# (OpenCascade holds Python's GIL for seconds at a time: made inside the app it froze every page and the log in for the
+# minutes a large tool takes); the tab shows "Working… N min" meanwhile and fills in by itself, or the reason and Try again.
+_BUILDS: dict = {}
+_BUILDS_LOCK = threading.Lock()
+
+
+def _design_child(part_id: int, err_file: str) -> None:
+    """The design's own process: make the tool design (kept on disk for the app); an error is written for the app."""
+    try:
+        tool_designs(part_id)
+    except BaseException as exc:  # noqa: BLE001 - the app shows the reason
+        Path(err_file).write_text(str(exc) or exc.__class__.__name__, encoding="utf-8")
+        raise SystemExit(2) from None
+
+
+def _pack_making_design(part_id: int) -> dict | None:
+    """The output pack of the part being made now (it makes the same design; the tab waits for it)."""
+    try:
+        from . import output_pack
+        for p in output_pack.packs(part_id)[:2]:
+            if p.get("status") == "running":
+                return p
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def tool_design_now(part_id: int, fresh: bool = False, again: bool = False) -> dict:
+    """What the Tool design tab shows now: the summary when a design is kept (or the design is made here: DTC_PACK_PROCESS=0,
+    or no disk keep), else {"working": ...} while its own process makes it, or {"failed": reason}. fresh = make it again
+    with the current software and master data; again = try again after a failure."""
+    import os
+    import tempfile
+    import time
+    from . import saved_files
+    if fresh:
+        mark_fresh(part_id)
+    if (os.environ.get("DTC_PACK_PROCESS", "1").strip() == "0" or os.environ.get("DTC_NO_DISK_KEEP")
+            or tool_design_kept(part_id) is not None):
+        return tool_design_summary(part_id)
+    with _BUILDS_LOCK:
+        b = _BUILDS.get(part_id)
+        if b and not b["proc"].is_alive():
+            b["proc"].join(0)
+            err = ""
+            try:
+                err = Path(b["err"]).read_text(encoding="utf-8").strip()
+            except OSError:
+                pass
+            Path(b["err"]).unlink(missing_ok=True)
+            if err or b["proc"].exitcode:
+                b["failed"] = err or (f"The tool design's own process ended before the design was made (exit code "
+                                      f"{b['proc'].exitcode}; most likely the PC ran out of memory).")
+            else:
+                _BUILDS.pop(part_id, None)
+                b = None
+                if tool_design_kept(part_id) is None:       # the data changed while it was made: make it now, here
+                    return tool_design_summary(part_id)
+        if b and b.get("failed") and not again:
+            return {"part_id": part_id, "failed": b["failed"]}
+        if b and b.get("failed"):
+            _BUILDS.pop(part_id, None)
+            b = None
+        if b is None:
+            p = _pack_making_design(part_id)
+            if p:
+                return {"part_id": part_id, "working": True, "by_pack": p.get("rev"), "pct": p.get("progress") or 0,
+                        "started": None}
+            import multiprocessing
+            err = Path(tempfile.gettempdir()) / f"dtc-design-{os.getpid()}-{part_id}.txt"
+            err.unlink(missing_ok=True)
+            proc = multiprocessing.get_context("spawn").Process(target=_design_child, args=(part_id, str(err)),
+                                                                name=f"tool-design-{part_id}", daemon=True)
+            proc.start()
+            b = _BUILDS[part_id] = {"proc": proc, "err": str(err), "started": time.time()}
+        if tool_design_kept(part_id) is not None:          # made meanwhile (by the pack or this process)
+            return tool_design_summary(part_id)
+        return {"part_id": part_id, "working": True, "started": b.get("started"), "seconds": round(time.time() - (b.get("started") or time.time()))}
 
 
 def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
@@ -3751,9 +3897,9 @@ def _internals(des: dict) -> dict:
 
 
 def tool_design_summary(part_id: int) -> dict:
-    """What the part panel lists: each tool with its parts (no geometry)."""
+    """What the part panel lists: each tool with its parts (no geometry), and when the kept design was made."""
     d, rev, designs = tool_designs(part_id)
-    return {"part_id": part_id, "rev": rev["rev"], "tools": [
+    return {"part_id": part_id, "rev": rev["rev"], "kept": tool_design_kept(part_id), "tools": [
         {"stage": k, "key": des["key"], "name": des["name"], "notes": des["notes"], "review": des.get("review"), "shut_height": des["shut_height"],
          "die_set": des["die_set"], "rules_are_examples": des["rules_are_examples"], "internals": _internals(des),
          "systems": des.get("systems"), "gates": [{k: v for k, v in g.items() if k != "cell"} for g in des.get("gates") or []],
@@ -3866,8 +4012,12 @@ def prepare_downloads(part_id: int, key: str | None = None) -> dict:
     def work():
         token = auth.set_current(who) if who else None
         try:
-            tool_design_file(part_id, "pdf", key)
-            tool_design_file(part_id, "zip", key)
+            from . import saved_files
+            for kind in ("pdf", "zip"):
+                # stage 77m: a file the output pack saved for this data is handed out as it is: not made again here
+                if saved_files.find(part_id, saved_files.file_key(f"tool-design.{kind}", f"die={key}" if key else "")):
+                    continue
+                tool_design_file(part_id, kind, key)
         except Exception:                        # the download itself shows the error when clicked
             pass
         finally:

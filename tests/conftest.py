@@ -20,6 +20,9 @@ def master_data_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("DTC_BACKUP_FOLDER", str(tmp_path / "backups"))
     # logins are on by default; the tests run without them unless a test turns them on (test_server_mode)
     monkeypatch.setenv("DTC_MODE", "local")
+    # output packs are made in the test process (stage 77m makes them in their own process in the app; the tests that
+    # check that turn it on themselves)
+    monkeypatch.setenv("DTC_PACK_PROCESS", "0")
     return copy
 
 
