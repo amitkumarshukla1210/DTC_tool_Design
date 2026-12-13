@@ -41,6 +41,8 @@ def test_viewer_page_has_every_part_with_its_data_and_cost():
     centre = lambda p: p["locs"][0][2] + (min(p["v"][2::3]) + max(p["v"][2::3])) / 2
     plates = {p["name"]: centre(p) for p in made}
     assert plates["Cavity insert"] != plates["A plate (cavity side)"] and plates["Core insert"] != plates["B plate (core side)"]   # own levels
+    assert 'menu.id = "pmenu"' in r.text and "contextmenu" in r.text and "Open 3D viewer in new window" in r.text   # 77i right-click
+    assert "/viewer?src=" in r.text and "tool-design/parts/" in r.text
     assert "getContext(\"webgl\"" in r.text and "http" not in r.text.split("<script>")[1].split("const D")[0]          # nothing from the internet
 
 

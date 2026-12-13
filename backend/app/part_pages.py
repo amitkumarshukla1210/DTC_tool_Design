@@ -316,10 +316,20 @@ def outputs(part_id: int) -> dict:
             if not pack_file and x["label"] in older:
                 pk, k = older[x["label"]]
                 pack_file = f"/api/parts/{part_id}/output-packs/{pk['id']}/items/{k}"
-                state = "ready"
-                reason = f"from {pk['rev']}" + (" (made before the last change)" if ov["out_of_date"] or it else "")
+                if latest.get("status") not in ("running", "queued"):
+                    state, reason = "ready", f"from {pk['rev']}"        # the newer pack stopped / failed: the older file stands
+                else:                                                  # the newer pack is on its way: its state and %, the
+                    reason = f"{pk['rev']} file meanwhile"             # older file downloadable meanwhile
+                if ov["out_of_date"]:
+                    reason += " (made before the last change)"
+            raw = (it or {}).get("status")
+            pct = 100 if state == "ready" else ((it or {}).get("pct") or 0) if raw == "running" else 0 if raw == "waiting" else None
             items.append({"label": x["label"], "kind": x["kind"], "link": link, "pack_file": pack_file, "state": state, "reason": reason,
+                          "pct": pct,
                           "tab": {"sim": "sim", "fea": "fea"}.get(x["group"]) if x["kind"] != "get" else None})
         groups.append({"key": col["key"], "label": col["label"], "items": items})
+    every = [it for g in groups for it in g["items"]]
     return {"part_id": part_id, "part_type": ov["part_type"], "groups": groups, "out_of_date": ov["out_of_date"],
+            "files_ready": sum(1 for it in every if it["state"] == "ready"), "files_total": len(every),
+            "files_with_file": sum(1 for it in every if it["pack_file"]),
             "latest": {k: latest.get(k) for k in ("id", "rev", "status", "progress", "zip_name", "created_at")} if latest else None}

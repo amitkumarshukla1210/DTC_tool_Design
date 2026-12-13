@@ -131,6 +131,11 @@ _PAGE = r"""<!DOCTYPE html>
   #list div { padding: 5px 14px; cursor: pointer; border-bottom: 1px solid #f0f2f5; display: flex; gap: 8px; }
   #list div:hover, #list div.on { background: #e8f0fb; } #list span.sw { width: 12px; height: 12px; border-radius: 2px; flex: none; margin-top: 2px; }
   #hint { position: absolute; left: 12px; bottom: 10px; font-size: 12px; color: #5b6878; }
+  #pmenu { position: fixed; z-index: 10; background: #fff; border: 1px solid #c9d2dd; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.18);
+           padding: 6px; min-width: 240px; font-size: 13px; display: flex; flex-direction: column; gap: 2px; }
+  #pmenu[hidden] { display: none; } #pmenu b { padding: 4px 8px; font-size: 12px; color: #5b6878; }
+  #pmenu button, #pmenu a { text-align: left; background: none; border: 0; padding: 6px 8px; border-radius: 4px; cursor: pointer;
+           color: #0e1a2c; text-decoration: none; font: inherit; } #pmenu button:hover, #pmenu a:hover { background: #e8f0fb; }
 </style></head><body>
 <div id="bar"><b>__TITLE__</b>
   <label>Explode <input type="range" id="explode" min="0" max="100" value="0" /></label>
@@ -139,7 +144,7 @@ _PAGE = r"""<!DOCTYPE html>
   <label><input type="checkbox" id="ghost" checked /> See through the others when a part is selected</label>
   <button id="reset">Reset view</button></div>
 <canvas id="gl"></canvas>
-<div id="side"><div id="info"><h3>Click a part</h3><p>Drag to rotate, wheel to zoom, right-drag to move. Click a part (or a row below) to see its data.</p></div><div id="list"></div></div>
+<div id="side"><div id="info"><h3>Click a part</h3><p>Drag to rotate, wheel to zoom, right-drag to move. Click a part (or a row below) to see its data; right-click a row to open that part alone in the 3D viewer.</p></div><div id="list"></div></div>
 <div id="hint"></div>
 <script>
 const D = __DATA__;
@@ -252,6 +257,35 @@ function info(k) {
 document.getElementById("list").innerHTML = parts.map((p) => `<div><span class="sw" style="background:rgb(${p.rgb.map((c) => Math.round(c * 255)).join(",")})"></span>
   <span>${esc(p.item)} · ${esc(p.name)}${p.qty > 1 ? " × " + p.qty : ""}</span></div>`).join("");
 document.querySelectorAll("#list div").forEach((d, i) => d.addEventListener("click", () => info(i)));
+// stage 77i: right-click a tool part (row) -> open it alone in the 3D viewer in a new window, or download its STEP / STL.
+// Only when the page comes from the app (/api/parts/<id>/tool-design.html); a copy opened from a ZIP has no server.
+const LIVE = location.pathname.match(/^\/api\/parts\/(\d+)\/tool-design\.html$/);
+const DIE = new URLSearchParams(location.search).get("die") || "";
+function partUrl(p, kind) {
+  return `/api/parts/${LIVE[1]}/tool-design/parts/${encodeURIComponent(p.item)}.${kind}` + (DIE ? `?die=${encodeURIComponent(DIE)}` : "");
+}
+function open3d(i) {
+  const p = parts[i];
+  window.open(`/viewer?src=${encodeURIComponent(partUrl(p, "stl"))}&type=stl&name=${encodeURIComponent(`${D.part_code} · ${p.item} ${p.name}`)}`, "_blank");
+}
+const menu = document.createElement("div");
+menu.id = "pmenu";
+menu.hidden = true;
+document.body.appendChild(menu);
+document.addEventListener("click", () => { menu.hidden = true; });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") menu.hidden = true; });
+document.querySelectorAll("#list div").forEach((d, i) => d.addEventListener("contextmenu", (e) => {
+  const p = parts[i];
+  if (!LIVE || p.item === "REF") return;                  // the workpiece and an offline copy keep the browser menu
+  e.preventDefault();
+  info(i);
+  menu.innerHTML = `<b>${esc(p.item)} · ${esc(p.name)}</b><button type="button" data-m="view">🧊 Open 3D viewer in new window</button>
+    <a href="${partUrl(p, "step")}">⬇ STEP</a><a href="${partUrl(p, "stl")}">⬇ STL</a>`;
+  menu.querySelector('[data-m="view"]').onclick = () => { menu.hidden = true; open3d(i); };
+  menu.style.left = Math.min(e.clientX, innerWidth - 260) + "px";
+  menu.style.top = Math.min(e.clientY, innerHeight - 120) + "px";
+  menu.hidden = false;
+}));
 document.getElementById("hint").textContent = (D.tool_cost_inr ? "Tool cost ₹ " + fmt(D.tool_cost_inr) + " (production data: parts + standard parts + tool level)" : "")
   + (D.motion ? `${D.tool_cost_inr ? " · " : ""}opening stroke ${fmt(D.motion.opening_mm)} mm, ejector stroke ${fmt(D.motion.eject_mm)} mm (Mould systems)` : "");
 let drag = null, moved = false;

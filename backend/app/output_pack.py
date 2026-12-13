@@ -444,6 +444,7 @@ def _run(pack_id: int) -> None:
             done_w += w
             return
         it["status"] = "running"
+        it["pct"] = 0                                # stage 77i: every output shows how far it is
         progress(step=it["label"])
         t0 = time.time()
         try:
@@ -453,7 +454,10 @@ def _run(pack_id: int) -> None:
                     it |= {"status": "done", "reused": prev["rev"], "design_key": design_key(),
                            "note": f"tool design unchanged since {prev['rev']}: its result is used", "run_id": prev.get("run_id")}
                 else:
-                    _do_job(client, base, it, lambda f: progress(w * f, it["label"]), stopped)
+                    def job_progress(f):
+                        it["pct"] = round(100 * max(0.0, min(1.0, f)))
+                        progress(w * f, it["label"])
+                    _do_job(client, base, it, job_progress, stopped)
                     if it.get("status") == "done":
                         it["design_key"] = design_key()
             elif it["kind"] == "get":

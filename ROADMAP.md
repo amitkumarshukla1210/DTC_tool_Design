@@ -201,6 +201,7 @@ Storage
 | ✅ 77f | **Backups only when you make one:** DTC_Start.bat and DTC_Update.bat make no full backup (setting `auto_backup = no`, default); the update keeps a small copy of the master data for DTC_Rollback.bat; a restore copies only the parts it replaces first | this PR |
 | ✅ 77g | **Formed holes / ribs flattened fast and in place:** one boolean for all openings + ray test (100 formed holes 2 s, was > 5 min: part page hung on "Loading the part"); hole outlines with a location baked before the offset; widening works for inner wires | PR 119 |
 | ✅ 77h | **Finished output pack used again:** Make output pack on an unchanged part returns the finished pack (Make again anyway forces one); the Files tab shows the last finished files while a newer pack runs | this PR |
+| ✅ 77i | **% done per output + right-click 3D viewer:** each output card shows % and a bar, header "x of N files ready"; right-click a tool BOM part on the 3D page → Open 3D viewer in new window / STEP / STL | this PR |
 | ✅ 74b | **Strip rows + fixes:** material per part for the stage tool and the progressive die (same Strip rules as the RM cost, yield = net area ÷ pitch × width); FEA mesh made coarser by itself above `fea_max_elements`; update-kit backup shows progress and skips the re-buildable cache | PR 107 |
 
 Stages are built in this order unless you change it. Each stage starts with questions on its key decisions.
