@@ -835,6 +835,11 @@ document.addEventListener("click", async (e) => {
     t.disabled = true;
     await api(`/api/parts/${t.dataset.part}/output-packs/${t.dataset.pack}/stop`, { method: "POST" }).catch(() => null);
     if (part && String(part.id) === t.dataset.part) packLoad();
+  } else if (t.classList.contains("pk-next")) {                     // stage 77j: this waiting pack runs next
+    t.disabled = true;
+    try { await api(`/api/parts/${t.dataset.part}/output-packs/${t.dataset.pack}/next`, { method: "POST" }); }
+    catch (err) { status($("pkStatus"), err.message, "error"); }
+    if (part && String(part.id) === t.dataset.part) packLoad();
   }
 });
 document.addEventListener("change", async (e) => {

@@ -2510,6 +2510,12 @@ def part_output_pack_stop(part_id: int, pack_id: int):
     return _pack(lambda m: m.stop(part_id, pack_id))
 
 
+@app.post("/api/parts/{part_id}/output-packs/{pack_id}/next")
+def part_output_pack_next(part_id: int, pack_id: int):
+    """Stage 77j: a waiting pack runs next (right after the one being made now)."""
+    return _pack(lambda m: m.make_next(part_id, pack_id))
+
+
 @app.put("/api/parts/{part_id}/output-packs/auto")
 def part_output_pack_auto(part_id: int, data: dict):
     return _pack(lambda m: m.set_auto(part_id, bool(data.get("enabled"))))

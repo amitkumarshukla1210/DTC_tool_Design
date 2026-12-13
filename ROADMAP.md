@@ -202,6 +202,7 @@ Storage
 | ✅ 77g | **Formed holes / ribs flattened fast and in place:** one boolean for all openings + ray test (100 formed holes 2 s, was > 5 min: part page hung on "Loading the part"); hole outlines with a location baked before the offset; widening works for inner wires | PR 119 |
 | ✅ 77h | **Finished output pack used again:** Make output pack on an unchanged part returns the finished pack (Make again anyway forces one); the Files tab shows the last finished files while a newer pack runs | this PR |
 | ✅ 77i | **% done per output + right-click 3D viewer:** each output card shows % and a bar, header "x of N files ready"; right-click a tool BOM part on the 3D page → Open 3D viewer in new window / STEP / STL | this PR |
+| ✅ 77j | **Line of output packs:** the pack a person asked for runs before automatic revisions (also after a restart: no longer strictly oldest first); "Make this pack next" moves a waiting pack to the front; a waiting pack shows its place in the line and the pack being made now (Files tab, Output pack tab, Output packs page); Files tab output cards coloured by percent (100 % green, 1-99.99 % dark grey, below 1 % white) | this PR |
 | ✅ 74b | **Strip rows + fixes:** material per part for the stage tool and the progressive die (same Strip rules as the RM cost, yield = net area ÷ pitch × width); FEA mesh made coarser by itself above `fea_max_elements`; update-kit backup shows progress and skips the re-buildable cache | PR 107 |
 
 Stages are built in this order unless you change it. Each stage starts with questions on its key decisions.

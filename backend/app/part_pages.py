@@ -283,6 +283,13 @@ def timeline_xlsx(part_id: int) -> tuple[bytes, str]:
 
 # ---------- Output ----------
 
+def pct_band(pct) -> str:
+    """Colour of an output card by the % it shows (stage 77j, Amit's rule): 100 % = done (green, white text),
+    1 % to 99.99 % = run (dark grey, white text), below 1 % or no % = wait (white, black text)."""
+    p = float(pct or 0)
+    return "done" if p >= 100 else "run" if p >= 1 else "wait"
+
+
 def outputs(part_id: int) -> dict:
     """Every output of the part's process, grouped like the Output pack, with its live link and its state in the latest pack."""
     from . import output_pack
@@ -322,14 +329,17 @@ def outputs(part_id: int) -> dict:
                     reason = f"{pk['rev']} file meanwhile"             # older file downloadable meanwhile
                 if ov["out_of_date"]:
                     reason += " (made before the last change)"
+            if latest and latest.get("status") == "queued" and state == "waiting" and not reason and latest.get("place"):
+                reason = f"in line, place {latest['place']}"            # stage 77j: why it waits (was: no reason at all)
             raw = (it or {}).get("status")
             pct = 100 if state == "ready" else ((it or {}).get("pct") or 0) if raw == "running" else 0 if raw == "waiting" else None
             items.append({"label": x["label"], "kind": x["kind"], "link": link, "pack_file": pack_file, "state": state, "reason": reason,
-                          "pct": pct,
+                          "pct": pct, "band": pct_band(pct),
                           "tab": {"sim": "sim", "fea": "fea"}.get(x["group"]) if x["kind"] != "get" else None})
         groups.append({"key": col["key"], "label": col["label"], "items": items})
     every = [it for g in groups for it in g["items"]]
     return {"part_id": part_id, "part_type": ov["part_type"], "groups": groups, "out_of_date": ov["out_of_date"],
             "files_ready": sum(1 for it in every if it["state"] == "ready"), "files_total": len(every),
             "files_with_file": sum(1 for it in every if it["pack_file"]),
-            "latest": {k: latest.get(k) for k in ("id", "rev", "status", "progress", "zip_name", "created_at")} if latest else None}
+            "latest": {k: latest.get(k) for k in ("id", "rev", "status", "progress", "zip_name", "created_at", "step", "place", "line_text")}
+            if latest else None}

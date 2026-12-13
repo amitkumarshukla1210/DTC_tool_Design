@@ -581,6 +581,7 @@ output_packs = Table(
     Column("design_stage", String(60), default=""),
     Column("part_type", String(30), default=""),
     Column("auto", Boolean, default=False),
+    Column("priority", Integer, default=0),             # stage 77j: > 0 = moved to the front of the line (newest press first)
     Column("error", String(500), default=""),
     Column("user_id", Integer),
     Column("created_by", String(100), default=""),
