@@ -2594,6 +2594,30 @@ when the part page opens. The parts list and the top menu never stay empty: *Loa
 *Try again*; the menu asks again until it has your name. The app also gets more request threads, so one slow page does not hold
 the quick ones.
 
+**Every die gets its strength check, in minutes (stage 77n).** One part that could not be checked used to stop the whole FEA,
+so Dies 2-4 stayed *not checked on this revision*; and the slug escapes of a slotted part (a few tenths of a mm apart) made
+meshes of 150,000-380,000 elements that CalculiX could not solve in 10 minutes. Now every part is checked: a part that cannot
+be is shown with its reason (*NOT CHECKED*) and the others still get their result. Through openings closer to each other than
+half of `fea_mesh_mm` are taken as one opening in the check (the thin webs left out: the plate is a little weaker in the check
+than in the tool, on the safe side; the note says so). A mesh or solve that takes longer than 5 minutes is made coarser and
+solved again by itself (at most twice). A part that is the same as one already solved in the check (same shape, outline and
+support) is not solved again: its result is scaled to its own force (a linear check). The time per part is shown. On the
+slotted test part all five parts took 2 min 12 s (before: stopped after 12 min with two checked). A strength check result,
+a saved simulation, a worked-out cost, a supplier or a tool review no longer makes the kept tool design out of date.
+
+**Design analysis is kept, with a Calculation column (stage 77n).** The *Design analysis* tab used to read the 3D model and
+go over every face again on every opening (about 8 s for a slotted sheet part, longer while a pack runs), inside the app. Now
+it is kept until the part's own data, the master data or the software changes; one not kept yet is worked out in its own
+process while the tab shows *Working…*. Every table with *Formula / rule* and *Value for this part* has a **Calculation**
+column between them: the formula with this part's own numbers, ending on the value (e.g. *blank_dia 54.9 ÷ max(draw_dia 50,
+0.001) = 1.098*); an if / else rule says which branch was used and why (*draw_depth 4 > 0 is true, so …*); the design force
+says how it comes from the stages. The PDF has the column too.
+
+**Master data edits reach the kept tool designs (stage 77n).** A master data change saved or uploaded on a *Master data* page
+(mould & die database, master data, costing setup, register setup) makes the tool designs fresh the next time they are
+opened; an update, which only merges the master data files outside the app, still keeps them. PDFs get their logo and name
+again with the newer PDF library (pypdf 6 refused the old way of merging the stamp, so downloads went out without it).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

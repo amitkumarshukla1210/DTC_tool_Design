@@ -3569,6 +3569,13 @@ def _file_stamp(path) -> tuple:
         return (str(path), None, None)
 
 
+# Stage 77n: history lines that only record a RESULT (an FEA check, a saved simulation, a cost worked out, a supplier,
+# a tool review) do not change the tool design, so they must not make the kept tool design out of date. Before, every
+# strength check result wrote such a line and threw the kept tool design away, even in the middle of an output pack.
+RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_cost_calculated", "piece_cost_calculated",
+                       "supplier_added", "supplier_changed", "supplier_removed", "tool_review")
+
+
 def _design_fingerprint(part_id: int, files: bool = True) -> str:
     """Everything a tool design depends on: the part row (status = release), its revisions, stored tool costs, inserts,
     drawing data, the design skills, and the master data files (rates, mould & die database, register setup, master data).
@@ -3590,7 +3597,8 @@ def _design_fingerprint(part_id: int, files: bool = True) -> str:
                 [(r[0], str(r[1])) for r in conn.execute(select(db.tool_drawing_data.c.id, db.tool_drawing_data.c.edited_at)
                                                          .where(db.tool_drawing_data.c.part_id == part_id))],
                 mx(db.design_skill_events.c.id), mx(db.design_skill_status.c.id),
-                mx(db.history.c.id, (db.history.c.entity == "part") & (db.history.c.entity_id == part_id))]
+                mx(db.history.c.id, (db.history.c.entity == "part") & (db.history.c.entity_id == part_id)
+                   & db.history.c.action.notin_(RESULT_ONLY_ACTIONS))]
     if files:
         bits += [_file_stamp(costing_db.path()), _file_stamp(master_data.path())]
     return hashlib.sha1(json.dumps(bits, default=str, sort_keys=True).encode()).hexdigest()
@@ -3618,11 +3626,26 @@ def _fresh_path(part_id: int) -> Path:
 
 
 def _fresh_after(part_id: int) -> float:
-    """Time of the last "make it fresh" of the part (0 = never): a kept design made before it is not used."""
-    try:
-        return float(_fresh_path(part_id).read_text().strip() or 0)
-    except (OSError, ValueError):
-        return 0.0
+    """Time of the last "make it fresh" of the part or of the last master data edit made in the app (0 = never): a kept
+    design made before it is not used."""
+    out = 0.0
+    for p in (_fresh_path(part_id), _fresh_path(0).with_name("master-data-edited.txt")):
+        try:
+            out = max(out, float(p.read_text().strip() or 0))
+        except (OSError, ValueError):
+            pass
+    return out
+
+
+def master_data_edited() -> None:
+    """Stage 77n: a master data edit made in the app (a Master data page saved or uploaded) makes every tool design
+    fresh. An update only merges the master data files outside the app, so the kept designs stay (stage 77m)."""
+    import time
+    p = _fresh_path(0).with_name("master-data-edited.txt")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(repr(time.time()))
+    with _DESIGN_CACHE_LOCK:
+        _DESIGN_CACHE.clear()
 
 
 def mark_fresh(part_id: int) -> None:

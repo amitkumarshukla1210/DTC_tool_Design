@@ -64,7 +64,7 @@ def test_skill_can_be_switched_off_and_on_and_needs_its_rule():
     assert client.post("/api/design-skills/status", json=key | {"value": "9.9", "active": False}).status_code == 400
     d = mould_db.tables()
     d["design_rules"] = [r for r in d["design_rules"] if r["parameter"] != "skill_min_parts"]
-    mould_db.write(d)
+    assert client.put("/api/mould-db", json=d).status_code == 200                      # the master data edited in the app
     assert insert(c)[1]["effective"]["finish_ra"] != 0.8                              # no rule in master data: nothing applied
 
 
