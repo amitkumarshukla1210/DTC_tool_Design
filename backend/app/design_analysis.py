@@ -20,10 +20,14 @@ changes a cost or a design: it only explains them. PDF: pdf().
 """
 from __future__ import annotations
 
+import copy
+import hashlib
 import io
 import math
+import threading
+from pathlib import Path
 
-from . import master_data, register, register_setup
+from . import formula, master_data, register, register_setup
 
 # Parameters (part type sheet_metal / general), added by seed() when missing; the value here is only the fall-back
 ANALYSIS_PARAMETERS = {
@@ -252,7 +256,7 @@ def trace_logic(tr: dict) -> list[dict]:
                "source": f"{sheet} → {src['row']}" if sheet and src.get("row") else sheet or n.get("description") or
                ("calculated from " + ", ".join(i.get("name") or "" for i in n.get("inputs") or []) if n.get("inputs") else "tool cost engine"),
                "is_example": bool(src.get("is_example")), "node": k, "kind": n.get("kind"),
-               "dies": [k.split(":", 1)[0]] if k.split(":", 1)[0] in dies else []}
+               "dies": [k.split(":", 1)[0]] if k.split(":", 1)[0] in dies else []} | _node_calc(n, nodes)
         if ":bom:" in f":{k}" and k.endswith(":qty"):
             if isinstance(n.get("value"), (int, float)) and n["value"] > 0:
                 row["source"] = n.get("description") or row["source"]
@@ -286,6 +290,22 @@ def trace_logic(tr: dict) -> list[dict]:
     return out
 
 
+def _node_calc(n: dict, nodes: dict) -> dict:
+    """Stage 77n: the Calculation column of a trace row - its formula with the values of its inputs put in."""
+    if n.get("kind") != "calculated" or not n.get("formula"):
+        return {}
+    env = {i["name"]: nodes[i["node"]]["value"] for i in n.get("inputs") or [] if i.get("node") in nodes}
+    if n.get("method"):                                  # a value found by a search in code: say what it used
+        return {"calc": "worked out from " + ", ".join(f"{k} {formula._num(v)}" for k, v in env.items()
+                                                       if isinstance(v, (int, float)))} if env else {}
+    cf = formula.calc_fields(n["formula"], env)
+    ov = n.get("override") or {}
+    if cf and ov:                                        # your value for this part replaces the rule's
+        return {"calc": f"changed for this part ({ov.get('note') or 'your value'}); the rule gives {cf['calc']} = "
+                        f"{formula._num(cf['calc_value'])}"}
+    return cf
+
+
 def _merge(rows: list) -> list:
     """Rows that are the same in several dies (same rule, formula and value) shown once, with the dies named."""
     out, at = [], {}
@@ -309,12 +329,126 @@ def _steps_group(key, title, note, steps, sheet):
     return {"key": key, "title": title, "note": note, "rows": [
         {"label": s.get("label") or s.get("name"), "formula": s.get("formula") or "", "value": s.get("value"),
          "unit": s.get("unit") or "", "source": sheet, "is_example": bool(s.get("is_example")), "node": None, "kind": "calculated"}
-        for s in steps]}
+        | {k: s[k] for k in ("calc", "calc_value") if k in s} for s in steps]}
 
 
 # ---------- the analysis ----------
 
+# Stage 77n: the design analysis is kept. Before, every opening of the tab read the 3D model again and went over every face
+# (about 8 s for a sheet part with many slots, longer while an output pack runs) inside the app, where OpenCascade holds
+# Python's lock: the tab stayed on "Reading the 3D model…" and other pages waited too. Now the result is kept (in memory and
+# on disk) until the part's own data, the master data or the software changes, and a result not kept yet is worked out in
+# its own process while the tab shows "Working…".
+_KEPT: dict = {}
+_KEPT_LOCK = threading.RLock()                # now() looks at the kept result while it holds it
+_STAMPS: dict = {}
+_BUILDS: dict = {}
+
+
+def _content(path) -> str:
+    """What a master data file holds (hashed once per file time and size)."""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return ""
+    k = (str(path), st.st_size, st.st_mtime_ns)
+    if k not in _STAMPS:
+        _STAMPS.clear() if len(_STAMPS) > 32 else None
+        _STAMPS[k] = hashlib.sha1(Path(path).read_bytes()).hexdigest()[:16]
+    return _STAMPS[k]
+
+
+def key(part_id: int) -> tuple:
+    from . import costing_db
+    return (part_id, register._design_fingerprint(part_id, files=False), _content(master_data.path()), _content(costing_db.path()))
+
+
+def kept(part_id: int) -> dict | None:
+    """The kept design analysis of the part's current data, else None."""
+    from . import saved_files
+    k = key(part_id)
+    with _KEPT_LOCK:
+        if k in _KEPT:
+            return copy.deepcopy(_KEPT[k])
+    got = saved_files.disk_get("design_analysis", k)
+    if isinstance(got, dict):
+        with _KEPT_LOCK:
+            _KEPT[k] = got
+        return copy.deepcopy(got)
+    return None
+
+
 def run(part_id: int) -> dict:
+    """The design analysis of the part: kept, else worked out now (and kept)."""
+    from . import saved_files
+    got = kept(part_id)
+    if got is not None:
+        return got
+    k = key(part_id)
+    out = _work_out(part_id)
+    with _KEPT_LOCK:
+        if len(_KEPT) > 64:
+            _KEPT.clear()
+        _KEPT[k] = out
+    saved_files.disk_put("design_analysis", k, out)
+    return copy.deepcopy(out)
+
+
+def _child(part_id: int, err_file: str) -> None:
+    """Its own process: work the analysis out and keep it on disk; an error is written for the app."""
+    try:
+        run(part_id)
+    except BaseException as exc:  # noqa: BLE001 - the app shows the reason
+        Path(err_file).write_text(str(exc) or exc.__class__.__name__, encoding="utf-8")
+        raise SystemExit(2) from None
+
+
+def now(part_id: int, again: bool = False) -> dict:
+    """What the Design analysis tab shows now: the analysis when it is kept (or worked out here: DTC_PACK_PROCESS=0 or no
+    disk keep), else {"working": ...} while its own process works it out, or {"failed": reason} (again = try again)."""
+    import multiprocessing
+    import os
+    import tempfile
+    import time
+    if os.environ.get("DTC_PACK_PROCESS", "1").strip() == "0" or os.environ.get("DTC_NO_DISK_KEEP"):
+        return run(part_id)
+    got = kept(part_id)
+    if got is not None:
+        return got
+    with _KEPT_LOCK:
+        b = _BUILDS.get(part_id)
+        if b and not b["proc"].is_alive():
+            b["proc"].join(0)
+            try:
+                err = Path(b["err"]).read_text(encoding="utf-8").strip()
+            except OSError:
+                err = ""
+            Path(b["err"]).unlink(missing_ok=True)
+            if err or b["proc"].exitcode:
+                b["failed"] = err or (f"The design analysis' own process ended before it was ready (exit code {b['proc'].exitcode}; "
+                                      "most likely the PC ran out of memory).")
+            else:
+                _BUILDS.pop(part_id, None)
+                b = None
+        if b and b.get("failed") and not again:
+            return {"part_id": part_id, "failed": b["failed"]}
+        if b and (b.get("failed") or b.get("key") != key(part_id)):
+            _BUILDS.pop(part_id, None)
+            b = None
+        if b is None:
+            got = kept(part_id)                       # ready meanwhile (its process ended between the two looks)
+            if got is not None:
+                return got
+            err = Path(tempfile.gettempdir()) / f"dtc-analysis-{os.getpid()}-{part_id}.txt"
+            err.unlink(missing_ok=True)
+            proc = multiprocessing.get_context("spawn").Process(target=_child, args=(part_id, str(err)),
+                                                                name=f"design-analysis-{part_id}", daemon=True)
+            proc.start()
+            b = _BUILDS[part_id] = {"proc": proc, "err": str(err), "started": time.time(), "key": key(part_id)}
+    return {"part_id": part_id, "working": True, "seconds": round(time.time() - b["started"])}
+
+
+def _work_out(part_id: int) -> dict:
     d, rev, shape = register._revision_shape(part_id)
     proc = register_setup.processes().get(d["process"]) or {}
     part_type = proc.get("part_type") or ""
@@ -444,24 +578,27 @@ def _sheet(part_id, shape, out):
                                   if isinstance(k["worst"].get("formula"), dict) else str(k["worst"].get("formula") or ""),
                                   "value": k["worst"]["value"], "unit": k["worst"].get("unit") or "",
                                   "source": "Mould & die database → Crack rules, Sheet formability",
-                                  "is_example": bool(cc.get("is_example")), "node": None, "kind": "check"} for lab, k in kinds.items()]})
+                                  "is_example": bool(cc.get("is_example")), "node": None, "kind": "check"} | _crack_calc(k["worst"])
+                                 for lab, k in kinds.items()]})
     except Exception as exc:                             # noqa: BLE001
         out["notes"].append(f"Crack check not possible: {exc}")
     out["sections"].append({"key": "process", "title": "Operations and press", "rows": [
         _row(f"{o['n']}. {o['name']}", _r(o["force_t"], 2), "t", o.get("force_formula") or "") for o in res["operations"]] + [
         _row("Die type", res["mode"], "", f"recommended {res['recommended']} · {res['sequence_source']}"),
-        _row("Design force", _r(res["design_force_t"], 2), "t", f"total × safety factor {res['safety_factor']:g}")]})
+        _row("Design force", _r(res["design_force_t"], 2), "t", _design_force_calc(res))]})
     out["logic"].append(_steps_group("sheet_rules", "Sheet rules (formability and die type)",
                                      "Worked out in order from the part's features and the material row.", res["steps"],
                                      "Mould & die database → Sheet rules"))
     out["logic"].append({"key": "sheet_checks", "title": "Sheet checks", "note": "A check that fails asks for a design change.",
                          "rows": [{"label": c["check"], "formula": c["condition"], "value": "ok" if c["passed"] else "FAILS",
                                    "unit": "", "source": "Mould & die database → Sheet checks" + ("" if c["passed"] else f" · {c['message']}"),
-                                   "is_example": False, "node": None, "kind": "check"} for c in res["checks"]]})
+                                   "is_example": False, "node": None, "kind": "check"} | ({"calc": c["calc"]} if c.get("calc") else {})
+                                  for c in res["checks"]]})
     out["logic"].append({"key": "operations", "title": "Operations and their force", "note": res["sequence_source"],
                          "rows": [{"label": f"{o['n']}. {o['name']}", "formula": o.get("force_formula") or "", "value": o["force_t"],
                                    "unit": "t", "source": "Mould & die database → Sheet operations", "is_example": bool(res["is_example"]),
-                                   "node": None, "kind": "calculated"} for o in res["operations"]]})
+                                   "node": None, "kind": "calculated"} | {k[6:]: o[k] for k in ("force_calc", "force_calc_value") if k in o}
+                                  for o in res["operations"]]})
     hp = master_data.parameters("sheet_metal")
     out["logic"].append({"key": "hole_rules", "title": "How holes, ribs and flanges are read from the 3D (Parameters)",
                          "note": "A hole goes through the sheet to the other skin; a formed hole is pierced at its smallest "
@@ -469,6 +606,29 @@ def _sheet(part_id, shape, out):
                          "rows": [{"label": k, "formula": "", "value": hp.get(k), "unit": "",
                                    "source": "Master data → Parameters (sheet_metal)", "is_example": True, "node": None, "kind": "input"}
                                   for k in sorted(hp) if k.startswith(("hole_skin", "hole_wall", "hole_form", "analysis_"))]})
+
+
+def _design_force_calc(res: dict) -> str:
+    """Design force row: how the number was made (stage 77n), with this part's forces."""
+    ops, sf = res["operations"], res["safety_factor"]
+    if res["mode"] == "progressive":
+        return (f"all stations together: total {' + '.join(formula._num(round(o['force_t'], 2)) for o in ops)} = "
+                f"{formula._num(round(res['total_force_t'], 2))} t × safety factor {sf:g} = {_r(res['design_force_t'], 2)} t")
+    big = max(ops, key=lambda o: o["force_t"], default=None)
+    if not big:
+        return f"no operation × safety factor {sf:g}"
+    return (f"one stage per press: largest stage {big['n']}. {big['name']} {formula._num(round(big['force_t'], 2))} t × safety factor "
+            f"{sf:g} = {_r(res['design_force_t'], 2)} t")
+
+
+def _crack_calc(r: dict) -> dict:
+    """Crack row: the limit worked out, then the value (the Value column is the value, rounded as the crack check shows it)."""
+    c = r.get("calc") or {}
+    v, lim = c.get("value") or {}, c.get("limit") or {}
+    if not v.get("calc"):
+        return {}
+    head = f"limit {lim['calc']} = {formula._num(round(lim['calc_value'], 2))}; value " if lim.get("calc") else ""
+    return {"calc": head + v["calc"], "calc_value": round(v["calc_value"], 2)}
 
 
 def _mould(part_id, shape, part_type, out):
@@ -558,9 +718,10 @@ def pdf(part_id: int) -> tuple[bytes, str]:
     story += [Spacer(1, 5 * mm), Paragraph("<b>How the tool will be designed: rules, formulas and values for this part</b>", st["c"])]
     for grp in a["logic"]:
         story += [Spacer(1, 2 * mm), Paragraph(f"<b>{_esc(grp['title'])}</b> · {_esc(grp.get('note') or '')}", st["c"]),
-                  table(["Step", "Formula / rule", "Value", "Unit", "Source"],
-                        [[r["label"], r["formula"], _fmt(r["value"]), r["unit"], (r["source"] or "") + (" · EXAMPLE" if r["is_example"] else "")]
-                         for r in grp["rows"]], [60, 90, 30, 16, 78])]
+                  table(["Step", "Formula / rule", "Calculation", "Value", "Unit", "Source"],
+                        [[r["label"], r["formula"], calc_text(r, _fmt), _fmt(r["value"]), r["unit"],
+                          (r["source"] or "") + (" · EXAMPLE" if r["is_example"] else "")]
+                         for r in grp["rows"]], [46, 66, 70, 24, 14, 54])]
     if a["rules"]:
         story += [Spacer(1, 4 * mm), Paragraph(f"<b>Design rules of the 3D tool design ({len(a['rules'])})</b>", st["c"]),
                   table(["Parameter", "Value", "Unit", "Meaning"],
@@ -569,6 +730,15 @@ def pdf(part_id: int) -> tuple[bytes, str]:
     buf = io.BytesIO()
     _doc(buf, f"Design analysis {a['part_code']}").build(story)
     return buf.getvalue(), f"{a['part_code']}_rev{a['rev']}_design_analysis.pdf"
+
+
+def calc_text(r: dict, fmt) -> str:
+    """The Calculation cell: the formula with the numbers, ending on the Value column's own number (stage 77n)."""
+    c = r.get("calc") or ""
+    if not c:
+        return ""
+    v = r.get("value")
+    return f"{c} = {fmt(v)}" if isinstance(v, (int, float)) and not isinstance(v, bool) else c
 
 
 def _fmt(v) -> str:

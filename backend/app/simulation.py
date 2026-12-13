@@ -326,7 +326,7 @@ def run(vertices, triangles, part_type: str, facts: dict, projected_area_mm2: di
         except (ArithmeticError, ValueError) as exc:
             raise ValueError(f"Simulation rule '{r['name']}' ({r['formula']}): {exc}") from None
         steps.append({"name": r["name"], "label": r["label"], "formula": r["formula"], "unit": r["unit"],
-                      "value": env[r["name"]], "is_example": r["is_example"]})
+                      "value": env[r["name"]], "is_example": r["is_example"]} | formula.calc_fields(r["formula"], env))
     low = draft < env["min_draft_deg"]
     thin = th < env["thin_ratio"] * wall
     thick = th > env["sink_ratio"] * wall

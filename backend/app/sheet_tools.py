@@ -141,7 +141,7 @@ def run(feat: dict, material: str, typed: dict, default_mode: str = "") -> dict:
     for r in sorted(mould_db.tables()["sheet_rules"], key=lambda r: r["step"]):
         env[r["name"]] = _check_formula(r["formula"], env)
         steps.append({"name": r["name"], "label": r["label"], "formula": r["formula"], "unit": r["unit"], "value": env[r["name"]],
-                      "is_example": r["is_example"]})
+                      "is_example": r["is_example"]} | formula.calc_fields(r["formula"], env))
     lib = library()
     codes = {r["code"] for r in lib}
     if typed.get("operations") is not None:
@@ -161,7 +161,8 @@ def run(feat: dict, material: str, typed: dict, default_mode: str = "") -> dict:
         force = _check_formula(r["force_t"], env)
         stage_g = weight + slug_g if r["code"] == "blank" else weight
         ops.append({"n": i, "code": r["code"], "name": r["name"], "force_t": force, "stage_weight_g": stage_g,
-                    "scrap_g": slug_g if r["code"] == "pierce" else 0.0, "force_formula": r["force_t"]})
+                    "scrap_g": slug_g if r["code"] == "pierce" else 0.0, "force_formula": r["force_t"]}
+                   | {("force_" + k): v for k, v in formula.calc_fields(r["force_t"], env).items()})
     if mode == "progressive":
         total = sum(o["force_t"] for o in ops)
         press = {"all stations": press_for(total * safety)}
@@ -177,7 +178,9 @@ def run(feat: dict, material: str, typed: dict, default_mode: str = "") -> dict:
             text = r["message"].format(**env)
         except (KeyError, IndexError, ValueError):
             text = r["message"]
-        checks.append({"check": r["name"], "condition": r["condition"], "passed": not failed, "message": text})
+        cf = formula.calc_fields(r["condition"], env)
+        checks.append({"check": r["name"], "condition": r["condition"], "passed": not failed, "message": text}
+                      | ({"calc": f"{cf['calc']} is {'true' if failed else 'false'}"} if cf else {}))
         if failed:
             problems.append({"check": r["name"], "message": text, "is_example": r["is_example"]})
     biggest = [x for x in press.values() if not x["machine_id"]] + [o["press"] for o in ops if "press" in o and not o["press"]["machine_id"]]

@@ -206,7 +206,8 @@ def run(fp: dict, res: dict, shape=None) -> dict:
         rows.append({"feature": feature, "item": item, "label": r["label"], "value": round(v, 2), "limit": round(lim, 2),
                      "unit": r["unit"], "util_pct": round(util, 1), "status": st, "message": msg if st != GREEN else "",
                      "formula": {"value": r["value_formula"], "limit": r["limit_formula"]}, "at": at,
-                     "inputs": {k: round(x, 3) for k, x in extra.items()}, "is_example": bool(r.get("is_example")) or mat_example})
+                     "inputs": {k: round(x, 3) for k, x in extra.items()}, "is_example": bool(r.get("is_example")) or mat_example,
+                     "calc": {"value": formula.calc_fields(r["value_formula"], env), "limit": formula.calc_fields(r["limit_formula"], env)}})
 
     fl = station_plan.flanges(fp) if fp.get("bends") else []
     if res["features"].get("bends") and not fl:

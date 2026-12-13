@@ -166,3 +166,18 @@ def test_prepare_downloads_does_not_make_a_file_the_pack_saved(builds, monkeypat
     while time.time() < end and (pid, None) in register._PREP_PENDING:
         time.sleep(0.1)
     assert made == []
+
+
+def test_a_master_data_edit_made_in_the_app_makes_it_again(builds):
+    """Stage 77n: the kept design follows a master data change made in the app (a rule edited or removed on a Master data
+    page), while an update that only rewrites the files keeps it (test above)."""
+    pid = add_part(project("KT9"), "plastic_cover.step", "ABS", "injection_moulding", "KT9-1")
+    assert client.get(f"/api/parts/{pid}/tool-design").status_code == 200 and len(builds) == 1
+    tables = client.get("/api/mould-db").json()
+    assert client.put("/api/mould-db", json=tables).status_code == 200              # saved on the Master data page
+    _restart()
+    assert client.get(f"/api/parts/{pid}/tool-design").status_code == 200
+    assert len(builds) == 2                                                         # made again with the edited data
+    _restart()
+    client.get(f"/api/parts/{pid}/tool-design")
+    assert len(builds) == 2                                                         # and kept again after that

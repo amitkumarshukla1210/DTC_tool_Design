@@ -212,3 +212,68 @@ def names(text: str) -> set[str]:
 
 def check(text: str) -> None:
     evaluate(text, SAMPLE)
+
+
+def _num(v) -> str:
+    """A number as the Calculation column shows it: whole numbers plain, others to 3 decimals (1 above 1000), no trailing 0."""
+    if isinstance(v, bool):
+        return str(int(v))
+    v = float(v)
+    if v == int(v) and abs(v) < 1e15:
+        return str(int(v))
+    s = f"{v:.1f}" if abs(v) >= 1000 else f"{v:.3f}" if abs(v) >= 0.001 else f"{v:.3g}"
+    return s.rstrip("0").rstrip(".") if "." in s and "e" not in s else s
+
+
+def explain(text: str, env: dict) -> tuple[str, float]:
+    """Stage 77n (the Design analysis "Calculation" column): the formula with this part's numbers put in, and its value.
+    blank_dia / max(draw_dia, 0.001) if draw_depth > 0 else 0  ->
+        "draw_depth 4 > 0 is true, so blank_dia 54.9 ÷ max(draw_dia 50, 0.001)", 1.098
+    An "a if c else b" shows which side applied and why; the value is worked out from the same numbers as the text."""
+    tree = _parse(text)
+    value = evaluate(text, env)
+    reasons: list[str] = []
+
+    def put(node):
+        """A copy of the tree with every name written as "name value" (functions keep their names)."""
+        if isinstance(node, ast.Name):
+            return ast.Name(id=f"{node.id} {_num(env[node.id])}" if node.id in env else node.id, ctx=ast.Load())
+        if isinstance(node, ast.Call):
+            return ast.Call(func=node.func, args=[put(a) for a in node.args], keywords=[])
+        new = type(node)(**{f: ([put(x) if isinstance(x, ast.AST) else x for x in v] if isinstance(v, list)
+                                else put(v) if isinstance(v, ast.AST) and not isinstance(v, (ast.operator, ast.cmpop, ast.boolop, ast.unaryop))
+                                else v) for f, v in ast.iter_fields(node)})
+        return new
+
+    def chosen(node):
+        """The branches that applied: each 'a if c else b' replaced by the side its test chose (the test kept as a reason)."""
+        if isinstance(node, ast.IfExp):
+            ok = bool(_eval(node.test, env))
+            reasons.append(f"{_words(put(node.test))} is {'true' if ok else 'false'}")
+            return chosen(node.body if ok else node.orelse)
+        for f, v in ast.iter_fields(node):
+            if isinstance(v, ast.AST):
+                setattr(node, f, chosen(v))
+            elif isinstance(v, list):
+                setattr(node, f, [chosen(x) if isinstance(x, ast.AST) else x for x in v])
+        return node
+
+    body = chosen(tree.body)
+    calc = _words(put(body))
+    if reasons:
+        calc = f"{'; '.join(reasons)}, so {calc}"
+    return calc, value
+
+
+def _words(node) -> str:
+    s = ast.unparse(node)
+    return s.replace(" * ", " × ").replace(" / ", " ÷ ").replace(" ** ", "^").replace(" >= ", " ≥ ").replace(" <= ", " ≤ ")
+
+
+def calc_fields(text: str, env: dict) -> dict:
+    """{"calc": the formula with the numbers, "calc_value": its value} for a step of a result, or {} when it cannot be shown."""
+    try:
+        calc, value = explain(text, env)
+    except Exception:  # noqa: BLE001 - the Calculation column is an explanation; it never stops a result
+        return {}
+    return {"calc": calc, "calc_value": value}

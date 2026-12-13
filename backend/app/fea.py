@@ -13,6 +13,13 @@
               or <app>/tools/calculix). Without them the check says it is not available and how to install them; nothing is
               estimated instead.
 Every run is stored (tool_fea_runs, append only) with its picture; the toolmaker review reads the latest run of the revision.
+
+Stage 77n (speed, every die checked): one part that cannot be checked no longer stops the others (it is stored with its reason);
+a solve that takes longer than SOLVE_SECONDS is solved again on a coarser mesh; through openings closer to each other than half
+of fea_mesh_mm are taken as one opening in the check (the thin webs between them made meshes of 150,000+ elements; the plate is
+then a little weaker in the check than in the tool: on the safe side); a part that is the same as one already solved in the
+same check (same shape, outline and support: e.g. the bottom shoe of every die of a multi-stage tool) is not solved again, its
+result is scaled to its own force (a linear elastic check: deflection and stress grow in proportion to the force).
 """
 
 from __future__ import annotations
@@ -56,9 +63,23 @@ class FeaError(ValueError):
 class SolverStopped(FeaError):
     """CalculiX ended without a result and without an *ERROR line of its own (stage 77l): it was stopped from outside, most often
     because the PC ran out of memory while solving (its last line is then a normal progress line such as "alpha=0.000000")."""
+    why = "most likely not enough memory"
+
     def __init__(self, msg: str, elements: int):
         super().__init__(msg)
         self.elements = elements
+
+
+class TooSlow(SolverStopped):
+    """Stage 77n: Gmsh or CalculiX took longer than the time allowed for one attempt: solved again on a coarser mesh (elements = 0:
+    the mesher was too slow, the element size is made larger)."""
+    why = "too slow"
+
+
+# Stage 77n: time allowed for one Gmsh mesh / one CalculiX solve. Slower: meshed coarser and solved again (at most twice), so one
+# part takes at most about three times this, and a full check of a multi-stage tool finishes instead of stopping after 10 minutes.
+MESH_SECONDS = 300
+SOLVE_SECONDS = 300
 
 
 # Windows exit codes of a program that crashed, in words (stage 77l)
@@ -229,9 +250,9 @@ def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: fl
             out.unlink(missing_ok=True)
             try:
                 r = subprocess.run([sys.executable, "-c", _MESHER, str(step), str(size * factor), str(algo), str(out), str(most), str(curv)],
-                                   capture_output=True, text=True, timeout=600)
+                                   capture_output=True, text=True, timeout=MESH_SECONDS)
             except subprocess.TimeoutExpired:
-                raise FeaError("Gmsh took more than 10 minutes: make fea_mesh_mm larger.") from None
+                raise TooSlow(f"Gmsh took more than {MESH_SECONDS // 60} minutes to mesh the part at {size * factor:g} mm.", 0) from None
             if r.returncode == 3 and "TOO_MANY" in (r.stdout or ""):
                 n = int(r.stdout.split("TOO_MANY")[1].split()[0])
                 # stage 74: a large die is meshed coarser by itself (elements grow with 1 / size³) instead of failing;
@@ -400,24 +421,32 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
     """FEA of one part (see _check_part). A mesh CalculiX refuses (a distorted element: "nonpositive jacobian", e.g. next to a
     cooling hole close to a face) is made again with the next Gmsh attempt (other method / finer), so no result is estimated."""
     start, last = 0, None
-    R0, stops = R, []
+    stops = []
     while start < len(ATTEMPTS):
         used = []
         try:
             out = _check_part(shape, size, force_n, patch, strip, R, title, start, used)
             if stops:          # stage 77l: say that a finer mesh stopped the solver and the result is on a coarser one
-                out["mesh_note"] = (f"CalculiX stopped on the finer mesh ({stops[0]:,} elements, most likely not enough memory): "
-                                    f"solved again on a coarser mesh of {out['elements']:,} elements; stresses are less fine. "
-                                    + out.get("mesh_note", "")).strip()
+                n0, why = stops[0]
+                first = (f"CalculiX stopped on the finer mesh ({n0:,} elements, {why})" if why != TooSlow.why else
+                         f"CalculiX took longer than {SOLVE_SECONDS // 60} minutes on the finer mesh ({n0:,} elements)" if n0 else
+                         f"Gmsh took longer than {MESH_SECONDS // 60} minutes on the finer mesh")
+                out["mesh_note"] = (f"{first}: solved again on a coarser mesh of {out['elements']:,} elements; "
+                                    "stresses are less fine. " + out.get("mesh_note", "")).strip()
             return out
         except SolverStopped as exc:
-            # stage 77l: CalculiX was stopped from outside (memory) - mesh coarser by itself, at most twice, instead of failing
+            # stage 77l: CalculiX was stopped from outside (memory) - mesh coarser by itself, at most twice, instead of failing;
+            # stage 77n: the same when Gmsh / CalculiX took too long (TooSlow)
             smaller = int(exc.elements * 0.5)
-            if len(stops) >= 2 or smaller < MIN_RETRY_ELEMENTS:
-                raise FeaError(f"{exc}" + (f" Tried again with coarser meshes ({', '.join(f'{n:,}' for n in stops)} elements before)."
-                                           if stops else "")) from None
-            stops.append(exc.elements)
-            R, start = dict(R0, fea_max_elements=float(smaller)), 0
+            if len(stops) >= 2 or (exc.elements and smaller < MIN_RETRY_ELEMENTS):
+                raise FeaError(f"{exc}" + (f" Tried again with coarser meshes ({', '.join(f'{n:,}' for n, _ in stops if n)} elements "
+                                           "before)." if stops else "")) from None
+            stops.append((exc.elements, exc.why))
+            if exc.elements:
+                R, start = dict(R, fea_max_elements=float(smaller)), 0
+            else:              # the mesher itself was too slow: larger elements, fewer around holes
+                R, start = dict(R, fea_mesh_mm=R["fea_mesh_mm"] * 1.6,
+                                fea_mesh_per_circle=max(4.0, R["fea_mesh_per_circle"] / 2) if R["fea_mesh_per_circle"] else 0.0), 0
         except FeaError as exc:
             if "jacobian" not in str(exc).lower() or not used:
                 raise
@@ -501,9 +530,10 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         job.with_suffix(".inp").write_text(_inp(nodes, elems, sup, pins, loads, R["fea_e_mpa"], R["fea_poisson"],
                                                   held=not strip))
         try:
-            run = subprocess.run([available()["ccx"], "-i", str(job)], cwd=tmp, capture_output=True, text=True, timeout=600)
+            run = subprocess.run([available()["ccx"], "-i", str(job)], cwd=tmp, capture_output=True, text=True, timeout=SOLVE_SECONDS)
         except subprocess.TimeoutExpired:
-            raise FeaError("CalculiX took more than 10 minutes: make fea_mesh_mm larger.") from None
+            raise TooSlow(f"CalculiX took more than {SOLVE_SECONDS // 60} minutes to solve a mesh of {len(elems):,} elements.",
+                          len(elems)) from None
         dat = job.with_suffix(".dat")
         msg = (run.stdout + run.stderr).strip().splitlines()
         if run.returncode != 0 or not dat.exists() or any("*ERROR" in m for m in msg):
@@ -523,7 +553,7 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
             "support": "two edge strips" if strip else ("full back face (top)" if back_top else "full back face (bottom)"),
             "strip_mm": strip, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
                                      f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else ""), "is_example": R["is_example"],
-            "png": _picture(nodes, disp, face_nodes, title or "FEA")}
+            "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
 
 
 # ---------- a tool design ----------
@@ -546,9 +576,90 @@ def targets(des: dict, part_type: str) -> list:
     return [c for c in des["components"] if c.kind == "made" and any(c.name.lower().startswith(x) for x in R["parts"])]
 
 
+def _fea_shape(c, min_web: float) -> tuple:
+    """(shape, note) for the check (stage 77n): through openings of a plate closer to each other than min_web are taken as one
+    opening - the thin webs between them (e.g. slug escapes of a slotted part) would need tiny elements everywhere and made
+    meshes of 150,000+ elements that took CalculiX over 10 minutes. The plate is then a little weaker in the check than in the
+    tool, so the result is on the safe side. Blind pockets and round holes are kept as they are."""
+    ops = [o for o in (getattr(c, "openings", None) or []) if "deep from the top" not in str(o.get("label", ""))]
+    if len(ops) < 2 or min_web <= 0:
+        return c.shape, ""
+    import cadquery as cq
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    polys = []
+    for o in ops:
+        try:
+            q = Polygon(o["pts"]).buffer(0)
+        except Exception:  # noqa: BLE001 - an odd outline is left as it is
+            continue
+        if q.geom_type == "Polygon" and q.area > 0:
+            polys.append(q)
+    grown = [q.buffer(min_web / 2, join_style=2, mitre_limit=5) for q in polys]
+    joined = unary_union(grown)
+    groups = list(joined.geoms) if joined.geom_type == "MultiPolygon" else [joined]
+    H = float(c.size[2]) if c.size else 1000.0
+    tools, merged = [], 0
+    for g in groups:
+        members = [gr for gr in grown if gr.intersects(g)]
+        if len(members) < 2:
+            continue
+        # closing (grow, join, shrink back), then the outline made simple (its many short edges along the slot ends would
+        # still need tiny elements) and grown by the same amount, so it holds every opening of the group (+0.05 mm: no face
+        # of the tool lies exactly on a face of the plate)
+        region = unary_union(members).buffer(-min_web / 2, join_style=2, mitre_limit=5)
+        tol = min_web / 4
+        region = region.simplify(tol, preserve_topology=True).buffer(tol + 0.05, join_style=2, mitre_limit=2)
+        for part in (region.geoms if region.geom_type == "MultiPolygon" else [region]):
+            ext = [tuple(map(float, xy)) for xy in part.exterior.coords][:-1]
+            tool = cq.Workplane("XY").workplane(offset=-1.0).polyline(ext).close().extrude(H + 2.0)
+            for hole in part.interiors:          # an island the openings go round stays in the plate
+                pts = [tuple(map(float, xy)) for xy in hole.coords][:-1]
+                tool = tool.cut(cq.Workplane("XY").workplane(offset=-2.0).polyline(pts).close().extrude(H + 4.0))
+            tools.append(tool.val())
+        merged += len(members)
+    if not tools:
+        return c.shape, ""
+    try:
+        shape = c.shape.cut(*tools).clean()
+    except Exception:  # noqa: BLE001 - the plate as designed
+        return c.shape, ""
+    return shape, (f"{merged} openings closer than {min_web:g} mm to each other were taken as {len(tools)} larger opening(s) in this "
+                   "check (the thin webs between them left out): the plate is a little weaker here than in the tool, so the result is "
+                   "on the safe side; the webs themselves are not checked here.")
+
+
+def _same_key(c, shape, patch, strip, R) -> tuple:
+    """Parts with the same shape, outline and support give the same FEA up to the force (stage 77n)."""
+    try:
+        bb = shape.BoundingBox()
+        geo = (round(shape.Volume(), 0), round(shape.Area(), 0), round(bb.xlen, 2), round(bb.ylen, 2), round(bb.zlen, 2))
+    except Exception:  # noqa: BLE001 - not comparable: solved on its own
+        return (id(c),)
+    return geo + (tuple(round(float(v), 2) for v in patch), strip, R["fea_mesh_mm"], R["fea_mesh_per_circle"], R["fea_max_elements"],
+                  R["fea_e_mpa"], R["fea_poisson"])
+
+
+def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
+    """The result of the same part solved for another force, scaled to force_n (linear elastic)."""
+    defl, vm, p, nodes, disp, face = base["_raw"]
+    f = force_n / base["force_n"] if base["force_n"] else 0.0
+    d, s = defl * f, vm * f
+    ok_d, ok_s = d <= R["fea_max_deflection_mm"], s <= R["fea_allow_stress_mpa"]
+    out = {k: v for k, v in base.items() if k not in ("_raw", "png", "seconds")}
+    out |= {"max_deflection_mm": round(d, 5), "max_von_mises_mpa": round(s, 2), "ok_deflection": ok_d, "ok_stress": ok_s,
+            "ok": ok_d and ok_s, "force_n": round(force_n, 1), "pressure_mpa": round(p * f, 3), "seconds": 0.0,
+            "same_as": src, "mesh_note": (f"Same part, outline and support as {src}: not solved again, its result is scaled to this "
+                                         f"force (× {f:.3f}, a linear check). " + (base.get("mesh_note") or "")).strip()}
+    out["png"] = _picture(nodes, {i: tuple(u * f for u in v) for i, v in disp.items()}, face, title or "FEA")
+    return out
+
+
 def run(part_id: int, progress=None) -> dict:
     """FEA of every load-carrying part of every tool of the part; each result stored with its picture.
-    progress(pct, text) when it runs as a background job."""
+    progress(pct, text) when it runs as a background job. Stage 77n: a part that cannot be checked is stored with its reason
+    and the others are still checked; the check stops only when no part could be checked."""
+    import time
     from . import register
     av = available()
     if not av["available"]:
@@ -559,7 +670,7 @@ def run(part_id: int, progress=None) -> dict:
     tr = register.tool_trace(part_id)
     todo = sum(len(targets(des, des.get("part_type", ""))) for _, des in designs)
     done = 0
-    out = []
+    out, errors, solved = [], [], {}
     for _, des in designs:
         pt = des.get("part_type", "")
         R = rules(pt)
@@ -574,16 +685,36 @@ def run(part_id: int, progress=None) -> dict:
             if any(c.name.lower().startswith(s) for s in SPANNING):
                 strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
             say(5 + 90 * done / max(1, todo), f"{des['name']}: {c.name} - meshing (Gmsh) and solving (CalculiX), part {done + 1} of {todo}")
-            res = check_part(c.shape, c.size, force, patch, strip, R, f"{d['part_code']} rev {rev['rev']} · {c.name}")
+            title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
+            t0 = time.time()
+            try:
+                shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2)
+                key = _same_key(c, shape, patch, strip, R)
+                if key in solved:
+                    res = _scaled(solved[key][0], force, R, title, solved[key][1])
+                else:
+                    res = check_part(shape, c.size, force, patch, strip, R, title)
+                    if note:
+                        res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
+                    res["seconds"] = round(time.time() - t0, 1)
+                    solved[key] = (dict(res), f"{c.name} of {des['name']}")
+                res.pop("_raw", None)
+                png = res.pop("png")
+            except FeaError as exc:
+                # stage 77n: stored with its reason; the next parts are still checked (before, the whole check stopped here)
+                errors.append(f"{des['name']}: {c.name}: {exc}")
+                res, png = {"ok": False, "failed": True, "error": str(exc), "force_n": round(force, 1),
+                            "support": "two edge strips" if strip else "full back face", "seconds": round(time.time() - t0, 1)}, None
             done += 1
-            png = res.pop("png")
             res |= {"load_source": source}
             with db.engine().begin() as conn:
                 rid = conn.execute(db.tool_fea_runs.insert().values(part_id=part_id, rev=rev["rev"], tool_key=des["key"], item=c.no, name=c.name,
                                                                     result=res, png=png, by=auth.username() or "local user")).inserted_primary_key[0]
                 auth.log(conn, "part", part_id, "fea_run", {"tool": des["key"], "item": c.no, "ok": res["ok"]})
             out.append({"id": rid, "tool_key": des["key"], "tool": des["name"], "item": c.no, "name": c.name} | res)
-    return {"part_id": part_id, "rev": rev["rev"], "runs": out}
+    if errors and len(errors) == len(out):
+        raise FeaError("No part could be checked. " + " | ".join(errors))
+    return {"part_id": part_id, "rev": rev["rev"], "runs": out, "failed": len(errors)}
 
 
 def latest(part_id: int, rev: str | None = None) -> dict:
@@ -653,5 +784,5 @@ def facts(part_id: int, rev: str, des: dict) -> dict:
     except FeaError:
         return {"fea_targets": 0.0, "fea_checked": 0.0, "fea_bad": 0.0}
     runs = latest(part_id, rev)
-    got = [runs[(des["key"], c.no)] for c in want if (des["key"], c.no) in runs]
+    got = [runs[(des["key"], c.no)] for c in want if (des["key"], c.no) in runs and not runs[(des["key"], c.no)].get("failed")]
     return {"fea_targets": float(len(want)), "fea_checked": float(len(got)), "fea_bad": float(sum(1 for r in got if not r.get("ok")))}

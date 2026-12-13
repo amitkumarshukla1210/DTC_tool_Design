@@ -467,7 +467,7 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
         except (ArithmeticError, ValueError) as exc:
             raise FlowError(f"Flow rule '{r['name']}' ({r['formula']}): {exc}") from None
         steps.append({"name": r["name"], "label": r["label"], "formula": r["formula"], "unit": r["unit"], "value": env[r["name"]],
-                      "is_example": bool(r["is_example"])})
+                      "is_example": bool(r["is_example"])} | formula.calc_fields(r["formula"], env))
         if r["name"] in ("overflow_pct", "runner_pct"):
             env["shot_volume_cm3"] = env["volume_cm3"] * max(env["cavities"], 1) * (1 + env[r["name"]] / 100)
     say(3, "Meshing")

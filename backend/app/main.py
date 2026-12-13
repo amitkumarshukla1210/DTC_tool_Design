@@ -147,6 +147,7 @@ def master_data_get():
 @app.put("/api/master-data")
 def master_data_put(data: dict):
     master_data.write(data)
+    register.master_data_edited()
     return master_data.tables()
 
 
@@ -164,6 +165,7 @@ async def master_data_upload(file: UploadFile = File(...)):
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(400, "Please upload an Excel .xlsx file.")
     notes = master_data.replace_from_upload(await file.read())
+    register.master_data_edited()
     return master_data.tables() | ({"_notes": notes} if notes else {})
 
 
@@ -190,6 +192,7 @@ def mould_db_get():
 @app.put("/api/mould-db")
 def mould_db_put(data: dict):
     mould_db.write(data)
+    register.master_data_edited()
     return mould_db.tables()
 
 
@@ -207,6 +210,7 @@ async def mould_db_upload(file: UploadFile = File(...)):
     if not (file.filename or "").lower().endswith(".xlsx"):
         raise HTTPException(400, "Please upload an Excel .xlsx file.")
     mould_db.from_excel(await file.read())
+    register.master_data_edited()
     return mould_db.tables()
 
 
@@ -295,6 +299,7 @@ def costing_setup_get():
 @app.put("/api/costing-setup")
 def costing_setup_put(data: dict):
     costing_setup.write(data)
+    register.master_data_edited()
     return costing_setup.tables()
 
 
@@ -307,6 +312,7 @@ def costing_setup_download():
 async def costing_setup_upload(file: UploadFile = File(...)):
     _require_xlsx(file)
     costing_setup.from_excel(await file.read())
+    register.master_data_edited()
     return costing_setup.tables()
 
 
@@ -551,6 +557,7 @@ def register_setup_get():
 @app.put("/api/register-setup")
 def register_setup_put(data: dict):
     register_setup.write(data)
+    register.master_data_edited()
     return register_setup.tables()
 
 
@@ -563,6 +570,7 @@ def register_setup_download():
 async def register_setup_upload(file: UploadFile = File(...)):
     _require_xlsx(file)
     register_setup.from_excel(await file.read())
+    register.master_data_edited()
     return register_setup.tables()
 
 
@@ -1441,12 +1449,14 @@ def _page(fn):
 
 
 @app.get("/api/parts/{part_id}/design-analysis")
-def part_design_analysis(part_id: int):
+def part_design_analysis(part_id: int, wait: int = 1, again: int = 0):
     """Design analysis (stage 77): features of the 3D model (holes, ribs, bends, flanges, corners, draw depth, undercuts,
-    draft, radii …) and the rules, formulas and values the tool / mould design uses for this part."""
+    draft, radii …) and the rules, formulas and values the tool / mould design uses for this part. Kept until the part's data,
+    the master data or the software changes (stage 77n); wait=0 (the tab): not kept yet = worked out in its own process, the
+    answer is then {"working": ...} or {"failed": reason} until it is ready."""
     from . import design_analysis
     try:
-        return design_analysis.run(part_id)
+        return design_analysis.run(part_id) if wait else design_analysis.now(part_id, again=bool(again))
     except (register.RegisterError, register.ToolNotApplicable, ValueError) as exc:
         raise HTTPException(400, str(exc)) from None
 

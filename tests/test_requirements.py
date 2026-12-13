@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 # imported names that come with a listed package (or with requirements-fea.txt)
-COMES_WITH = {"OCP": "cadquery", "numpy": "cadquery", "PIL": "pillow", "mpl_toolkits": "matplotlib", "pydantic": "fastapi",
+COMES_WITH = {"OCP": "cadquery", "numpy": "cadquery", "PIL": "pillow", "mpl_toolkits": "matplotlib", "pydantic": "fastapi", "anyio": "fastapi",
               "starlette": "fastapi", "pypdfium2": "pdfplumber", "gmsh": "requirements-fea.txt"}
 
 
