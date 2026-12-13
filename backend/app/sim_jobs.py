@@ -76,6 +76,13 @@ def get(job_id: str, part_id: int | None = None) -> dict | None:
     return _public(j)
 
 
+def latest(part_id: int, kind: str) -> dict | None:
+    """The newest job of this part and kind still kept (stage 77l: the FEA tab says that one runs or why it stopped)."""
+    with _LOCK:
+        mine = [j for j in _JOBS.values() if j["part_id"] == part_id and j["kind"] == kind]
+    return _public(max(mine, key=lambda j: j["created"])) if mine else None
+
+
 def wait(job_id: str, timeout: float = 600) -> dict | None:
     """Wait until the job ends (tests, scripts)."""
     end = time.time() + timeout

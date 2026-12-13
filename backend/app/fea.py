@@ -53,6 +53,20 @@ class FeaError(ValueError):
     pass
 
 
+class SolverStopped(FeaError):
+    """CalculiX ended without a result and without an *ERROR line of its own (stage 77l): it was stopped from outside, most often
+    because the PC ran out of memory while solving (its last line is then a normal progress line such as "alpha=0.000000")."""
+    def __init__(self, msg: str, elements: int):
+        super().__init__(msg)
+        self.elements = elements
+
+
+# Windows exit codes of a program that crashed, in words (stage 77l)
+_EXIT_WORDS = {3221225477: "access violation", 3221225495: "not enough memory", 3221225725: "stack overflow",
+               3221226505: "stopped by Windows", 3221225786: "stopped (Ctrl+C / closed)", -9: "stopped (killed)", 137: "stopped (killed)",
+               -11: "crashed (segmentation fault)", 139: "crashed (segmentation fault)"}
+
+
 # ---------- master data ----------
 
 def seed() -> int:
@@ -386,15 +400,46 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
     """FEA of one part (see _check_part). A mesh CalculiX refuses (a distorted element: "nonpositive jacobian", e.g. next to a
     cooling hole close to a face) is made again with the next Gmsh attempt (other method / finer), so no result is estimated."""
     start, last = 0, None
+    R0, stops = R, []
     while start < len(ATTEMPTS):
         used = []
         try:
-            return _check_part(shape, size, force_n, patch, strip, R, title, start, used)
+            out = _check_part(shape, size, force_n, patch, strip, R, title, start, used)
+            if stops:          # stage 77l: say that a finer mesh stopped the solver and the result is on a coarser one
+                out["mesh_note"] = (f"CalculiX stopped on the finer mesh ({stops[0]:,} elements, most likely not enough memory): "
+                                    f"solved again on a coarser mesh of {out['elements']:,} elements; stresses are less fine. "
+                                    + out.get("mesh_note", "")).strip()
+            return out
+        except SolverStopped as exc:
+            # stage 77l: CalculiX was stopped from outside (memory) - mesh coarser by itself, at most twice, instead of failing
+            smaller = int(exc.elements * 0.5)
+            if len(stops) >= 2 or smaller < MIN_RETRY_ELEMENTS:
+                raise FeaError(f"{exc}" + (f" Tried again with coarser meshes ({', '.join(f'{n:,}' for n in stops)} elements before)."
+                                           if stops else "")) from None
+            stops.append(exc.elements)
+            R, start = dict(R0, fea_max_elements=float(smaller)), 0
         except FeaError as exc:
             if "jacobian" not in str(exc).lower() or not used:
                 raise
             last, start = exc, used[0] + 1
     raise FeaError(f"{last} (also with every finer mesh)")
+
+
+MIN_RETRY_ELEMENTS = 5000          # below this a coarser mesh would not say much any more
+
+
+def _solver_stop_text(returncode: int, lines: list, elements: int) -> str:
+    """Why CalculiX stopped, in words: its own *ERROR line, else the exit code and what it most likely means (stage 77l:
+    before, the last output line was shown, e.g. "CalculiX stopped: alpha=0.000000", which says nothing)."""
+    err = next((m for m in lines if "ERROR" in m), None)
+    if err:
+        return "CalculiX stopped: " + err.strip()[:300]
+    words = _EXIT_WORDS.get(returncode, "")
+    last = (lines[-1].strip() if lines else "")[:80]
+    return (f"CalculiX stopped while solving a mesh of {elements:,} elements, without an error message of its own (exit code {returncode}"
+            f"{', ' + words if words else ''}{'; last line: ' + last if last else ''}). Most likely this PC ran out of memory: "
+            "close other programs or run the strength check when no output pack is being made, or make fea_mesh_mm larger / "
+            "fea_max_elements smaller (Mould & die database → Design rules).")
 
 
 def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R: dict, title: str = "", start: int = 0,
@@ -462,7 +507,10 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         dat = job.with_suffix(".dat")
         msg = (run.stdout + run.stderr).strip().splitlines()
         if run.returncode != 0 or not dat.exists() or any("*ERROR" in m for m in msg):
-            raise FeaError("CalculiX stopped: " + (next((m for m in msg if "ERROR" in m), msg[-1] if msg else ""))[:300])
+            text = _solver_stop_text(run.returncode, msg, len(elems))
+            if any("ERROR" in m for m in msg):
+                raise FeaError(text)
+            raise SolverStopped(text, len(elems))
         disp, vm = _parse_dat(dat.read_text(errors="replace"))
     if not disp:
         raise FeaError("CalculiX gave no displacements.")
@@ -570,7 +618,28 @@ def summary(part_id: int) -> dict:
         tools.append({"key": des["key"], "name": des["name"], "parts": [
             {"item": c.no, "name": c.name, "run": runs.get((des["key"], c.no))} for c in targets(des, pt)],
             "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
-    return {"part_id": part_id, "rev": rev["rev"], "programs": available(), "tools": tools}
+    return {"part_id": part_id, "rev": rev["rev"], "programs": available(), "tools": tools, "last_job": last_job(part_id)}
+
+
+def last_job(part_id: int) -> dict | None:
+    """Stage 77l: the strength check running now or the reason the last one stopped, for the FEA tab - from the job kept in
+    memory, else from the newest output pack whose FEA output failed (a restart forgets jobs, not packs)."""
+    from . import sim_jobs
+    j = sim_jobs.latest(part_id, "fea")
+    if j and j["status"] in ("queued", "running", "failed"):
+        return {"status": j["status"], "pct": j.get("pct") or 0, "text": j.get("text") or "", "error": j.get("error") or "",
+                "source": "job"}
+    if j:
+        return None                     # the newest check finished: its results are in the table
+    try:
+        from . import output_pack
+        for p in output_pack.packs(part_id)[:1]:
+            for it in p.get("items") or []:
+                if it.get("kind") == "job" and it.get("path") == "fea" and it.get("status") == "failed":
+                    return {"status": "failed", "pct": 0, "text": "", "error": it.get("reason") or "", "source": f"output pack {p.get('rev')}"}
+    except Exception:  # noqa: BLE001 - the tab still shows the table
+        return None
+    return None
 
 
 def facts(part_id: int, rev: str, des: dict) -> dict:

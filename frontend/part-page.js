@@ -55,7 +55,7 @@ window.PartTabs = (function () {
         <p class="note">Die / mould stress and deflection (CalculiX) on the tool design. The tool design is made when you open this tab;
         the FEA block appears here when it is ready.</p></div>`);
     }
-    ps.fea.querySelectorAll(".pp-wait").forEach((w) => { if (ps.fea.querySelector("#feBox")) w.remove(); });
+    ps.fea.querySelectorAll(".pp-wait").forEach((w) => { if (ps.fea.querySelector("#feBox")?.textContent.trim()) w.remove(); });   // never leave an empty card alone
   }
 
   const has = (pane) => [...pane.children].some((c) => !c.classList.contains("pp-wait") && (c.textContent.trim() || c.querySelector("img,table,form,button")));

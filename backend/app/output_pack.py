@@ -530,8 +530,15 @@ def _run(pack_id: int) -> None:
         if it.get("status") == "done":              # a pack started again after a restart: what is made stays
             done_w += w
             return
+        before = it.get("status")
         it["status"] = "running"
         it["pct"] = 0                                # stage 77i: every output shows how far it is
+        # stage 77l: an output made again (pack started again after a restart) drops the reason of its last try - the
+        # card said "running · 5 % · CalculiX stopped: …" while it was running again
+        for k in ("reason", "note"):
+            it.pop(k, None)
+        if before in ("failed", "running"):
+            it["reason"] = "trying again" + (" (the last try stopped)" if before == "failed" else " after the app restarted")
         progress(step=it["label"])
         t0 = time.time()
         try:
@@ -566,6 +573,8 @@ def _run(pack_id: int) -> None:
                     it |= {"status": "n/a", "reason": _detail_text(r)}
         except Exception as exc:  # noqa: BLE001 - one output failing never stops the pack
             it |= {"status": "failed", "reason": str(exc)[:300]}
+        if it.get("status") != "failed" and str(it.get("reason", "")).startswith("trying again"):
+            it.pop("reason")
         it["seconds"] = round(time.time() - t0, 1)
         done_w += w
         progress()
