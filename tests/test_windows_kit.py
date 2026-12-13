@@ -97,6 +97,8 @@ def test_update_wait_runs_noninteractive_download_after_server_stops(kit, monkey
 
 def test_next_update_backup_restore_and_rollback(kit, tmp_path):
     base = kit.BASE
+    kit.cfg()                                                             # settings file with the defaults
+    kit.SETTINGS.write_text(kit.SETTINGS.read_text().replace("auto_backup = no", "auto_backup = yes"))
     kit.cmd_update([str(release_zip(tmp_path, "v1"))])
     (kit.DATA / "data").mkdir(exist_ok=True)
     (kit.DATA / "data" / "projects.sqlite").write_bytes(b"v1 projects")
@@ -268,3 +270,33 @@ def test_cleanup_refuses_while_the_app_runs_or_before_the_first_update(kit, monk
 def test_cleanup_bat_is_shipped_and_copied_by_the_update():
     bat = (REPO / "windows" / "DTC_Cleanup.bat").read_bytes()
     assert b"dtc_manager.py\" cleanup" in bat and b"\r\n" in bat
+
+
+def test_default_update_and_start_make_no_full_backup(kit, tmp_path, monkeypatch):
+    """Amit, 13 Dec 2026: backups only when he makes one (Admin -> Backups or DTC_Backup.bat); an update is a software update.
+    The update still keeps a small copy of the master data (it adds the new version's rows to it), for DTC_Rollback.bat."""
+    kit.cmd_update([str(release_zip(tmp_path, "v1"))])
+    (kit.DATA / "data").mkdir(exist_ok=True)
+    (kit.DATA / "data" / "projects.sqlite").write_bytes(b"v1 projects")
+    (kit.DATA / "storage" / "files").mkdir(parents=True, exist_ok=True)
+    (kit.DATA / "storage" / "files" / "a.step").write_bytes(b"STEP")
+    kit.cmd_update([str(release_zip(tmp_path, "v2", lambda src: (src / "VERSION2").write_text("2")))])
+    zips = sorted(kit.BACKUPS.glob("*.zip"))
+    assert zips and all("master-data" in z.name or "migration" in z.name for z in zips)
+    import zipfile
+    with zipfile.ZipFile([z for z in zips if "master-data" in z.name][-1]) as z:
+        assert {n.split("/")[0] for n in z.namelist()} == {"master_data", "manifest.json"}
+    # DTC_Start: no daily backup
+    monkeypatch.setattr(kit.subprocess, "run", lambda *a, **k: None)
+    n = len(list(kit.BACKUPS.glob("*.zip")))
+    kit.cmd_start(["--no-browser"])
+    assert len(list(kit.BACKUPS.glob("*.zip"))) == n
+    # rollback: the old app + the master data of before the update; projects and CAD files stay as they are
+    (kit.DATA / "data" / "projects.sqlite").write_bytes(b"after v2")
+    kit.cmd_rollback([])
+    assert not (kit.app_dir() / "VERSION2").exists()
+    assert (kit.DATA / "data" / "projects.sqlite").read_bytes() == b"after v2"
+    assert (kit.DATA / "storage" / "files" / "a.step").read_bytes() == b"STEP"
+    # a backup you make yourself is still a full one
+    with zipfile.ZipFile(kit.backup()) as z:
+        assert {"master_data", "data", "storage"} <= {n.split("/")[0] for n in z.namelist()}

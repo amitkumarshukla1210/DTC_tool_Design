@@ -76,7 +76,9 @@ github_token =
 backup_copy_to =
 ; backups kept in DTC_Backups (older ones are deleted; the first migration backup is always kept)
 keep_backups = 30
-; DTC_Start.bat makes a backup when the last one is older than this many days (0 = never)
+; automatic backups: no = only when YOU make one (Admin -> Backups, or DTC_Backup.bat); yes = DTC_Start.bat makes one
+; when the last is older than auto_backup_days, and DTC_Update.bat makes a full one before it updates
+auto_backup = no
 auto_backup_days = 1
 ; CAD storage folder (empty = DTC_Data\\storage)
 storage_folder =
@@ -234,11 +236,16 @@ def zip_parts(target: Path, parts: dict[str, Path]) -> Path:
     return target
 
 
-def backup(label: str = "dtc-backup") -> Path:
+def auto_backup() -> bool:
+    return cfg().get("auto_backup", "no").strip().lower() in ("yes", "y", "true", "1", "on")
+
+
+def backup(label: str = "dtc-backup", parts: tuple[str, ...] = PARTS) -> Path:
     if not (DATA / "master_data").exists():
         raise KitError("There is no data to back up yet (DTC_Data is empty). Run DTC_Update.bat first.")
-    say("Backing up your data (a large storage folder can take some minutes) ...")
-    z = zip_parts(BACKUPS / f"{label}-{stamp()}.zip", locations())
+    say("Backing up your data (a large storage folder can take some minutes) ..." if "storage" in parts else
+        f"Safety copy of {', '.join(parts)} (small, a few seconds) ...")
+    z = zip_parts(BACKUPS / f"{label}-{stamp()}.zip", {k: v for k, v in locations().items() if k in parts})
     say(f"Backup written: {z}  ({z.stat().st_size / 1e6:.1f} MB)")
     copy_to = cfg().get("backup_copy_to", "").strip()
     if copy_to:
@@ -269,7 +276,9 @@ def restore(archive: Path, only: tuple[str, ...] = PARTS) -> Path | None:
         names = [n for n in z.namelist() if not n.endswith("/")]
         if not any(n.startswith(p + "/") for p in PARTS for n in names):
             raise KitError(f"{archive.name} holds no master_data/, data/ or storage/ folder: it is not a Design to Cost backup.")
-        safety = backup("dtc-before-restore") if (DATA / "master_data").exists() else None
+        # safety copy of what is about to be replaced (only those parts: a master-data restore does not copy all CAD files)
+        hit = tuple(p for p in only if any(n.startswith(p + "/") for n in names))
+        safety = backup("dtc-before-restore", hit) if (DATA / "master_data").exists() and hit else None
         loc = locations()
         for part in only:
             files = [n for n in names if n.startswith(part + "/")]
@@ -524,7 +533,11 @@ def cmd_update(args) -> None:
     v = read_version()
     if not old_app and v.get("migrated_from") and not v.get("installed") and is_app(Path(v["migrated_from"])):
         old_app = Path(v["migrated_from"])                         # data moved out earlier, the update did not finish then
-    before = backup("dtc-before-update") if (DATA / "master_data").exists() else None
+    # an update is a software update: a full backup only with auto_backup = yes (make your own: Admin -> Backups or
+    # DTC_Backup.bat). The update adds the new version's rows to your master data, so that (small) is always copied first.
+    before = None
+    if (DATA / "master_data").exists():
+        before = backup("dtc-before-update") if auto_backup() else backup("dtc-before-update-master-data", ("master_data",))
     src, info = choose_zip(zip_arg)
 
     staging = Path(tempfile.mkdtemp(prefix=f"{STAGING.name}_", dir=BASE))
@@ -592,7 +605,8 @@ def cmd_update(args) -> None:
     say("")
     say(f"UPDATE DONE. Report: {log}")
     if before:
-        say(f"Your data before the update is in {before}. Something wrong? DTC_Rollback.bat puts the old version and that data back.")
+        what = "Your data" if auto_backup() else "Your master data"
+        say(f"{what} before the update is in {before}. Something wrong? DTC_Rollback.bat puts the old version and that back.")
     if start_after:
         cmd_start(["--no-browser"] if no_browser else [])
     elif yes("Start the app now?"):
@@ -625,7 +639,7 @@ def cmd_start(args) -> None:
         if not no_browser:
             webbrowser.open(url)
         return
-    days = float(cfg().get("auto_backup_days") or 0)
+    days = float(cfg().get("auto_backup_days") or 0) if auto_backup() else 0     # default: no automatic backup
     last = backup_list()
     if days and (not last or datetime.fromtimestamp(last[0].stat().st_mtime) < datetime.now() - timedelta(days=days)):
         say("Daily backup ...")
@@ -684,8 +698,18 @@ def cmd_rollback(_args) -> None:
     if not is_app(prev):
         raise KitError("There is no previous version to go back to (DTC_Old has none recorded).")
     say(f"Back to the version in {prev}")
-    say(f"with the data of the moment before the update: {data_zip if data_zip.exists() else '(no backup found: data stays as it is)'}")
-    say("Projects you changed AFTER the update are then in the safety backup only.")
+    in_zip = set()
+    if data_zip.exists() and zipfile.is_zipfile(data_zip):
+        with zipfile.ZipFile(data_zip) as z:
+            in_zip = {n.split("/", 1)[0] for n in z.namelist()} & set(PARTS)
+    if in_zip >= {"data"}:
+        say(f"with the data of the moment before the update: {data_zip}")
+        say("Projects you changed AFTER the update are then in the safety backup only.")
+    elif in_zip:
+        say(f"with the master data of the moment before the update: {data_zip}")
+        say("Your projects and CAD files stay as they are.")
+    else:
+        say("(no backup of before the update found: your data stays as it is)")
     if not yes("Go back?", False):
         say("Cancelled.")
         return

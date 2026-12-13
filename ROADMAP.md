@@ -198,6 +198,7 @@ Storage
 | ✅ 77c | **Progressive die for parts flanged on both strip sides (fix by rule):** carrier tab on the free edge of the carrier-side flange, that flange formed at the last station after the tab is cut (cut-off and form: leading cut-off punch, relieved wiper, no pilot there); web edge slivers ignored; 4-side flanged panel review 7 of 7 ok, tab 0 → 4 mm, ₹ unchanged | PR 115 |
 | ✅ 77d | **Windows kit cleanup:** `DTC_Cleanup.bat` (`dtc_manager.py cleanup`) lists and deletes leftover `_dtc_new*` update folders, `__pycache__`, app copies without data, old version ZIPs and old versions not needed for rollback; asks first; never touches DTC_Data, backups, venv or the app; the update says when its staging folder could not be removed | this PR |
 | ✅ 77e | **Parts page without the title block:** filters right under the menu, less empty space above the table | this PR |
+| ✅ 77f | **Backups only when you make one:** DTC_Start.bat and DTC_Update.bat make no full backup (setting `auto_backup = no`, default); the update keeps a small copy of the master data for DTC_Rollback.bat; a restore copies only the parts it replaces first | this PR |
 | ✅ 74b | **Strip rows + fixes:** material per part for the stage tool and the progressive die (same Strip rules as the RM cost, yield = net area ÷ pitch × width); FEA mesh made coarser by itself above `fea_max_elements`; update-kit backup shows progress and skips the re-buildable cache | PR 107 |
 
 Stages are built in this order unless you change it. Each stage starts with questions on its key decisions.
