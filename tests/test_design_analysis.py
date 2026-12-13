@@ -122,6 +122,9 @@ def test_parts_filters_in_two_rows():
     html = open("frontend/parts.html", encoding="utf-8").read()
     form = html[html.index('id="filters"'):html.index("</form>")]
     assert form.count('class="frow"') == 2
+    head = html[:html.index('id="filters"')]
+    assert "Every part with its revisions" not in head and 'class="kicker"' not in head   # no title block above the filters
+    assert '<h1 class="sr-only">Parts</h1>' in head                                       # screen readers still get a title
     for name in ("q", "project_id", "process", "status", "sourcing", "rev", "sort", "target_min", "target_max", "file_missing",
                  "rm_min", "rm_max", "rm_missing", "tool_min", "tool_max", "tool_missing"):
         assert f'name="{name}"' in form, name

@@ -97,6 +97,8 @@ def test_update_wait_runs_noninteractive_download_after_server_stops(kit, monkey
 
 def test_next_update_backup_restore_and_rollback(kit, tmp_path):
     base = kit.BASE
+    kit.cfg()                                                             # settings file with the defaults
+    kit.SETTINGS.write_text(kit.SETTINGS.read_text().replace("auto_backup = no", "auto_backup = yes"))
     kit.cmd_update([str(release_zip(tmp_path, "v1"))])
     (kit.DATA / "data").mkdir(exist_ok=True)
     (kit.DATA / "data" / "projects.sqlite").write_bytes(b"v1 projects")
@@ -212,3 +214,89 @@ def test_backup_skips_the_rebuildable_cache_and_says_what_it_does(kit, tmp_path,
     with zipfile.ZipFile(b) as z:
         names = z.namelist()
     assert "storage/files/a.step" in names and not any(n.startswith("storage/kept/") for n in names)
+
+
+def test_cleanup_deletes_leftovers_and_keeps_data_backups_app_and_rollback(kit, tmp_path, capsys):
+    """A kit folder like Amit's PC: many _dtc_new_* leftovers, a stray app copy, old ZIPs, old versions."""
+    base = kit.BASE
+    kit.cmd_update([str(release_zip(tmp_path, "v1"))])
+    kit.cmd_update([str(release_zip(tmp_path, "v2"))])                    # DTC_Old: v1 = the rollback version
+    prev = kit.read_version()["previous_app"]
+    (kit.OLD / "Tool_part_cost_estimator-older").mkdir()
+    for n in ("_dtc_new", "_dtc_new_0wbrrpvk", "_dtc_new_3iqmgus8"):
+        (base / n / "Tool_part_cost_estimator-main" / "backend" / "app").mkdir(parents=True)
+        (base / n / "Tool_part_cost_estimator-main" / "backend" / "app" / "main.py").write_text("x" * 1000)
+    (base / "__pycache__").mkdir(exist_ok=True)
+    stray = base / "Tool_part_cost_estimator (1)"
+    (stray / "backend" / "app").mkdir(parents=True)
+    (stray / "backend" / "app" / "main.py").write_text("copy")
+    with_data = base / "Old_with_data"
+    (with_data / "backend" / "app").mkdir(parents=True)
+    (with_data / "backend" / "app" / "main.py").write_text("old")
+    (with_data / "data").mkdir()
+    (with_data / "data" / "projects.sqlite").write_bytes(b"projects")
+    kit.DOWNLOADS.mkdir(exist_ok=True)
+    import os, time
+    for i, n in enumerate(("a.zip", "b.zip", "newest.zip")):
+        (kit.DOWNLOADS / n).write_bytes(b"zip")
+        os.utime(kit.DOWNLOADS / n, (time.time() + i, time.time() + i))
+    (kit.DATA / "data").mkdir(exist_ok=True)
+    (kit.DATA / "data" / "projects.sqlite").write_bytes(b"my projects")
+    backups = sorted(kit.BACKUPS.glob("*.zip"))
+
+    kit.cmd_cleanup(["--yes"])
+
+    assert not any(base.glob("_dtc_new*")) and not (base / "__pycache__").exists() and not stray.exists()
+    assert with_data.exists()                                            # an app copy holding projects is never deleted
+    assert [f.name for f in kit.DOWNLOADS.glob("*.zip")] == ["newest.zip"]
+    assert [str(d) for d in kit.OLD.iterdir()] == [prev]                 # rollback still works
+    assert kit.is_app(kit.app_dir())
+    assert (kit.DATA / "data" / "projects.sqlite").read_bytes() == b"my projects"
+    assert sorted(kit.BACKUPS.glob("*.zip")) == backups and (base / "dtc_manager.py").exists()
+    out = capsys.readouterr().out
+    assert "Old_with_data" in out and "CLEANED" in out
+    kit.cmd_cleanup(["--yes"])
+    assert "Nothing to clean" in capsys.readouterr().out
+
+
+def test_cleanup_refuses_while_the_app_runs_or_before_the_first_update(kit, monkeypatch):
+    with pytest.raises(kit.KitError):
+        kit.cmd_cleanup(["--yes"])                                       # no DTC_Data yet
+    monkeypatch.setattr(kit, "running", lambda p=None: True)
+    with pytest.raises(kit.KitError):
+        kit.cmd_cleanup(["--yes"])
+
+
+def test_cleanup_bat_is_shipped_and_copied_by_the_update():
+    bat = (REPO / "windows" / "DTC_Cleanup.bat").read_bytes()
+    assert b"dtc_manager.py\" cleanup" in bat and b"\r\n" in bat
+
+
+def test_default_update_and_start_make_no_full_backup(kit, tmp_path, monkeypatch):
+    """Amit, 13 Dec 2026: backups only when he makes one (Admin -> Backups or DTC_Backup.bat); an update is a software update.
+    The update still keeps a small copy of the master data (it adds the new version's rows to it), for DTC_Rollback.bat."""
+    kit.cmd_update([str(release_zip(tmp_path, "v1"))])
+    (kit.DATA / "data").mkdir(exist_ok=True)
+    (kit.DATA / "data" / "projects.sqlite").write_bytes(b"v1 projects")
+    (kit.DATA / "storage" / "files").mkdir(parents=True, exist_ok=True)
+    (kit.DATA / "storage" / "files" / "a.step").write_bytes(b"STEP")
+    kit.cmd_update([str(release_zip(tmp_path, "v2", lambda src: (src / "VERSION2").write_text("2")))])
+    zips = sorted(kit.BACKUPS.glob("*.zip"))
+    assert zips and all("master-data" in z.name or "migration" in z.name for z in zips)
+    import zipfile
+    with zipfile.ZipFile([z for z in zips if "master-data" in z.name][-1]) as z:
+        assert {n.split("/")[0] for n in z.namelist()} == {"master_data", "manifest.json"}
+    # DTC_Start: no daily backup
+    monkeypatch.setattr(kit.subprocess, "run", lambda *a, **k: None)
+    n = len(list(kit.BACKUPS.glob("*.zip")))
+    kit.cmd_start(["--no-browser"])
+    assert len(list(kit.BACKUPS.glob("*.zip"))) == n
+    # rollback: the old app + the master data of before the update; projects and CAD files stay as they are
+    (kit.DATA / "data" / "projects.sqlite").write_bytes(b"after v2")
+    kit.cmd_rollback([])
+    assert not (kit.app_dir() / "VERSION2").exists()
+    assert (kit.DATA / "data" / "projects.sqlite").read_bytes() == b"after v2"
+    assert (kit.DATA / "storage" / "files" / "a.step").read_bytes() == b"STEP"
+    # a backup you make yourself is still a full one
+    with zipfile.ZipFile(kit.backup()) as z:
+        assert {"master_data", "data", "storage"} <= {n.split("/")[0] for n in z.namelist()}

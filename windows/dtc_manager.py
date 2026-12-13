@@ -19,6 +19,8 @@ This file and the DTC_*.bat files live in the folder ABOVE the app (the "base fo
     python dtc_manager.py rollback   back to the version before the last update, with the data of that moment
     python dtc_manager.py reset-password [user]   new password for a user (e.g. a forgotten admin password), from this PC only
     python dtc_manager.py status     where everything is, installed version, last backup
+    python dtc_manager.py cleanup    delete leftovers: unpacked updates (_dtc_new_*), extra app copies without data,
+                                     old version ZIPs, old versions not needed for rollback (asks first; DTC_Data is never touched)
     python dtc_manager.py fea        strength check: install Gmsh, show where CalculiX (ccx.exe) goes
     python dtc_manager.py country-rates   country rate book: one Excel per country, 24 months, with sources (monthly)
 """
@@ -54,7 +56,7 @@ VERSION = DATA / "version.json"
 MANAGED = {DATA.name, BACKUPS.name, DOWNLOADS.name, OLD.name, VENV.name, STAGING.name}
 PARTS = ("master_data", "data", "storage")
 KIT_FILES = ("dtc_manager.py", "DTC_Start.bat", "DTC_Update.bat", "DTC_Backup.bat", "DTC_Restore.bat", "DTC_Rollback.bat",
-             "DTC_ResetPassword.bat", "DTC_Install_FEA.bat")
+             "DTC_ResetPassword.bat", "DTC_Install_FEA.bat", "DTC_Cleanup.bat")
 
 OLD_REPO, NEW_REPO = "amitkumarshukla1210/Tool_part_cost_estimator", "amitkumarshukla1210/DTC_tool_Design"
 DEFAULT_SETTINGS = """\
@@ -74,7 +76,9 @@ github_token =
 backup_copy_to =
 ; backups kept in DTC_Backups (older ones are deleted; the first migration backup is always kept)
 keep_backups = 30
-; DTC_Start.bat makes a backup when the last one is older than this many days (0 = never)
+; automatic backups: no = only when YOU make one (Admin -> Backups, or DTC_Backup.bat); yes = DTC_Start.bat makes one
+; when the last is older than auto_backup_days, and DTC_Update.bat makes a full one before it updates
+auto_backup = no
 auto_backup_days = 1
 ; CAD storage folder (empty = DTC_Data\\storage)
 storage_folder =
@@ -232,11 +236,16 @@ def zip_parts(target: Path, parts: dict[str, Path]) -> Path:
     return target
 
 
-def backup(label: str = "dtc-backup") -> Path:
+def auto_backup() -> bool:
+    return cfg().get("auto_backup", "no").strip().lower() in ("yes", "y", "true", "1", "on")
+
+
+def backup(label: str = "dtc-backup", parts: tuple[str, ...] = PARTS) -> Path:
     if not (DATA / "master_data").exists():
         raise KitError("There is no data to back up yet (DTC_Data is empty). Run DTC_Update.bat first.")
-    say("Backing up your data (a large storage folder can take some minutes) ...")
-    z = zip_parts(BACKUPS / f"{label}-{stamp()}.zip", locations())
+    say("Backing up your data (a large storage folder can take some minutes) ..." if "storage" in parts else
+        f"Safety copy of {', '.join(parts)} (small, a few seconds) ...")
+    z = zip_parts(BACKUPS / f"{label}-{stamp()}.zip", {k: v for k, v in locations().items() if k in parts})
     say(f"Backup written: {z}  ({z.stat().st_size / 1e6:.1f} MB)")
     copy_to = cfg().get("backup_copy_to", "").strip()
     if copy_to:
@@ -267,7 +276,9 @@ def restore(archive: Path, only: tuple[str, ...] = PARTS) -> Path | None:
         names = [n for n in z.namelist() if not n.endswith("/")]
         if not any(n.startswith(p + "/") for p in PARTS for n in names):
             raise KitError(f"{archive.name} holds no master_data/, data/ or storage/ folder: it is not a Design to Cost backup.")
-        safety = backup("dtc-before-restore") if (DATA / "master_data").exists() else None
+        # safety copy of what is about to be replaced (only those parts: a master-data restore does not copy all CAD files)
+        hit = tuple(p for p in only if any(n.startswith(p + "/") for n in names))
+        safety = backup("dtc-before-restore", hit) if (DATA / "master_data").exists() and hit else None
         loc = locations()
         for part in only:
             files = [n for n in names if n.startswith(part + "/")]
@@ -522,7 +533,11 @@ def cmd_update(args) -> None:
     v = read_version()
     if not old_app and v.get("migrated_from") and not v.get("installed") and is_app(Path(v["migrated_from"])):
         old_app = Path(v["migrated_from"])                         # data moved out earlier, the update did not finish then
-    before = backup("dtc-before-update") if (DATA / "master_data").exists() else None
+    # an update is a software update: a full backup only with auto_backup = yes (make your own: Admin -> Backups or
+    # DTC_Backup.bat). The update adds the new version's rows to your master data, so that (small) is always copied first.
+    before = None
+    if (DATA / "master_data").exists():
+        before = backup("dtc-before-update") if auto_backup() else backup("dtc-before-update-master-data", ("master_data",))
     src, info = choose_zip(zip_arg)
 
     staging = Path(tempfile.mkdtemp(prefix=f"{STAGING.name}_", dir=BASE))
@@ -552,6 +567,8 @@ def cmd_update(args) -> None:
                 d.parent.rmdir()                                   # the empty outer folder of a double-unzipped ZIP
     move(new_app, current)
     shutil.rmtree(staging, ignore_errors=True)
+    if staging.exists():
+        say(f"NOTE: {staging.name} could not be deleted (OneDrive or an antivirus holds a file in it): DTC_Cleanup.bat removes it later.")
 
     # master data: yours + the new version's new rows
     log_dir = DATA / "logs"
@@ -588,7 +605,8 @@ def cmd_update(args) -> None:
     say("")
     say(f"UPDATE DONE. Report: {log}")
     if before:
-        say(f"Your data before the update is in {before}. Something wrong? DTC_Rollback.bat puts the old version and that data back.")
+        what = "Your data" if auto_backup() else "Your master data"
+        say(f"{what} before the update is in {before}. Something wrong? DTC_Rollback.bat puts the old version and that back.")
     if start_after:
         cmd_start(["--no-browser"] if no_browser else [])
     elif yes("Start the app now?"):
@@ -621,7 +639,7 @@ def cmd_start(args) -> None:
         if not no_browser:
             webbrowser.open(url)
         return
-    days = float(cfg().get("auto_backup_days") or 0)
+    days = float(cfg().get("auto_backup_days") or 0) if auto_backup() else 0     # default: no automatic backup
     last = backup_list()
     if days and (not last or datetime.fromtimestamp(last[0].stat().st_mtime) < datetime.now() - timedelta(days=days)):
         say("Daily backup ...")
@@ -680,8 +698,18 @@ def cmd_rollback(_args) -> None:
     if not is_app(prev):
         raise KitError("There is no previous version to go back to (DTC_Old has none recorded).")
     say(f"Back to the version in {prev}")
-    say(f"with the data of the moment before the update: {data_zip if data_zip.exists() else '(no backup found: data stays as it is)'}")
-    say("Projects you changed AFTER the update are then in the safety backup only.")
+    in_zip = set()
+    if data_zip.exists() and zipfile.is_zipfile(data_zip):
+        with zipfile.ZipFile(data_zip) as z:
+            in_zip = {n.split("/", 1)[0] for n in z.namelist()} & set(PARTS)
+    if in_zip >= {"data"}:
+        say(f"with the data of the moment before the update: {data_zip}")
+        say("Projects you changed AFTER the update are then in the safety backup only.")
+    elif in_zip:
+        say(f"with the master data of the moment before the update: {data_zip}")
+        say("Your projects and CAD files stay as they are.")
+    else:
+        say("(no backup of before the update found: your data stays as it is)")
     if not yes("Go back?", False):
         say("Cancelled.")
         return
@@ -706,6 +734,108 @@ def cmd_status(_args) -> None:
     say(f"Backups:        {BACKUPS}  ({len(last)}; last {last[0].name if last else 'none'})")
     say(f"Backup copy to: {cfg().get('backup_copy_to') or '(not set)'}")
     say(f"Address:        http://127.0.0.1:{port()} ({'running' if running() else 'not running'})")
+
+
+# ---------- cleanup ----------
+
+def _size(p: Path) -> int:
+    if p.is_file():
+        return p.stat().st_size
+    n = 0
+    for f in p.rglob("*"):
+        try:
+            n += f.stat().st_size if f.is_file() else 0
+        except OSError:
+            pass
+    return n
+
+
+def _remove(p: Path) -> bool:
+    """Delete a file or folder; read-only files (git, OneDrive) are made writable first. True when it is gone."""
+    def again(func, path, *_):
+        try:
+            os.chmod(path, 0o700)
+            func(path)
+        except OSError:
+            pass
+    try:
+        if p.is_dir():
+            if sys.version_info >= (3, 12):
+                shutil.rmtree(p, onexc=again)
+            else:
+                shutil.rmtree(p, onerror=again)
+        else:
+            p.unlink(missing_ok=True)
+    except OSError:
+        pass
+    return not p.exists()
+
+
+def _holds_data(app: Path) -> bool:
+    """An app copy with projects or CAD files inside (the layout before DTC_Data): never deleted by the cleanup."""
+    if (app / "data" / "projects.sqlite").exists():
+        return True
+    files = app / "storage" / "files"
+    return files.exists() and any(f.is_file() for f in files.rglob("*"))
+
+
+def leftovers() -> tuple[list[tuple[Path, str]], list[str]]:
+    """What the cleanup may delete: (path, why) and notes on what it keeps. DTC_Data, DTC_Backups, venv, the app, the kit
+    files and an app copy holding data are never in the list."""
+    out, keep = [], []
+    current = app_dir().resolve()
+    for d in sorted(BASE.iterdir()):
+        if not d.is_dir() or d.name in MANAGED - {STAGING.name}:
+            continue
+        if d.name.startswith(STAGING.name):
+            out.append((d, "unpacked new version an update left behind"))
+        elif d.name == "__pycache__":
+            out.append((d, "Python cache, made again when needed"))
+        elif d.resolve() != current:
+            apps = [d] if is_app(d) else ([s for s in d.iterdir() if s.is_dir() and is_app(s)] if os.access(d, os.R_OK) else [])
+            if not apps:
+                continue
+            if any(_holds_data(a) for a in apps):
+                keep.append(f"{d.name}: an app copy WITH projects / CAD files inside - kept (move its data first if you need it)")
+            else:
+                out.append((d, "extra copy of the app, not used - your data is in DTC_Data"))
+    zips = sorted(DOWNLOADS.glob("*.zip"), key=lambda f: f.stat().st_mtime, reverse=True) if DOWNLOADS.exists() else []
+    out += [(z, "old version ZIP (the newest one is kept)") for z in zips[1:]]
+    prev = (read_version().get("previous_app") or "").strip()
+    for d in sorted(OLD.iterdir()) if OLD.exists() else []:
+        if prev and d.resolve() == Path(prev).resolve():
+            keep.append(f"DTC_Old\\{d.name}: the version DTC_Rollback.bat goes back to - kept")
+        else:
+            out.append((d, "old app version, not needed for rollback"))
+    return out, keep
+
+
+def cmd_cleanup(args) -> None:
+    need_stopped()
+    if not (DATA / "master_data" / "costing_db.sqlite").exists():
+        raise KitError(f"{DATA} has no master data yet: run DTC_Update.bat once first (it moves your data there), then the cleanup.")
+    items, keep = leftovers()
+    for k in keep:
+        say(f"  keep    {k}")
+    if not items:
+        say("Nothing to clean: no leftover folders.")
+        return
+    sizes = {p: _size(p) for p, _ in items}
+    for p, why in items:
+        say(f"  delete  {p.relative_to(BASE)}   {sizes[p] / 1e6:,.0f} MB   ({why})")
+    total = sum(sizes.values())
+    say(f"Together {total / 1e9:.2f} GB. DTC_Data (your data), DTC_Backups, venv, the app and the kit files are not touched.")
+    if "--yes" not in args and not yes("Delete these?", False):
+        say("Cancelled.")
+        return
+    failed = [p for p, _ in items if not _remove(p)]
+    freed = total - sum(_size(p) for p in failed if p.exists())
+    say(f"CLEANED: {freed / 1e9:.2f} GB freed (deleted directly, not moved to the Recycle Bin).")
+    if failed:
+        say("Could not delete (a file is in use - OneDrive syncing, an Explorer window or an antivirus):")
+        for p in failed:
+            say(f"  {p}")
+        say("Pause OneDrive (or restart the PC) and run DTC_Cleanup.bat again.")
 
 
 def cmd_reset_password(args) -> None:
@@ -774,7 +904,7 @@ def cmd_country_rates(args) -> None:
 
 
 COMMANDS = {"country-rates": cmd_country_rates, "fea": cmd_fea, "reset-password": cmd_reset_password, "start": cmd_start, "update": cmd_update, "update-wait": cmd_update_wait,
-            "backup": cmd_backup, "restore": cmd_restore, "rollback": cmd_rollback, "status": cmd_status}
+            "backup": cmd_backup, "restore": cmd_restore, "rollback": cmd_rollback, "status": cmd_status, "cleanup": cmd_cleanup}
 
 
 def main(argv=None) -> int:

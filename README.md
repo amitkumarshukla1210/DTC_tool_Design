@@ -951,17 +951,18 @@ D:\DTC\                           base folder (any name)
   DTC_Old\                        the last 3 app versions, for DTC_Rollback.bat
   venv\                           Python libraries   kept, so CadQuery is not downloaded again each time
   dtc_settings.ini                port, GitHub, backup copy folder, ...
-  dtc_manager.py  DTC_Start.bat  DTC_Update.bat  DTC_Backup.bat  DTC_Restore.bat  DTC_Rollback.bat  DTC_ResetPassword.bat
+  dtc_manager.py  DTC_Start.bat  DTC_Update.bat  DTC_Backup.bat  DTC_Restore.bat  DTC_Rollback.bat  DTC_ResetPassword.bat  DTC_Cleanup.bat
 ```
 
 | Double-click | What it does |
 |---|---|
-| `DTC_Start.bat` | Backup if the last one is older than a day, then the app on **http://127.0.0.1:8100** (the browser opens). Keep the window open; close it to stop the app. |
-| `DTC_Update.bat` | 1) checks the app is stopped, 2) **backup**, 3) new version: **download from GitHub** or **a ZIP you downloaded**, 4) installs the libraries and test-starts the new version: if that fails, nothing is changed, 5) old app folder → `DTC_Old\`, new one in place, 6) **merges the new master data into yours** (below), 7) writes a report to `DTC_Data\logs\`. Each update uses a fresh `_dtc_new_*` staging folder, so a leftover `_dtc_new` from an older update cannot block it; stale staging folders can be deleted later after closing Explorer or other programs using them. |
-| `DTC_Backup.bat` | Backup now (`DTC_Backups\dtc-backup-<time>.zip`, plus the copy folder if set). It shows a file count while it works and leaves out `storage\kept\` (the app's re-buildable 3D / FEA / drawing cache). |
+| `DTC_Start.bat` | The app on **http://127.0.0.1:8100** (the browser opens). Keep the window open; close it to stop the app. |
+| `DTC_Update.bat` | A software update. 1) checks the app is stopped, 2) a small **copy of your master data** (the update adds the new version's rows to it; no full backup), 3) new version: **download from GitHub** or **a ZIP you downloaded**, 4) installs the libraries and test-starts the new version: if that fails, nothing is changed, 5) old app folder → `DTC_Old\`, new one in place, 6) **merges the new master data into yours** (below), 7) writes a report to `DTC_Data\logs\`. Each update uses a fresh `_dtc_new_*` staging folder, so a leftover `_dtc_new` from an older update cannot block it; a staging folder that OneDrive or an antivirus keeps open stays behind - `DTC_Cleanup.bat` removes it later. |
+| `DTC_Backup.bat` | Backup now - like **Admin → Backups** in the app, this is how backups are made (no automatic backups unless `auto_backup = yes` in `dtc_settings.ini`: then `DTC_Start.bat` makes one when the last is older than `auto_backup_days` and `DTC_Update.bat` a full one before it updates) (`DTC_Backups\dtc-backup-<time>.zip`, plus the copy folder if set). It shows a file count while it works and leaves out `storage\kept\` (the app's re-buildable 3D / FEA / drawing cache). |
 | `DTC_Restore.bat` | Lists the backups; pick one and choose: everything, only projects + CAD files, or only master data. What is there now is backed up first. Backups made by `backup.py` work too. |
-| `DTC_Rollback.bat` | Back to the version before the last update **with the data of that moment** (data changed after the update stays in the safety backup). |
+| `DTC_Rollback.bat` | Back to the version before the last update **with the master data of that moment**; projects and CAD files stay as they are (with `auto_backup = yes`: all data of that moment, data changed after the update stays in the safety backup). |
 | `DTC_ResetPassword.bat` | New password for a login ID (e.g. a forgotten admin password). Only possible at this PC. |
+| `DTC_Cleanup.bat` | Frees disk space: lists, with sizes, the leftover `_dtc_new*` folders of earlier updates, `__pycache__`, extra copies of the app without data (e.g. `Tool_part_cost_estimator (1)`), old version ZIPs in `DTC_Downloads\` (the newest is kept) and old versions in `DTC_Old\` (the one `DTC_Rollback.bat` needs is kept), then asks before it deletes. `DTC_Data`, `DTC_Backups`, `venv`, the app, the kit files and an app copy that still holds projects or CAD files are never touched. The app must be stopped. A folder that OneDrive keeps open is reported: pause OneDrive and run it again. Tip: keep the kit folder outside OneDrive and set `backup_copy_to` to a OneDrive folder instead. |
 
 **First time (moving from your current installation).** Your current app folder keeps working until the end of step 4.
 1. Stop the running app (close its window).
@@ -2486,6 +2487,10 @@ Assemblies have no Design analysis (their tabs are Joints, Line balancing, Fixtu
 
 **Parts page:** the filters take two lines: search, project, process, status, sourcing, rev, sort on line 1; target / RM / tool
 ₹ from – to, the three tick boxes, Export Excel and + Import parts on line 2 (fits from 1366 px wide).
+
+**Parts page without the title block (stage 77e).** The "Part register / Parts / Every part with its revisions…" block above
+the filters is removed: the filters sit right under the menu and the table starts under them (the page title stays for
+screen readers).
 
 ## Pressed ribs and formed holes are formed, not bent (stage 77b)
 

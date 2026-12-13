@@ -77,23 +77,28 @@ def test_plastic_pack_with_simulation(monkeypatch):
 
 def test_a_change_makes_the_next_revision_by_itself(no_jobs, monkeypatch):
     monkeypatch.setattr(output_pack, "AUTO_DELAY_S", 0)
+    # the app's background watcher (_watch_loop, every WATCH_S) must not see the change between the steps below: it
+    # would note the first sight itself and the test's "first sight" call would already start the revision (a timing flake)
+    watch = output_pack.watch_once
+    monkeypatch.setattr(output_pack, "watch_once", lambda now=None: [])
+    output_pack._PENDING.clear()
     pid = _part("AU")
     r0 = _make(pid)
-    assert output_pack.watch_once() == [] and output_pack.watch_once() == []       # no change: no new pack (no loop)
+    assert watch() == [] and watch() == []       # no change: no new pack (no loop)
     client.put(f"/api/parts/{pid}", json={"annual_volume": 250000})
     assert client.get(f"/api/parts/{pid}/output-packs").json()["out_of_date"]
-    assert output_pack.watch_once() == []                    # first sight of the change: the delay starts
-    assert output_pack.watch_once() == [pid]                 # unchanged for the delay: the next revision starts
+    assert watch() == []                    # first sight of the change: the delay starts
+    assert watch() == [pid]                 # unchanged for the delay: the next revision starts
     r1 = output_pack.wait(pid, output_pack.packs(pid)[0]["id"], 1500)
     assert r1["rev"] == "Rev.01" and r1["status"] == "done" and r1["auto"] and "part data" in r1["changed"]
-    assert output_pack.watch_once() == [] and output_pack.watch_once() == []
+    assert watch() == [] and watch() == []
     revs = [x["rev"] for x in client.get(f"/api/parts/{pid}/output-packs").json()["packs"]]
     assert revs == ["Rev.01", "Rev.00"]
     old = client.get(f"/api/parts/{pid}/output-packs/{r0['id']}/pack.zip")
     assert old.status_code == 200 and "AU-1_Rev.00_output_pack.zip" in old.headers["content-disposition"]
     client.put(f"/api/parts/{pid}/output-packs/auto", json={"enabled": False})
     client.put(f"/api/parts/{pid}", json={"annual_volume": 300000})
-    assert output_pack.watch_once() == [] and output_pack.watch_once() == []         # auto off
+    assert watch() == [] and watch() == []         # auto off
 
 
 def test_stop_and_start_again_after_a_restart(no_jobs):
