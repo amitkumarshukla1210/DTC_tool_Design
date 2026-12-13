@@ -2,6 +2,10 @@
 
 .page-head { padding-bottom: 24px; }
 .page-head .section-head { margin-bottom: 18px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.page-head.compact { padding: 16px 0 12px; }               /* Parts: no title block, the filters on top */
+.page-body.compact { padding-top: 12px; }
+.page-body.compact .status:empty { display: none; }
 .page-body { padding-top: 24px; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; padding: 14px 18px; }
 .toolbar label { margin: 0; }

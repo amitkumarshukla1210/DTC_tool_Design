@@ -2488,6 +2488,10 @@ Assemblies have no Design analysis (their tabs are Joints, Line balancing, Fixtu
 **Parts page:** the filters take two lines: search, project, process, status, sourcing, rev, sort on line 1; target / RM / tool
 ₹ from – to, the three tick boxes, Export Excel and + Import parts on line 2 (fits from 1366 px wide).
 
+**Parts page without the title block (stage 77e).** The "Part register / Parts / Every part with its revisions…" block above
+the filters is removed: the filters sit right under the menu and the table starts under them (the page title stays for
+screen readers).
+
 ## Pressed ribs and formed holes are formed, not bent (stage 77b)
 
 Found with the Design analysis tab: a ribbed panel's rib walls were unfolded as bend lines, so the flat pattern had 19 bends
