@@ -212,3 +212,59 @@ def test_backup_skips_the_rebuildable_cache_and_says_what_it_does(kit, tmp_path,
     with zipfile.ZipFile(b) as z:
         names = z.namelist()
     assert "storage/files/a.step" in names and not any(n.startswith("storage/kept/") for n in names)
+
+
+def test_cleanup_deletes_leftovers_and_keeps_data_backups_app_and_rollback(kit, tmp_path, capsys):
+    """A kit folder like Amit's PC: many _dtc_new_* leftovers, a stray app copy, old ZIPs, old versions."""
+    base = kit.BASE
+    kit.cmd_update([str(release_zip(tmp_path, "v1"))])
+    kit.cmd_update([str(release_zip(tmp_path, "v2"))])                    # DTC_Old: v1 = the rollback version
+    prev = kit.read_version()["previous_app"]
+    (kit.OLD / "Tool_part_cost_estimator-older").mkdir()
+    for n in ("_dtc_new", "_dtc_new_0wbrrpvk", "_dtc_new_3iqmgus8"):
+        (base / n / "Tool_part_cost_estimator-main" / "backend" / "app").mkdir(parents=True)
+        (base / n / "Tool_part_cost_estimator-main" / "backend" / "app" / "main.py").write_text("x" * 1000)
+    (base / "__pycache__").mkdir(exist_ok=True)
+    stray = base / "Tool_part_cost_estimator (1)"
+    (stray / "backend" / "app").mkdir(parents=True)
+    (stray / "backend" / "app" / "main.py").write_text("copy")
+    with_data = base / "Old_with_data"
+    (with_data / "backend" / "app").mkdir(parents=True)
+    (with_data / "backend" / "app" / "main.py").write_text("old")
+    (with_data / "data").mkdir()
+    (with_data / "data" / "projects.sqlite").write_bytes(b"projects")
+    kit.DOWNLOADS.mkdir(exist_ok=True)
+    import os, time
+    for i, n in enumerate(("a.zip", "b.zip", "newest.zip")):
+        (kit.DOWNLOADS / n).write_bytes(b"zip")
+        os.utime(kit.DOWNLOADS / n, (time.time() + i, time.time() + i))
+    (kit.DATA / "data").mkdir(exist_ok=True)
+    (kit.DATA / "data" / "projects.sqlite").write_bytes(b"my projects")
+    backups = sorted(kit.BACKUPS.glob("*.zip"))
+
+    kit.cmd_cleanup(["--yes"])
+
+    assert not any(base.glob("_dtc_new*")) and not (base / "__pycache__").exists() and not stray.exists()
+    assert with_data.exists()                                            # an app copy holding projects is never deleted
+    assert [f.name for f in kit.DOWNLOADS.glob("*.zip")] == ["newest.zip"]
+    assert [str(d) for d in kit.OLD.iterdir()] == [prev]                 # rollback still works
+    assert kit.is_app(kit.app_dir())
+    assert (kit.DATA / "data" / "projects.sqlite").read_bytes() == b"my projects"
+    assert sorted(kit.BACKUPS.glob("*.zip")) == backups and (base / "dtc_manager.py").exists()
+    out = capsys.readouterr().out
+    assert "Old_with_data" in out and "CLEANED" in out
+    kit.cmd_cleanup(["--yes"])
+    assert "Nothing to clean" in capsys.readouterr().out
+
+
+def test_cleanup_refuses_while_the_app_runs_or_before_the_first_update(kit, monkeypatch):
+    with pytest.raises(kit.KitError):
+        kit.cmd_cleanup(["--yes"])                                       # no DTC_Data yet
+    monkeypatch.setattr(kit, "running", lambda p=None: True)
+    with pytest.raises(kit.KitError):
+        kit.cmd_cleanup(["--yes"])
+
+
+def test_cleanup_bat_is_shipped_and_copied_by_the_update():
+    bat = (REPO / "windows" / "DTC_Cleanup.bat").read_bytes()
+    assert b"dtc_manager.py\" cleanup" in bat and b"\r\n" in bat
