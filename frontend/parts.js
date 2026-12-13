@@ -2070,7 +2070,7 @@ async function toolDesignLoad() {
           </tbody></table></div></div>`;
     }).join("") + (r.tools.length > 1 ? `<p class="downloads"><a class="btn btn-primary dl-wait" href="/api/parts/${part.id}/tool-design.zip">⬇ Release pack of all ${r.tools.length} tools</a>
         <span class="note dl-status"></span></p>` : "")
-      + `<div id="pdBox" class="card" data-tab="tool"></div><div id="feBox" class="card" data-tab="fea"></div><div id="ddBox" class="card"></div><div id="rvBox" class="card"></div>`;
+      + `<div id="pdBox" class="card" data-tab="tool"></div><div id="feBox" class="card" data-tab="fea">${feaWaitHtml()}</div><div id="ddBox" class="card"></div><div id="rvBox" class="card"></div>`;
     window.PartTabs?.layout(false);
     // once every block of the panel has loaded, the server makes the drawing set and the release pack in the
     // background, so they are ready when clicked (it never slows the panel itself)
@@ -2188,13 +2188,41 @@ async function productionDataLoad() {
 }
 
 // structural check (FEA) of the load-carrying tool parts with Gmsh + CalculiX (stage 45)
-async function feaLoad() {
+// stage 77l: the FEA tab is never an empty card - "working" text first, then the result or the reason it failed (with Try again)
+function feaWaitHtml(started) {
+  const mins = started ? Math.floor((Date.now() - started) / 60000) : 0;
+  return `<h4>Strength check (FEA)</h4>
+    <p class="status" data-fea-wait>Working… getting the tool design ready for the strength check${mins >= 1 ? ` (${mins} min so far)` : ""}.</p>
+    <p class="note">The tool design is worked out again after a software update. This takes longer while an output pack of this part is being made;
+      the table fills in here by itself when it is ready. You can use the other tabs meanwhile.</p>`;
+}
+
+async function feaLoad(again) {
   const box = $("feBox");
   if (!box) return;
+  const pid = part.id, started = Date.now();
+  if (!again) box.innerHTML = feaWaitHtml(started);     // a refresh while a check runs keeps the table in view
+  const tick = setInterval(() => {
+    if ($("feBox") !== box || !box.querySelector("[data-fea-wait]")) return clearInterval(tick);
+    box.innerHTML = feaWaitHtml(started);
+  }, 30000);
   let r;
-  try { r = await api(`/api/parts/${part.id}/fea`); } catch (err) { box.innerHTML = `<h4>Strength check (FEA)</h4><p class="status error">${esc(err.message)}</p>`; return; }
-  const pr = r.programs;
-  box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>
+  try { r = await api(`/api/parts/${pid}/fea`); } catch (err) {
+    clearInterval(tick);
+    if ($("feBox") !== box) return;
+    box.innerHTML = `<h4>Strength check (FEA)</h4><p class="status error">Could not load the strength check: ${esc(err.message || "no answer from the app")}</p>
+      <p><button type="button" class="btn btn-outline small" id="feRetry">Try again</button></p>`;
+    $("feRetry")?.addEventListener("click", () => feaLoad());
+    return;
+  }
+  clearInterval(tick);
+  if ($("feBox") !== box || part?.id !== pid) return;      // another part was opened meanwhile
+  const pr = r.programs, lj = r.last_job;
+  // stage 77l: a check running now (also one an output pack started) or the reason the last one stopped
+  const jobLine = !lj ? "" : lj.status === "failed"
+    ? `<p class="status error">The last strength check stopped${lj.source && lj.source !== "job" ? ` (${esc(lj.source)})` : ""}: ${esc(lj.error || "no reason given")}</p>`
+    : `<p class="status">Strength check running: ${esc(lj.pct)} %${lj.text ? ` · ${esc(lj.text)}` : ""}. The table fills in when it is done.</p>`;
+  box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
     <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load = clamp / press force of the tool cost on the part's outline; limits, steel data,
       mesh size and the parts checked are in Mould &amp; die database → Design rules (<code>fea_*</code>)${r.tools.some((t) => t.is_example) ? ' <span class="badge example">EXAMPLE</span>' : ""}.</p>
     ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun">Run strength check (rev ${esc(r.rev)})</button></p><div id="feJob"></div>`
@@ -2208,6 +2236,7 @@ async function feaLoad() {
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
           : `<td colspan="6"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}
       </tbody></table></div>`).join("")}`;
+  if (lj && lj.status !== "failed") setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
   $("feRun")?.addEventListener("click", () => {
     $("feRun").disabled = true;
     runJob(`/api/parts/${part.id}/fea`, $("feJob"), () => { feaLoad(); toolReviewLoad(); });

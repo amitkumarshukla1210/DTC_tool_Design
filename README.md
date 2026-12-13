@@ -2563,6 +2563,20 @@ date. While a newer pack waits or runs, the files of the finished earlier pack c
 "from Rev.00 · Rev.01 in line" or "Rev.01 making 40 %"), the count says "29 of 30 files ready (29 from an earlier pack
 ...)", and the button of a waiting pack says *Waiting in line* (it said "Making… 0 %").
 
+**The FEA analysis tab is never an empty card (stage 77l).** The strength check needs the tool design, and after an update
+the tool design is worked out again; while an output pack of the same part is being made, the page waits for that design.
+The FEA card stayed empty all that time. Now it says *Working… getting the tool design ready for the strength check* (with
+the minutes so far after one minute) and fills in by itself; if the app does not answer it says why, with a *Try again*
+button.
+
+**CalculiX stopping without a message (stage 77l).** "CalculiX stopped: alpha=0.000000" was not a reason: *alpha=0.000000* is a
+normal line CalculiX prints just before it solves, and the solver was stopped from outside right after it (on a large die
+plate most often because the PC ran out of memory). Now the reason is said in words (mesh size, exit code, what to do), and the
+part is solved again by itself on a coarser mesh (at most twice); the result then says *CalculiX stopped on the finer mesh …
+solved again on a coarser mesh*. The FEA tab shows a check that is running (also one an output pack started) or why the last one
+stopped, and an output pack started again after a restart no longer shows the reason of its last try while it runs
+(*trying again*).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
