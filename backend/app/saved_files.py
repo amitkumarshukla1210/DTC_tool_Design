@@ -290,15 +290,22 @@ def _disk_dir(kind: str) -> Path:
     return register_setup.storage_root() / "kept" / kind
 
 
-def _disk_path(kind: str, key) -> Path:
-    return _disk_dir(kind) / (hashlib.sha1(repr((key, software_stamp())).encode()).hexdigest() + ".pkl")
+# Stage 77m: results that stay valid over a software update (the tool design, the simulation: their key holds every
+# input that matters) are kept under KEPT_FORMAT instead of the software version. Raise KEPT_FORMAT only when the kept
+# objects change shape, so every kept result is made again once.
+KEPT_FORMAT = "kept-1"
 
 
-def disk_get(kind: str, key):
-    """The object kept for key (None if not kept, or kept by another software version, or unreadable)."""
+def _disk_path(kind: str, key, over_updates: bool = False) -> Path:
+    tag = KEPT_FORMAT if over_updates else software_stamp()
+    return _disk_dir(kind) / (hashlib.sha1(repr((key, tag)).encode()).hexdigest() + ".pkl")
+
+
+def disk_get(kind: str, key, over_updates: bool = False):
+    """The object kept for key (None if not kept, or kept by another software version unless over_updates, or unreadable)."""
     if os.environ.get("DTC_NO_DISK_KEEP"):
         return None
-    p = _disk_path(kind, key)
+    p = _disk_path(kind, key, over_updates)
     try:
         with p.open("rb") as fh:
             obj = pickle.load(fh)
@@ -308,14 +315,14 @@ def disk_get(kind: str, key):
         return None
 
 
-def disk_has(kind: str, key) -> bool:
-    return not os.environ.get("DTC_NO_DISK_KEEP") and _disk_path(kind, key).exists()
+def disk_has(kind: str, key, over_updates: bool = False) -> bool:
+    return not os.environ.get("DTC_NO_DISK_KEEP") and _disk_path(kind, key, over_updates).exists()
 
 
-def disk_put(kind: str, key, obj) -> None:
+def disk_put(kind: str, key, obj, over_updates: bool = False) -> None:
     if os.environ.get("DTC_NO_DISK_KEEP"):
         return
-    p = _disk_path(kind, key)
+    p = _disk_path(kind, key, over_updates)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_suffix(f".{os.getpid()}.{threading.get_ident()}.part")

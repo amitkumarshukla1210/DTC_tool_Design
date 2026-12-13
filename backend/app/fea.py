@@ -637,6 +637,10 @@ def last_job(part_id: int) -> dict | None:
             for it in p.get("items") or []:
                 if it.get("kind") == "job" and it.get("path") == "fea" and it.get("status") == "failed":
                     return {"status": "failed", "pct": 0, "text": "", "error": it.get("reason") or "", "source": f"output pack {p.get('rev')}"}
+                if it.get("kind") == "job" and it.get("path") == "fea" and it.get("status") == "running" and p.get("status") == "running":
+                    # stage 77m: a pack makes its FEA in its own process, so the job is not in this one
+                    return {"status": "running", "pct": it.get("pct") or 0, "text": f"made by output pack {p.get('rev')}",
+                            "error": "", "source": f"output pack {p.get('rev')}"}
     except Exception:  # noqa: BLE001 - the tab still shows the table
         return None
     return None

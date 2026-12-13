@@ -1680,8 +1680,14 @@ def parts_saved_file(part_id: int, rid: int):
 
 
 @app.get("/api/parts/{part_id}/tool-design")
-def parts_tool_design(part_id: int):
-    """Each tool (die stage or mould) designed in 3D: its parts with material, hardness, standard part."""
+def parts_tool_design(part_id: int, wait: int = 1, fresh: int = 0, again: int = 0):
+    """Each tool (die stage or mould) designed in 3D: its parts with material, hardness, standard part.
+    wait=0 (the Tool design tab, stage 77m): a design not kept yet is made in its own process; the answer is then
+    {"working": ...} or {"failed": reason} until it is ready. fresh=1 makes it again with the current software and master data."""
+    if not wait:
+        return _design_error(lambda: register.tool_design_now(part_id, fresh=bool(fresh), again=bool(again)))
+    if fresh:
+        register.mark_fresh(part_id)
     return _design_error(lambda: register.tool_design_summary(part_id))
 
 
@@ -2607,6 +2613,17 @@ class AuthMiddleware(BaseHTTPMiddleware):
 @app.exception_handler(auth.AuthError)
 def auth_error_handler(_, exc: auth.AuthError):
     return JSONResponse({"detail": str(exc)}, status_code=exc.status)
+
+
+@app.on_event("startup")
+async def _more_request_threads():
+    # stage 77m: one slow page (a big list, a file) must not keep the quick ones waiting
+    try:
+        import anyio.to_thread
+        limiter = anyio.to_thread.current_default_thread_limiter()
+        limiter.total_tokens = max(limiter.total_tokens, 100)
+    except Exception:  # noqa: BLE001 - never stops the app
+        pass
 
 
 @app.on_event("startup")

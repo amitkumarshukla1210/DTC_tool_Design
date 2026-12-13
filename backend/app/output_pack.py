@@ -27,8 +27,10 @@ import os
 import re
 import threading
 import time
+import tempfile
 import zipfile
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import unquote
 
 from sqlalchemy import select
@@ -130,6 +132,7 @@ _WORKER: threading.Thread | None = None
 _WATCHER: threading.Thread | None = None
 _PENDING: dict[int, tuple[str, float]] = {}   # auto: part id → (state seen, since)
 _WAKE = threading.Event()
+_STOP_FLAG: Path | None = None         # in a pack's own process: the file the app makes when you press Stop (stage 77m)
 
 
 class PackError(Exception):
@@ -402,9 +405,59 @@ def _work_loop() -> None:
             _WAKE.clear()
             continue
         try:
-            _run(pid)
+            _run_isolated(pid)
         except Exception as exc:  # noqa: BLE001 - a pack never stops the worker
             _update(pid, status="failed", error=str(exc)[:500], finished_at=datetime.utcnow())
+
+
+# stage 77m: a pack is made in its own process. The 3D work (CadQuery / OpenCascade) holds Python's GIL for seconds at a
+# time, so a pack made inside the app froze every page and the log in while it redrew a tool design (after an update the
+# kept designs are made again, and the pack waiting at the restart started at once: "Log in" did not answer for minutes).
+# DTC_PACK_PROCESS=0 makes packs in the app's own process again (the tests do; a PC that cannot start a second process).
+
+def _own_process() -> bool:
+    return os.environ.get("DTC_PACK_PROCESS", "1").strip() != "0"
+
+
+def _stop_file(pack_id: int) -> Path:
+    return Path(tempfile.gettempdir()) / f"dtc-pack-stop-{os.getpid()}-{pack_id}"
+
+
+def _child(pack_id: int, stop_flag: str) -> None:
+    """The pack's own process: make the pack; an error is written to the pack, as the worker does."""
+    global _STOP_FLAG
+    _STOP_FLAG = Path(stop_flag)
+    try:
+        _run(pack_id)
+    except Exception as exc:  # noqa: BLE001
+        _update(pack_id, status="failed", error=str(exc)[:500], finished_at=datetime.utcnow())
+
+
+def _run_isolated(pack_id: int, target=None) -> None:
+    """Make the pack in its own process and wait for it; Stop is passed on with a file; a process that ends without
+    finishing the pack (e.g. Windows ended it for lack of memory) leaves the pack failed with the reason, not "running"."""
+    if not _own_process():
+        return _run(pack_id)
+    import multiprocessing
+    flag = _stop_file(pack_id)
+    flag.unlink(missing_ok=True)
+    proc = multiprocessing.get_context("spawn").Process(target=target or _child, args=(pack_id, str(flag)),
+                                                        name=f"output-pack-{pack_id}", daemon=True)
+    proc.start()
+    try:
+        while proc.is_alive():
+            proc.join(1.0)
+            if pack_id in _STOP and not flag.exists():
+                flag.touch()
+    finally:
+        flag.unlink(missing_ok=True)
+        _STOP.discard(pack_id)
+    with db.engine().connect() as conn:
+        status = conn.execute(select(db.output_packs.c.status).where(db.output_packs.c.id == pack_id)).scalar()
+    if status in ("queued", "running"):
+        _update(pack_id, status="failed", finished_at=datetime.utcnow(),
+                error=f"The pack's own process ended before the pack was made (exit code {proc.exitcode}; most likely the PC "
+                      "ran out of memory). Make the pack again.")
 
 
 def _service_cookie(user_id: int | None) -> dict:
@@ -515,7 +568,7 @@ def _run(pack_id: int) -> None:
         _update(pack_id, **vals)
 
     def stopped() -> bool:
-        return pack_id in _STOP
+        return pack_id in _STOP or (_STOP_FLAG is not None and _STOP_FLAG.exists())
 
     key_box: dict = {}
 
