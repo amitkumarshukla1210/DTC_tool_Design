@@ -202,8 +202,8 @@ def test_a_finished_pack_is_reused_and_stays_visible_while_a_new_one_runs(no_job
     assert again["id"] == r0["id"] and len(client.get(f"/api/parts/{pid}/output-packs").json()["packs"]) == 1
     ready = {it["label"] for g in client.get(f"/api/parts/{pid}/outputs").json()["groups"] for it in g["items"] if it["state"] == "ready"}
     assert ready
-    # a newer pack is queued (not started: the worker is held) - each card shows the new pack's state (waiting, 0 %)
-    # and the finished Rev.00 file stays downloadable meanwhile (stage 77i)
+    # a newer pack is queued (not started: the worker is held) - the finished Rev.00 file stays ready (green, 100 %) and
+    # downloadable, and the card says the new pack is in line (stage 77k; was "waiting 0 %" in stage 77i)
     with db.engine().begin() as conn:
         conn.execute(db.output_packs.insert().values(part_id=pid, rev_no=1, status="queued", progress=0.0, step="Waiting",
                                                      items=[dict(it, status="waiting") for it in r0["items"]], part_type=r0["part_type"]))
@@ -211,11 +211,11 @@ def test_a_finished_pack_is_reused_and_stays_visible_while_a_new_one_runs(no_job
     assert o["latest"]["status"] == "queued"
     items = {it["label"]: it for g in o["groups"] for it in g["items"]}
     for label in ready:
-        assert items[label]["state"] == "waiting" and items[label]["pct"] == 0
-        assert items[label]["pack_file"] and "Rev.00 file meanwhile" in items[label]["reason"]
+        assert items[label]["state"] == "ready" and items[label]["pct"] == 100 and items[label]["band"] == "done"
+        assert items[label]["pack_file"] and items[label]["reason"].startswith("from Rev.00 · Rev.01 in line")
     f = client.get(items[sorted(ready)[0]]["pack_file"])
     assert f.status_code == 200 and f.content
-    assert o["files_ready"] == 0 and o["files_total"] == len(items) and o["files_with_file"] >= len(ready)
+    assert o["files_ready"] == len(ready) == o["files_earlier"] and o["files_total"] == len(items)
     # once the newer pack is stopped, the Rev.00 files show ready, 100 %, from Rev.00
     with db.engine().begin() as conn:
         conn.execute(db.output_packs.update().where(db.output_packs.c.part_id == pid, db.output_packs.c.rev_no == 1).values(status="stopped"))

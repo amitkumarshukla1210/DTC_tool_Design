@@ -116,10 +116,10 @@ window.PartExtra = (function () {
     try { o = await api(`/api/parts/${part.id}/outputs`); } catch (err) { box.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
     const run = o.latest && (o.latest.status === "running" || o.latest.status === "queued");
     box.innerHTML = `<div class="px-head"><h3 class="block-title" style="margin:0">Outputs of ${esc(part.part_code)}</h3>
-        <div><button type="button" class="btn btn-primary small" id="ofMake" ${run ? "disabled" : ""}>${run ? `Making… ${Math.round(o.latest.progress || 0)} %` : "Make output pack"}</button>
+        <div><button type="button" class="btn btn-primary small" id="ofMake" ${run ? "disabled" : ""}>${o.latest?.status === "queued" ? "Waiting in line" : run ? `Making… ${Math.round(o.latest.progress || 0)} %` : "Make output pack"}</button>
         ${o.latest?.status === "done" && !o.out_of_date && !run ? '<button type="button" class="btn btn-outline small" id="ofMakeAgain" title="Make every file again although the part did not change">Make again anyway</button>' : ""}
         ${o.latest?.status === "done" ? `<a class="btn btn-outline small" href="/api/parts/${part.id}/output-packs/${o.latest.id}/pack.zip">⬇ Latest pack (ZIP)</a>` : ""}</div></div>
-      <p class="note">${o.latest ? `Latest pack ${esc(o.latest.status)}${run ? ` ${Math.round(o.latest.progress || 0)} %` : ""} · ${esc(when(o.latest.created_at))} · <b>${o.files_ready} of ${o.files_total} files ready</b>${run && o.files_with_file > o.files_ready ? ` (earlier files of ${o.files_with_file} items can be downloaded meanwhile)` : ""}.` : "No output pack made yet."}
+      <p class="note">${o.latest ? `Latest pack ${esc(o.latest.rev || "")} ${o.latest.status === "queued" ? "waiting in line" : esc(o.latest.status)}${o.latest.status === "running" ? ` ${Math.round(o.latest.progress || 0)} %` : ""} · ${esc(when(o.latest.created_at))} · <b>${o.files_ready} of ${o.files_total} files ready</b>${run && o.files_earlier ? ` (${o.files_earlier} from an earlier pack until ${esc(o.latest.rev || "the new pack")} is made)` : ""}.` : "No output pack made yet."}
         ${o.out_of_date ? '<b>The part changed after the latest pack: make it again.</b>' : ""}
         Green = file ready; grey = not possible for this part (reason shown). Open = make the file now from the current data.</p>
       ${o.latest?.status === "queued" && o.latest.line_text ? `<p class="note of-line"><b>${esc(o.latest.line_text)}</b>

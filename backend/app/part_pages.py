@@ -312,6 +312,7 @@ def outputs(part_id: int) -> dict:
             if x["group"] != col["key"]:
                 continue
             it = done.get(x["label"])
+            earlier = False
             state = "unchecked"
             reason = "Make the output pack to check this file." if not latest else ""
             if it:
@@ -325,8 +326,12 @@ def outputs(part_id: int) -> dict:
                 pack_file = f"/api/parts/{part_id}/output-packs/{pk['id']}/items/{k}"
                 if latest.get("status") not in ("running", "queued"):
                     state, reason = "ready", f"from {pk['rev']}"        # the newer pack stopped / failed: the older file stands
-                else:                                                  # the newer pack is on its way: its state and %, the
-                    reason = f"{pk['rev']} file meanwhile"             # older file downloadable meanwhile
+                elif (it or {}).get("status") in (None, "waiting", "running"):
+                    # stage 77k (Amit): while the newer pack waits or runs, the finished older file counts as ready (green,
+                    # 100 %); the newer pack's state is said in the reason (was: "waiting 0 %" on every card)
+                    now = (f"{latest['rev']} making {round((it or {}).get('pct') or 0)} %" if (it or {}).get("status") == "running"
+                           else f"{latest['rev']} in line" if latest.get("status") == "queued" else f"{latest['rev']} waiting")
+                    state, reason, earlier = "ready", f"from {pk['rev']} · {now}", True
                 if ov["out_of_date"]:
                     reason += " (made before the last change)"
             if latest and latest.get("status") == "queued" and state == "waiting" and not reason and latest.get("place"):
@@ -334,12 +339,13 @@ def outputs(part_id: int) -> dict:
             raw = (it or {}).get("status")
             pct = 100 if state == "ready" else ((it or {}).get("pct") or 0) if raw == "running" else 0 if raw == "waiting" else None
             items.append({"label": x["label"], "kind": x["kind"], "link": link, "pack_file": pack_file, "state": state, "reason": reason,
-                          "pct": pct, "band": pct_band(pct),
+                          "pct": pct, "band": pct_band(pct), "earlier": earlier,
                           "tab": {"sim": "sim", "fea": "fea"}.get(x["group"]) if x["kind"] != "get" else None})
         groups.append({"key": col["key"], "label": col["label"], "items": items})
     every = [it for g in groups for it in g["items"]]
     return {"part_id": part_id, "part_type": ov["part_type"], "groups": groups, "out_of_date": ov["out_of_date"],
             "files_ready": sum(1 for it in every if it["state"] == "ready"), "files_total": len(every),
             "files_with_file": sum(1 for it in every if it["pack_file"]),
+            "files_earlier": sum(1 for it in every if it["earlier"]),
             "latest": {k: latest.get(k) for k in ("id", "rev", "status", "progress", "zip_name", "created_at", "step", "place", "line_text")}
             if latest else None}

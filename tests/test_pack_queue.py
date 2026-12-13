@@ -1,4 +1,4 @@
-"""Stage 77j: the line of output packs.
+"""Stage 77j: the line of output packs (and stage 77k: no new revision after an update alone; earlier files stay green).
 
 The packs run one at a time. Before 77j the line was strictly oldest first, also after a restart, so a pack you asked for
 waited behind every older automatic revision and every pack started again after a restart, and the Files tab showed only
@@ -171,3 +171,76 @@ def test_card_colour_follows_the_percent_shown():
     assert "background:#fff" in rule("wait") and "color:#000" in rule("wait")
     js = (Path(__file__).resolve().parent.parent / "frontend" / "part-extra.js").read_text()
     assert 'of-${esc(it.band || "wait")}' in js                              # the card takes its colour class
+
+
+def test_finished_files_stay_green_while_a_new_pack_waits(line):
+    """Stage 77k (Amit, after the update): Rev.00 was made, then Rev.01 was queued; every card showed "waiting · 0 %",
+    "0 of 30 files ready" and the button said "Making… 0 %". Now the Rev.00 files count as ready (green, 100 %), each card
+    says the new pack is in line, and the button says "Waiting in line"."""
+    order, release = line
+    pid = _part("RV")
+    r0 = client.post(f"/api/parts/{pid}/output-packs", json={"force": True}).json()["id"]
+    release()
+    assert output_pack.wait(pid, r0, 900)["status"] == "done"
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(output_pack, "_take_next", lambda: None)                    # hold the worker again
+    try:
+        r1 = client.post(f"/api/parts/{pid}/output-packs", json={"force": True}).json()
+        assert r1["id"] != r0 and r1["rev"] == "Rev.01" and r1["status"] == "queued"
+        o = client.get(f"/api/parts/{pid}/outputs").json()
+        cards = [it for g in o["groups"] for it in g["items"]]
+        assert cards and all(it["state"] == "ready" and it["pct"] == 100 and it["band"] == "done" for it in cards)
+        assert all(it["reason"].startswith("from Rev.00 · Rev.01 in line") and it["pack_file"] for it in cards)
+        assert o["files_ready"] == o["files_total"] == o["files_earlier"] == len(cards)
+        assert client.get(cards[0]["pack_file"]).status_code == 200
+        # the new pack's file is running: the card still shows the Rev.00 file, with the new pack's %
+        with db.engine().begin() as conn:
+            conn.execute(db.output_packs.update().where(db.output_packs.c.id == r1["id"]).values(
+                status="running", items=[dict(it, status="running", pct=40) for it in r1["items"]]))
+        cards = [it for g in client.get(f"/api/parts/{pid}/outputs").json()["groups"] for it in g["items"]]
+        assert all(it["state"] == "ready" and it["reason"].startswith("from Rev.00 · Rev.01 making 40 %") for it in cards)
+        with db.engine().begin() as conn:
+            conn.execute(db.output_packs.update().where(db.output_packs.c.id == r1["id"]).values(
+                status="stopped", items=[dict(it, status="waiting") for it in r1["items"]]))
+    finally:
+        monkey.undo()
+    js = open("frontend/part-extra.js", encoding="utf-8").read()
+    assert 'o.latest?.status === "queued" ? "Waiting in line"' in js          # not "Making… 0 %" while it only waits
+    assert "files_earlier" in js
+
+
+
+def test_an_update_alone_starts_no_new_revision(line, tmp_path, monkeypatch):
+    """Stage 77k (Amit: "I did not upload any file or change anything - why did a new revision start?"). An update unpacks
+    the program again, so the drawing logo file (theme/logo.png) gets a new file time. The part state counted the logo by
+    its time, so after every update every part with Auto on looked changed and got a new revision 2 minutes later - and
+    those automatic packs filled the line. Now the logo counts by what it holds; a real new logo still counts."""
+    import os
+    import time as _time
+    from backend.app import drawing_style
+    order, release = line
+    pid = _part("NR")
+    r0 = client.post(f"/api/parts/{pid}/output-packs", json={"force": True}).json()["id"]
+    release()
+    assert output_pack.wait(pid, r0, 900)["status"] == "done"
+    logo = drawing_style.logo_path()
+    st0 = os.stat(logo)
+    try:
+        os.utime(logo, ns=(st0.st_atime_ns, st0.st_mtime_ns + 86_400 * 10**9))     # what an update does to the file
+        t = _time.time()
+        assert pid not in output_pack.watch_once(t) and pid not in output_pack.watch_once(t + output_pack.AUTO_DELAY_S + 1)
+        assert len(output_pack.packs(pid)) == 1 and not client.get(f"/api/parts/{pid}/outputs").json()["out_of_date"]
+    finally:
+        os.utime(logo, ns=(st0.st_atime_ns, st0.st_mtime_ns))
+    # a pack made before this version (its state has the old group "brand") is not out of date after the update either
+    p = output_pack.get_pack(pid, r0)
+    old = {k: v for k, v in p["state"].items() if k not in ("drawing", "logo")} | {"brand": "made-by-an-older-version"}
+    output_pack._update(r0, state=old, auto_hash="older-hash")
+    assert not client.get(f"/api/parts/{pid}/outputs").json()["out_of_date"]
+    # a new logo (other content) is a real change of the drawings
+    output_pack._update(r0, state=p["state"], auto_hash=p["auto_hash"])
+    new_logo = tmp_path / "logo.png"
+    new_logo.write_bytes(logo.read_bytes() + b"other")
+    monkeypatch.setattr(drawing_style, "logo_path", lambda: new_logo)
+    o = client.get(f"/api/parts/{pid}/outputs").json()
+    assert o["out_of_date"]

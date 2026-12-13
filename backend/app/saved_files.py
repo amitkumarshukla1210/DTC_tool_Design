@@ -47,7 +47,7 @@ OWN_TABLES_SKIPPED = {"saved_files", "output_packs", "output_pack_auto"}   # the
 CACHE_BUSTERS = ("t", "_", "fresh")                     # query parameters a page adds only to get a fresh picture / file
 NOT_AUTO = ("software", "master")                       # groups that alone do not make a file again (stage 74c)
 GROUP_LABELS = {"part": "part data", "project": "project", "inserts": "insert parts", "master": "master data / rates",
-                "brand": "drawing settings (logo, company)", "software": "software version", "revisions": "part revision (3D)",
+                "brand": "drawing settings (logo, company)", "drawing": "drawing settings (company, notes)", "logo": "drawing logo", "software": "software version", "revisions": "part revision (3D)",
                 "tool_costs": "tool cost", "part_inserts": "inserts", "tool_drawing_data": "drawing data",
                 "tool_reviews": "toolmaker review", "tool_fea_runs": "FEA run", "sim_runs": "simulation run",
                 "history": "part history"}
@@ -87,6 +87,14 @@ def _part_tables():
             yield t
 
 
+def _content_stamp(path) -> str:
+    """What a small file holds (not its time or place): unpacking the same file again is not a change."""
+    try:
+        return hashlib.sha1(Path(path).read_bytes()).hexdigest()[:16]
+    except OSError:
+        return ""
+
+
 def _h(obj) -> str:
     return hashlib.sha1(json.dumps(obj, default=str, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -119,7 +127,12 @@ def part_state(part_id: int, conn=None) -> dict:
             conn.close()
     s = drawing_style.settings()
     out["master"] = _h([_file_stamp(costing_db.path()), _file_stamp(master_data.path())])
-    out["brand"] = _h([{k: v for k, v in s.items() if k != "drawn"}, _file_stamp(drawing_style.logo_path())])
+    # stage 77k: the drawing settings and the logo by its CONTENT. Before, the logo counted by its file time; an update
+    # unpacks the program again (theme/logo.png gets a new time), so after every update every part with Auto on looked
+    # changed and got a new revision 2 minutes later (Amit: "I changed nothing - why did Rev.01 start?"). New group names,
+    # so packs made before (group "brand") do not count this as a change either.
+    out["drawing"] = _h({k: v for k, v in s.items() if k != "drawn"})
+    out["logo"] = _content_stamp(drawing_style.logo_path())
     out["software"] = software_stamp()[:16]
     return out
 
