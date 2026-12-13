@@ -117,6 +117,7 @@ window.PartExtra = (function () {
     const run = o.latest && (o.latest.status === "running" || o.latest.status === "queued");
     box.innerHTML = `<div class="px-head"><h3 class="block-title" style="margin:0">Outputs of ${esc(part.part_code)}</h3>
         <div><button type="button" class="btn btn-primary small" id="ofMake" ${run ? "disabled" : ""}>${run ? `Making… ${Math.round(o.latest.progress || 0)} %` : "Make output pack"}</button>
+        ${o.latest?.status === "done" && !o.out_of_date && !run ? '<button type="button" class="btn btn-outline small" id="ofMakeAgain" title="Make every file again although the part did not change">Make again anyway</button>' : ""}
         ${o.latest?.status === "done" ? `<a class="btn btn-outline small" href="/api/parts/${part.id}/output-packs/${o.latest.id}/pack.zip">⬇ Latest pack (ZIP)</a>` : ""}</div></div>
       <p class="note">${o.latest ? `Latest pack ${esc(o.latest.status)} · ${esc(when(o.latest.created_at))}.` : "No output pack made yet."}
         ${o.out_of_date ? '<b>The part changed after the latest pack: make it again.</b>' : ""}
@@ -132,9 +133,17 @@ window.PartExtra = (function () {
     if (run) setTimeout(() => { if (document.getElementById("ofBox")) files(); }, 4000);
   }
   document.addEventListener("click", async (e) => {
-    if (e.target.id !== "ofMake") return;
+    if (e.target.id !== "ofMake" && e.target.id !== "ofMakeAgain") return;
     e.target.disabled = true;
-    try { await api(`/api/parts/${part.id}/output-packs`, { method: "POST", body: JSON.stringify({ force: true }) }); files(); }
+    // stage 77h: "Make output pack" reuses the latest finished pack when the part did not change (no new revision);
+    // "Make again anyway" forces a new one
+    const force = e.target.id === "ofMakeAgain";
+    try {
+      const r = await api(`/api/parts/${part.id}/output-packs`, { method: "POST", body: JSON.stringify({ force }) });
+      await files();
+      if (!force && r.status === "done") window.DTC.status(document.getElementById("ofStatus"),
+        `The part did not change since ${r.rev}: its files are used (nothing made again).`, "ok");
+    }
     catch (err) { window.DTC.status(document.getElementById("ofStatus"), err.message, "error"); e.target.disabled = false; }
   });
 

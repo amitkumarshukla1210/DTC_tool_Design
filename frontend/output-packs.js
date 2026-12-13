@@ -47,7 +47,7 @@
     const t = e.target;
     if (t.classList.contains("op-start")) {
       t.disabled = true;
-      try { await api(`/api/parts/${t.dataset.part}/output-packs`, { method: "POST", body: JSON.stringify({ force: true }) }); }
+      try { await api(`/api/parts/${t.dataset.part}/output-packs`, { method: "POST", body: JSON.stringify({ force: false }) });   // stage 77h: unchanged part = latest pack reused }
       catch (err) { window.DTC.status($("status"), err.message, "error"); }
       load();
     } else if (t.classList.contains("pk-stop")) {

@@ -289,6 +289,15 @@ def outputs(part_id: int) -> dict:
     ov = output_pack.overview(part_id)
     latest = ov["packs"][0] if ov["packs"] else None
     done = {it["label"]: it for it in (latest or {}).get("items") or []} if latest else {}
+    # stage 77h: a file made by an earlier pack stays usable while a newer pack waits, runs, failed or was stopped - the
+    # newest DONE file of each item is shown (with its revision), not "waiting"
+    older = {}
+    for pk in ov["packs"][1:] if latest else []:
+        if pk.get("status") not in ("done", "failed", "stopped"):
+            continue
+        for k, it in enumerate(pk.get("items") or []):
+            if it.get("status") == "done" and it["label"] not in older:
+                older[it["label"]] = (pk, k)
     groups = []
     for col in ov["columns"]:
         items = []
@@ -304,6 +313,11 @@ def outputs(part_id: int) -> dict:
             link = f"/api/parts/{part_id}/{x['path']}" if x["kind"] == "get" else None
             pack_file = (f"/api/parts/{part_id}/output-packs/{latest['id']}/items/{it.get('n', list(done).index(x['label']))}"
                          if it and it.get("status") == "done" and latest else None)
+            if not pack_file and x["label"] in older:
+                pk, k = older[x["label"]]
+                pack_file = f"/api/parts/{part_id}/output-packs/{pk['id']}/items/{k}"
+                state = "ready"
+                reason = f"from {pk['rev']}" + (" (made before the last change)" if ov["out_of_date"] or it else "")
             items.append({"label": x["label"], "kind": x["kind"], "link": link, "pack_file": pack_file, "state": state, "reason": reason,
                           "tab": {"sim": "sim", "fea": "fea"}.get(x["group"]) if x["kind"] != "get" else None})
         groups.append({"key": col["key"], "label": col["label"], "items": items})

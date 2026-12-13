@@ -2533,6 +2533,10 @@ are fixed too: a hole outline whose edges carry a location (moved shapes, STEP a
 position, and the widening of an inner (hole) outline shrank it - the flattening was given up and the formed holes stayed
 in the part. Test: a 0.5 mm panel flanged all round with 100 moved countersinks (4 bends, 100 holes pierced at Ø4.0).
 
+**A finished output pack is used again (stage 77h).** "Make output pack" on a part that did not change returns the
+finished pack - no new revision, nothing made again ("Make again anyway" forces one). While a newer pack waits or runs (or
+failed / was stopped), the Files tab shows the last finished file of every item ("from Rev.xx") instead of "waiting".
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
