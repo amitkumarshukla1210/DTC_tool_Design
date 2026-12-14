@@ -2777,6 +2777,11 @@ def tool_summary(d: dict) -> dict:
     except (ToolNotApplicable, RegisterError, tool_cost.ToolCostError) as exc:
         out["problem"] = str(exc)
         return out
+    except Exception as exc:          # stage 77q: a fault in the tool cost must not stop the whole part page (error 500)
+        import logging
+        logging.getLogger(__name__).exception("tool summary of part %s", d["id"])
+        out["problem"] = f"The tool cost could not be worked out ({type(exc).__name__}: {exc})."
+        return out
     out["live"] = {"cavities": r["cavities"], "tools_count": r["tools_count"], "stage_c": r["stage_c"],
                    "country": r["country"], "currency": r["currency"], "part_type": r["part_type"]}
     if r["missing"]:
