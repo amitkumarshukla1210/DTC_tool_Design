@@ -1679,6 +1679,67 @@ def tool_drawing(part_id: int, kind: str = "pdf", die: str | None = None) -> byt
 _SHEET_MODE: contextvars.ContextVar = contextvars.ContextVar("sheet_mode", default=None)
 
 
+# ---------- live results kept per state of the part (stage 77o) ----------
+# Opening a part used to work out its sheet-metal tools, its strip layout and its whole tool cost again, every time, and
+# the strip layout and the sheet tools twice (the tool cost asks for both): 17-25 s of "Loading the part..." on Amit's
+# filter part (OM00123) for numbers that had not changed. The results are now kept in memory and on disk until anything
+# they depend on changes: the part's own data (every table of the part, its inserts), the master data and rates files, the
+# choices learned on other parts, a master data edit made in the app or "make it fresh", the day (rates by date), the die
+# type asked for, and the program itself (kept on disk per software version). Results of checks (FEA runs, reviews,
+# history lines that only record a result) do not count: they change nothing these numbers are made from.
+_LIVE_CACHE: OrderedDict = OrderedDict()
+_LIVE_LOCK = threading.Lock()
+_LIVE_KEY_LOCKS: dict = {}
+_LIVE_LIMIT = 24
+_LIVE_RESULT_TABLES = ("tool_fea_runs", "fin_fea_part_runs", "tool_reviews", "history")
+
+
+def _live_key(part_id: int, *extra) -> tuple:
+    from . import saved_files
+    st = {k: v for k, v in saved_files.part_state(part_id).items() if k not in _LIVE_RESULT_TABLES and k != "software"}
+    with db.engine().connect() as conn:
+        learned = list(conn.execute(select(func.max(db.bom_learning.c.id), func.count()).select_from(db.bom_learning)).first())
+        hist = conn.execute(select(func.max(db.history.c.id)).where(
+            (db.history.c.entity == "part") & (db.history.c.entity_id == part_id)
+            & db.history.c.action.notin_(RESULT_ONLY_ACTIONS))).scalar()
+    return (part_id, saved_files._h([st, learned, hist]), rates.date.today().isoformat(), _fresh_after(part_id), _SHEET_MODE.get(),
+            tuple(extra))
+
+
+def _kept_live(kind: str, part_id: int, extra: tuple, make):
+    """make() for the part, or the result kept for the same state (a copy: callers may change what they get)."""
+    import copy
+    from . import saved_files
+    key = (kind,) + _live_key(part_id, *extra)
+    with _LIVE_LOCK:
+        lock = _LIVE_KEY_LOCKS.setdefault((kind, part_id, extra), threading.Lock())
+    with lock:                                       # two requests for the same part wait for one calculation
+        with _LIVE_LOCK:
+            hit = _LIVE_CACHE.get(key)
+            if hit is not None:
+                _LIVE_CACHE.move_to_end(key)
+        if hit is None:
+            hit = saved_files.disk_get("live_" + kind, key)
+        if hit is None:
+            hit = make()
+            if (kind,) + _live_key(part_id, *extra) == key:      # nothing changed while working it out: keep it
+                saved_files.disk_put("live_" + kind, key, hit)
+            else:
+                return hit
+        with _LIVE_LOCK:
+            _LIVE_CACHE[key] = hit
+            _LIVE_CACHE.move_to_end(key)
+            while len(_LIVE_CACHE) > _LIVE_LIMIT:
+                _LIVE_CACHE.popitem(last=False)
+    return copy.deepcopy(hit)
+
+
+def clear_live_cache() -> None:
+    with _LIVE_LOCK:
+        _LIVE_CACHE.clear()
+        _SHEET_CONTEXT_CACHE.clear()
+
+
 @contextlib.contextmanager
 def sheet_mode(mode: str):
     """Work out the sheet-metal tools and dies as if the part's die type were `mode`; nothing is stored."""
@@ -1689,8 +1750,29 @@ def sheet_mode(mode: str):
         _SHEET_MODE.reset(token)
 
 
+_SHEET_CONTEXT_CACHE: OrderedDict = OrderedDict()
+
+
 def _sheet_context(part_id: int):
-    """(part detail, revision, 3D shape, blank, sheet-tools result) of a sheet-metal part's current revision."""
+    """(part detail, revision, 3D shape, blank, sheet-tools result) of a sheet-metal part's current revision.
+    Stage 77o: the last few are kept in memory per state of the part (the tool cost, the strip layout and the sheet
+    tools each asked for it, and each worked out the features of the 3D shape again)."""
+    import copy
+    key = _live_key(part_id)
+    with _LIVE_LOCK:
+        hit = _SHEET_CONTEXT_CACHE.get(key)
+    if hit is None:
+        hit = _sheet_context_live(part_id)
+        if _live_key(part_id) == key:
+            with _LIVE_LOCK:
+                _SHEET_CONTEXT_CACHE[key] = hit
+                while len(_SHEET_CONTEXT_CACHE) > 4:
+                    _SHEET_CONTEXT_CACHE.popitem(last=False)
+    d, rev, shape, blank, res = hit
+    return copy.deepcopy(d), copy.deepcopy(rev), shape, copy.deepcopy(blank), copy.deepcopy(res)   # shapes are never changed in place
+
+
+def _sheet_context_live(part_id: int):
     from . import sheet_tools
     from .geometry import blank_estimate, load_step
     d = part_detail(part_id, with_rm=False)
@@ -1752,8 +1834,8 @@ def _strip_rows(part_id: int, d: dict, blank: dict, t: float, part_volume_mm3: f
 
 
 def sheet_tools_result(part_id: int) -> dict:
-    """Sheet-metal tools I for the part's current revision (roadmap stage 9)."""
-    return _sheet_context(part_id)[4]
+    """Sheet-metal tools I for the part's current revision (roadmap stage 9); kept per state of the part (stage 77o)."""
+    return _kept_live("sheet_tools", part_id, (), lambda: _sheet_context(part_id)[4])
 
 
 def _layout(part_id: int):
@@ -1767,7 +1849,11 @@ def _layout(part_id: int):
 
 
 def sheet_layout_result(part_id: int) -> dict:
-    """Flat pattern and progressive strip layout (roadmap stage 10)."""
+    """Flat pattern and progressive strip layout (roadmap stage 10); kept per state of the part (stage 77o)."""
+    return _kept_live("sheet_layout", part_id, (), lambda: _sheet_layout_live(part_id))
+
+
+def _sheet_layout_live(part_id: int) -> dict:
     d, rev, fp, sl, res = _layout(part_id)
     return {"part_id": part_id, "rev": rev["rev"], "flat_pattern": fp, "strip": sl, "mode": res["mode"],
             "strip_rows": res.get("strip_rows") or []}
@@ -2104,7 +2190,17 @@ def _tool_master_hash(part_type: str) -> str:
 
 def _tool_compute(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None) -> dict:
     """Dry run: the traced tool cost of the part's current revision. Raises ToolNotApplicable / ToolCostError.
-    `cavities` replaces the part's cavities (family tool, stage 68); `capture` receives the engine inputs used."""
+    `cavities` replaces the part's cavities (family tool, stage 68); `capture` receives the engine inputs used.
+    Kept per state of the part (stage 77o), except with `capture` and for fin dies (a fin pack reads its other parts)."""
+    if capture is None:
+        with db.engine().connect() as conn:
+            process = conn.execute(select(db.parts.c.process).where(db.parts.c.id == part_id)).scalar()
+        if (register_setup.processes().get(process) or {}).get("part_type") != "fin":
+            return _kept_live("tool", part_id, (country, cavities), lambda: _tool_compute_live(part_id, country, cavities))
+    return _tool_compute_live(part_id, country, cavities, capture)
+
+
+def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None) -> dict:
     d = part_detail(part_id, with_rm=False)
     why = tool_eligibility(d)
     if why:
@@ -3613,6 +3709,7 @@ def clear_design_cache() -> None:
     with _DESIGN_CACHE_LOCK:
         _DESIGN_CACHE.clear()
     clear_file_cache()
+    clear_live_cache()
 
 
 # Stage 77m: a finished tool design is kept until the PART's own data changes or you press "Make the tool design again".
