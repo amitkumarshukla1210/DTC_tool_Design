@@ -30,6 +30,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 
 from sqlalchemy import select
@@ -243,7 +244,8 @@ def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: fl
     last = "no message"
     with tempfile.TemporaryDirectory() as tmp:
         step, out = Path(tmp) / "part.step", Path(tmp) / "mesh.json"
-        cq.exporters.export(cq.Workplane("XY").add(shape), str(step), exportType="STEP")
+        with _OCC_LOCK:                      # stage 77o: parts are checked side by side; OpenCascade writes one at a time
+            cq.exporters.export(cq.Workplane("XY").add(shape), str(step), exportType="STEP")
         for k, (factor, algo) in enumerate(ATTEMPTS):
             if k < start:
                 continue
@@ -397,6 +399,11 @@ def _boundary_faces(nodes, elems):
 
 
 def _picture(nodes, disp, top, title) -> bytes:
+    with _PLOT_LOCK:                         # pyplot is not safe in two threads at once (stage 77o)
+        return _picture_now(nodes, disp, top, title)
+
+
+def _picture_now(nodes, disp, top, title) -> bytes:
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -530,7 +537,8 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         job.with_suffix(".inp").write_text(_inp(nodes, elems, sup, pins, loads, R["fea_e_mpa"], R["fea_poisson"],
                                                   held=not strip))
         try:
-            run = subprocess.run([available()["ccx"], "-i", str(job)], cwd=tmp, capture_output=True, text=True, timeout=SOLVE_SECONDS)
+            run = subprocess.run([available()["ccx"], "-i", str(job)], cwd=tmp, capture_output=True, text=True, timeout=SOLVE_SECONDS,
+                                 env=_solver_env())
         except subprocess.TimeoutExpired:
             raise TooSlow(f"CalculiX took more than {SOLVE_SECONDS // 60} minutes to solve a mesh of {len(elems):,} elements.",
                           len(elems)) from None
@@ -655,6 +663,59 @@ def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
     return out
 
 
+# ---------- stage 77o: the parts of a strength check are checked side by side ----------
+# The solver (CalculiX, iterative Cholesky) and the mesher work on one CPU core: on Amit's PC (8 cores) one part after the
+# other took about 10 minutes for OM00123's 7 parts while 7 cores waited. Now up to 3 parts are meshed and solved at the same
+# time - the same meshes, the same solver, the same results - as far as the cores and the free memory allow (a solve needs
+# about 1 GB per 130,000 elements). DTC_FEA_PARALLEL sets the number (1 = one after the other, as before).
+_OCC_LOCK = threading.Lock()
+_PLOT_LOCK = threading.Lock()
+_SIDE = {"n": 1}                          # parts checked side by side by the check running now
+
+
+def _free_gb() -> float | None:
+    """Free memory of this PC in GB (None = not known)."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong), ("ullTotalPhys", ctypes.c_ulonglong),
+                            ("ullAvailPhys", ctypes.c_ulonglong), ("ullTotalPageFile", ctypes.c_ulonglong),
+                            ("ullAvailPageFile", ctypes.c_ulonglong), ("ullTotalVirtual", ctypes.c_ulonglong),
+                            ("ullAvailVirtual", ctypes.c_ulonglong), ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = _MS()
+            m.dwLength = ctypes.sizeof(_MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.ullAvailPhys / 1e9
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1e6
+    except Exception:  # noqa: BLE001 - unknown: the number of cores decides
+        return None
+    return None
+
+
+def side_by_side(max_elements: float = 250000) -> int:
+    """How many parts are checked at the same time: half the cores (the other half for the app and the PC), at most 3,
+    and only as many as the free memory holds at fea_max_elements each."""
+    env = os.environ.get("DTC_FEA_PARALLEL", "").strip()
+    if env.isdigit() and int(env) >= 1:
+        return int(env)
+    n = max(1, min(3, (os.cpu_count() or 2) // 2))
+    free = _free_gb()
+    if free is not None:
+        n = max(1, min(n, int(free // max(1.0, max_elements / 130000 + 0.5))))
+    return n
+
+
+def _solver_env() -> dict:
+    """CalculiX may use the cores the parts checked side by side leave free (matrix set-up, stresses)."""
+    share = str(max(1, (os.cpu_count() or 1) // max(1, _SIDE["n"])))
+    return dict(os.environ, OMP_NUM_THREADS=share, CCX_NPROC_EQUATION_SOLVER=share, CCX_NPROC_STIFFNESS=share,
+                CCX_NPROC_RESULTS=share)
+
+
 def run(part_id: int, progress=None) -> dict:
     """FEA of every load-carrying part of every tool of the part; each result stored with its picture.
     progress(pct, text) when it runs as a background job. Stage 77n: a part that cannot be checked is stored with its reason
@@ -668,9 +729,7 @@ def run(part_id: int, progress=None) -> dict:
     say(2, "Designing the tool(s)")
     d, rev, designs = register.tool_designs(part_id)
     tr = register.tool_trace(part_id)
-    todo = sum(len(targets(des, des.get("part_type", ""))) for _, des in designs)
-    done = 0
-    out, errors, solved = [], [], {}
+    jobs = []                       # (des, part, force, source, strip, patch, R, title, shape, note, key, error) in page order
     for _, des in designs:
         pt = des.get("part_type", "")
         R = rules(pt)
@@ -684,19 +743,55 @@ def run(part_id: int, progress=None) -> dict:
             strip = None
             if any(c.name.lower().startswith(s) for s in SPANNING):
                 strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
-            say(5 + 90 * done / max(1, todo), f"{des['name']}: {c.name} - meshing (Gmsh) and solving (CalculiX), part {done + 1} of {todo}")
             title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
-            t0 = time.time()
+            shape = note = key = err = None
             try:
                 shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2)
                 key = _same_key(c, shape, patch, strip, R)
-                if key in solved:
+            except FeaError as exc:
+                err = exc
+            jobs.append((des, c, force, source, strip, patch, R, title, shape, note, key, err))
+    todo = len(jobs)
+    # stage 77o: every different part is meshed and solved in its own worker, up to side_by_side() at a time; the results are
+    # stored in page order as they come (the same part in another die is reused and scaled, as before)
+    from concurrent.futures import ThreadPoolExecutor
+    n_side = max(1, min(side_by_side(max((j[6]["fea_max_elements"] for j in jobs), default=250000)), todo or 1))
+    _SIDE["n"] = n_side
+    first = {}                     # key -> index of the job that solves it
+
+    def solve(i):
+        des, c, force, source, strip, patch, R, title, shape, note, key, err = jobs[i]
+        t0 = time.time()
+        res = check_part(shape, c.size, force, patch, strip, R, title)
+        if note:
+            res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
+        res["seconds"] = round(time.time() - t0, 1)
+        return res
+
+    at_once = f" ({n_side} parts at a time)" if n_side > 1 else ""
+    say(5, f"{jobs[0][0]['name']}: {jobs[0][1].name} - meshing (Gmsh) and solving (CalculiX), part 1 of {todo}{at_once}"
+        if jobs else "Nothing to check")
+    pool = ThreadPoolExecutor(max_workers=n_side, thread_name_prefix="fea")
+    try:
+        futures = {}
+        for i, j in enumerate(jobs):
+            if j[11] is None and j[10] not in first:
+                first[j[10]] = i
+                futures[i] = pool.submit(solve, i)
+        done = 0
+        out, errors, solved = [], [], {}
+        for i, (des, c, force, source, strip, patch, R, title, shape, note, key, err) in enumerate(jobs):
+            t0 = time.time()
+            try:
+                if err is not None:
+                    raise err
+                if first[key] == i:
+                    res = futures[i].result()
+                    solved[key] = (dict(res), f"{c.name} of {des['name']}")
+                elif key in solved:
                     res = _scaled(solved[key][0], force, R, title, solved[key][1])
-                else:
-                    res = check_part(shape, c.size, force, patch, strip, R, title)
-                    if note:
-                        res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
-                    res["seconds"] = round(time.time() - t0, 1)
+                else:                  # the first of the same part could not be checked: this one tries by itself
+                    res = solve(i)
                     solved[key] = (dict(res), f"{c.name} of {des['name']}")
                 res.pop("_raw", None)
                 png = res.pop("png")
@@ -706,12 +801,19 @@ def run(part_id: int, progress=None) -> dict:
                 res, png = {"ok": False, "failed": True, "error": str(exc), "force_n": round(force, 1),
                             "support": "two edge strips" if strip else "full back face", "seconds": round(time.time() - t0, 1)}, None
             done += 1
+            if done < todo:
+                nx = jobs[done]
+                say(5 + 90 * done / max(1, todo), f"{nx[0]['name']}: {nx[1].name} - meshing (Gmsh) and solving (CalculiX), "
+                                                  f"part {done + 1} of {todo}{at_once}")
             res |= {"load_source": source}
             with db.engine().begin() as conn:
                 rid = conn.execute(db.tool_fea_runs.insert().values(part_id=part_id, rev=rev["rev"], tool_key=des["key"], item=c.no, name=c.name,
                                                                     result=res, png=png, by=auth.username() or "local user")).inserted_primary_key[0]
                 auth.log(conn, "part", part_id, "fea_run", {"tool": des["key"], "item": c.no, "ok": res["ok"]})
             out.append({"id": rid, "tool_key": des["key"], "tool": des["name"], "item": c.no, "name": c.name} | res)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+        _SIDE["n"] = 1
     if errors and len(errors) == len(out):
         raise FeaError("No part could be checked. " + " | ".join(errors))
     return {"part_id": part_id, "rev": rev["rev"], "runs": out, "failed": len(errors)}
@@ -764,9 +866,12 @@ def last_job(part_id: int) -> dict | None:
         return None                     # the newest check finished: its results are in the table
     try:
         from . import output_pack
+        newest_run = max((r.get("at") or "" for r in latest(part_id).values()), default="")
         for p in output_pack.packs(part_id)[:1]:
             for it in p.get("items") or []:
                 if it.get("kind") == "job" and it.get("path") == "fea" and it.get("status") == "failed":
+                    if newest_run and newest_run > _iso(p.get("finished_at") or p.get("started_at") or p.get("created_at")):
+                        return None     # stage 77o: a check ran after the pack stopped - its results are in the table
                     return {"status": "failed", "pct": 0, "text": "", "error": it.get("reason") or "", "source": f"output pack {p.get('rev')}"}
                 if it.get("kind") == "job" and it.get("path") == "fea" and it.get("status") == "running" and p.get("status") == "running":
                     # stage 77m: a pack makes its FEA in its own process, so the job is not in this one
@@ -775,6 +880,13 @@ def last_job(part_id: int) -> dict | None:
     except Exception:  # noqa: BLE001 - the tab still shows the table
         return None
     return None
+
+
+def _iso(v) -> str:
+    """A pack time as 'YYYY-MM-DDTHH:MM:SS' to compare with a run's time ('' = not known)."""
+    if not v:
+        return ""
+    return (v.isoformat(timespec="seconds") if hasattr(v, "isoformat") else str(v)).replace(" ", "T")[:19]
 
 
 def facts(part_id: int, rev: str, des: dict) -> dict:
