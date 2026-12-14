@@ -131,16 +131,36 @@ def gross_weight(f, P, pt):
 
 def simulation_1(f, P, pt):
     if pt == "sheet_metal":
-        st, d = f.get(f"{P}/crack-check")
-        if st != 200:
-            return _v("Fail", _detail(d))
+        fixes = []
+        for attempt in range(3):
+            st, d = f.get(f"{P}/crack-check")
+            if st != 200:
+                return _v("Fail", _detail(d))
+            c = d.get("counts") or {}
+            if not c.get("red"):
+                break
+            # Fix part 3D, as on the Simulation page: the correction the software offers becomes the next part revision
+            st, cor = f.get(f"{P}/correction")
+            if st != 200 or not cor.get("changes"):
+                return _v("Fail", f"crack check: {c.get('red')} red, no 3D correction offered (stage 79)", **c)
+            dflt = cor.get("defaults") or {}
+            what = {ch.get("what", "") for ch in cor["changes"]}           # release only what the page offers to change
+            body = {"change_note": cor.get("change_note") or "flow check"}
+            if any("radius" in w for w in what):
+                body["radius_mm"] = dflt.get("radius_mm")
+            if any("hole" in w for w in what):
+                body["hole_mm"] = dflt.get("hole_mm")
+            st, rel = f.post(f"{P}/correction", body)
+            if st != 200:
+                return _v("Fail", "3D correction could not be released: " + _detail(rel), **c)
+            fixes.append(f"Rev {cor['rev']} → {cor['next_rev']}: {cor.get('change_note')}")
         s2, pdf = f.get(f"{P}/forming-simulation.pdf")
         if s2 != 200 or A._check_file("pdf", pdf.content):
             return _v("Fail", "forming simulation PDF does not open")
-        c = d.get("counts") or {}
         if c.get("red"):
-            return _v("Fail", f"crack check: {c.get('red')} red (fix = part 3D / radius, stage 79)", **c)
-        return _v("Watch" if c.get("amber") else "Pass", f"crack check: {c}", **c)
+            return _v("Fail", f"crack check still {c.get('red')} red after: " + "; ".join(fixes), **c)
+        txt = f"crack check: {c}" + (f" after Fix part 3D ({'; '.join(fixes)})" if fixes else "")
+        return _v("Watch" if c.get("amber") else "Pass", txt, **c)
     if pt == "forging":
         st, d = f.get(f"{P}/forging/fill")
         if st != 200:
