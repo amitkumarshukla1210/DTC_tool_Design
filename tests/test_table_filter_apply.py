@@ -37,3 +37,10 @@ def test_filter_in_a_browser():
     if "Executable doesn't exist" in r.stderr:
         pytest.skip("no browser for playwright on this PC")
     assert r.returncode == 0 and "OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_filter_box_stays_readable_in_dark_mode():
+    css = (ROOT / "frontend" / "style.css").read_text(encoding="utf-8")
+    assert ".tf-pop { color-scheme: light; }" in css
+    assert "color: #1f2937" in css.split(".tf-pop .tf-actions button")[1].split("}")[0]
+    assert "color: #111" in css.split(".tf-pop .tf-search")[1].split("}")[0]
