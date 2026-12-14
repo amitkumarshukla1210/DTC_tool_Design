@@ -1,5 +1,6 @@
 // Column filters on every table of the app: a ▾ button in each column header opens a dropdown with a search box,
-// the column's values as tick boxes (multi-select), Select all and Clear all. Works on tables the pages redraw:
+// the column's values as tick boxes (multi-select), Select all, Clear all and Apply. Ticks change nothing until Apply
+// (or Enter); Cancel, Esc or a click outside closes it without a change. Works on tables the pages redraw:
 // the filter is kept per table and column and applied again after each redraw. A table opts out with data-nofilter.
 (function () {
   const state = new Map();          // tableKey -> Map(column label -> {values: Set|null, text: ""})
@@ -108,30 +109,37 @@
     popup = document.createElement("div");
     popup.className = "tf-pop";
     popup.innerHTML = `<input type="search" class="tf-search" placeholder="Search ${label.replace(/"/g, "")}" />
-      <div class="tf-actions"><button type="button" data-a="all">Select all</button><button type="button" data-a="none">Clear all</button>
-      <button type="button" data-a="reset" title="Show every row of this column">Reset</button></div>
-      <div class="tf-list"></div><p class="tf-hint"></p>`;
+      <div class="tf-actions"><button type="button" data-a="all">Select all</button><button type="button" data-a="none">Clear all</button></div>
+      <div class="tf-list"></div><p class="tf-hint"></p>
+      <div class="tf-foot"><button type="button" class="tf-cancel">Cancel</button><button type="button" class="tf-apply">Apply</button></div>`;
     const list = popup.querySelector(".tf-list");
     const search = popup.querySelector(".tf-search");
+    const applyBtn = popup.querySelector(".tf-apply");
     search.value = f.text;
     const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const visible = () => all.filter((v) => !search.value || v.toLowerCase().includes(search.value.toLowerCase()));
+    // what Apply would keep: the ticked values among those the search shows
+    const chosen = () => visible().filter((v) => ticked.has(v));
     const draw = () => {
       list.innerHTML = visible().map((v) => `<label><input type="checkbox" value="${esc(v)}" ${ticked.has(v) ? "checked" : ""} />
         <span>${esc(v)}</span><em>${counts.get(v)}</em></label>`).join("") || '<p class="tf-note">No match.</p>';
-      popup.querySelector(".tf-hint").textContent = ticked.size ? "" : "Nothing ticked: tick the values to show.";
+      const n = chosen().length;
+      applyBtn.disabled = !n;
+      popup.querySelector(".tf-hint").textContent = n ? `${n} of ${all.length} ticked` : "Nothing ticked: tick at least one value, then Apply.";
     };
     const save = () => {
-      const values = ticked.size === all.length ? null : new Set(ticked);
-      const text = search.value.trim();
-      if (values || text) fs.set(label, { values, text }); else fs.delete(label);
+      const keep = chosen();
+      if (!keep.length) return;
+      const values = keep.length === all.length ? null : new Set(keep);
+      if (values) fs.set(label, { values, text: "" }); else fs.delete(label);
       apply(table);
+      closePopup();
     };
-    search.addEventListener("input", () => { draw(); save(); });
+    search.addEventListener("input", draw);
+    search.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save(); } });
     list.addEventListener("change", (e) => {
       if (e.target.type !== "checkbox") return;
       e.target.checked ? ticked.add(e.target.value) : ticked.delete(e.target.value);
-      save();
       draw();
     });
     popup.querySelector(".tf-actions").addEventListener("click", (e) => {
@@ -139,10 +147,10 @@
       if (!a) return;
       if (a === "all") visible().forEach((v) => ticked.add(v));
       if (a === "none") visible().forEach((v) => ticked.delete(v));
-      if (a === "reset") { ticked = new Set(all); search.value = ""; }
-      save();
       draw();
     });
+    applyBtn.addEventListener("click", save);
+    popup.querySelector(".tf-cancel").addEventListener("click", closePopup);
     draw();
     (th.closest("dialog") || document.body).appendChild(popup);
     const r = th.getBoundingClientRect();
@@ -163,7 +171,7 @@
         const b = document.createElement("button");
         b.type = "button";
         b.className = "tf-btn";
-        b.title = "Filter this column: search, tick values, select all / clear all";
+        b.title = "Filter this column: search, tick one or more values, then Apply";
         b.textContent = "▾";
         b.addEventListener("click", (e) => {
           e.stopPropagation();

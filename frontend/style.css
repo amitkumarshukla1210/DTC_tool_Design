@@ -139,6 +139,11 @@ tr.tf-hidden { display: none; }
 .tf-pop .tf-list label em { color: #888; font-style: normal; font-size: .78rem; }
 .tf-pop .tf-note, .tf-pop .tf-hint { margin: 4px 0 0; color: #888; font-size: .8rem; }
 .tf-pop .tf-hint:empty { display: none; }
+.tf-pop .tf-foot { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee; }
+.tf-pop .tf-foot button { padding: 4px 14px; border-radius: 5px; cursor: pointer; font-size: .85rem; font-weight: 600; }
+.tf-pop .tf-cancel { border: 1px solid #ccd; background: #fff; color: #333; }
+.tf-pop .tf-apply { border: 1px solid var(--brand, #1f5aa6); background: var(--brand, #1f5aa6); color: #fff; }
+.tf-pop .tf-apply:disabled { opacity: .45; cursor: not-allowed; }
 
 /* Admin → Users: tool-group check boxes (stage 30) */
 .group-checks { display: flex; flex-wrap: wrap; gap: 4px 10px; }
