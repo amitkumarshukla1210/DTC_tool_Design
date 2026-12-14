@@ -27,6 +27,11 @@
 .filters-2 label.check { font-size: 12.5px; gap: 5px; white-space: nowrap; }
 .filters-2 .btn { padding: 6px 12px; height: 32px; display: inline-flex; align-items: center; }
 .filters-2 label.check input { height: auto; }
+/* Page title inside the top bar (Dashboard, Import, Parts): the whole head is one card of one or two lines */
+.head-bar .ph-title { margin: 0 6px 0 0; font-size: 20px; line-height: 32px; font-weight: 800; color: var(--ink); white-space: nowrap; }
+.head-bar #project { width: 240px; }
+.head-bar #variant { width: 220px; }
+.head-bar .tabs { flex-wrap: nowrap; }
 label.check { display: flex; gap: 8px; align-items: center; text-transform: none; font-size: 13px; color: var(--ink); margin: 0; }
 input[type="checkbox"] { width: auto; }
 .btn.small { padding: 4px 10px; font-size: 11px; }
