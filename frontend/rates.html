@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/theme/dtc-theme.css" />
   <link rel="stylesheet" href="/static/style.css" />
   <link rel="stylesheet" href="/static/rates.css" />
+  <link rel="stylesheet" href="/static/page-head.css" />
 </head>
 <body>
   <header>
@@ -32,23 +33,20 @@
   </header>
 
   <main>
-    <section class="bg-grey rates-head">
+    <section class="bg-grey page-head compact">
       <div class="container">
-        <div class="section-head">
-          <p class="kicker">Country rate library</p>
-          <h2>Machine hour rates &amp; approved rates</h2>
-          <p>Every rate is versioned by month and only approved versions are used. Click any number to see how it is made.</p>
-        </div>
-        <div class="rates-toolbar card">
-          <label class="inline">Producing country
-            <select id="country"></select></label>
-          <label class="inline">Costing month (as of)
-            <input type="month" id="month" /></label>
-          <div class="tabs" role="tablist" id="tabs">
-            <button role="tab" class="btn btn-outline" data-tab="mhr" aria-selected="true">Machine &amp; labour rates</button>
-            <button role="tab" class="btn btn-outline" data-tab="grid" aria-selected="false">Material &amp; process rates</button>
-            <button role="tab" class="btn btn-outline" data-tab="library" aria-selected="false">Rate library</button>
-            <button role="tab" class="btn btn-outline" data-tab="review" aria-selected="false">Rate review <span id="reviewCount" class="count"></span></button>
+        <!-- one compact bar like the Parts page: the page title, country, month and the tabs in one line -->
+        <div class="card toolbar filters-2 head-bar" id="headBar">
+          <div class="frow">
+            <h1 class="ph-title" title="Machine hour rates and approved rates of every country. Every rate is versioned by month and only approved versions are used. Click any number to see how it is made.">Rates</h1>
+            <label class="inl">Country <select id="country"></select></label>
+            <label class="inl" title="Costing month (as of)">Month <input type="month" id="month" /></label>
+            <div class="tabs" role="tablist" id="tabs">
+              <button role="tab" class="btn btn-outline" data-tab="mhr" aria-selected="true">Machine &amp; labour rates</button>
+              <button role="tab" class="btn btn-outline" data-tab="grid" aria-selected="false">Material &amp; process rates</button>
+              <button role="tab" class="btn btn-outline" data-tab="library" aria-selected="false">Rate library</button>
+              <button role="tab" class="btn btn-outline" data-tab="review" aria-selected="false">Rate review <span id="reviewCount" class="count"></span></button>
+            </div>
           </div>
         </div>
       </div>

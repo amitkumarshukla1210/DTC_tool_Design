@@ -1329,7 +1329,7 @@ function compareBlock(p) {
       <p class="status span2" id="cmpStatus"></p></form><div id="cmpOut"></div>`;
 }
 
-const CMP_COLORS = ["#1f6feb", "#2da44e", "#bf8700", "#8250df", "#8b949e", "#0969da", "#cf222e", "#6e7781"];
+const CMP_COLORS = ["#1f6feb", "#2da44e", "#bf8700", "#8250df", "#8b949e", "#0969da", "#24292f", "#6e7781"];
 function renderCompare(res) {
   const ok = res.rows.filter((r) => !r.error);
   const seg = (r) => [r.components_inr.rm, r.components_inr.process, r.components_inr.tool, r.components_inr.packing, r.components_inr.other,

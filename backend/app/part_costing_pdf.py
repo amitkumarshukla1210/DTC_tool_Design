@@ -132,7 +132,7 @@ def build(tr: dict, part: dict, rm_tr: dict | None, tool_tr: dict | None, params
     body = ParagraphStyle("b", parent=ss["Normal"], fontSize=8.5, leading=11)
     note = ParagraphStyle("n", parent=ss["Normal"], textColor=th["grey"], fontSize=7.5, leading=9)
     cell = ParagraphStyle("c", parent=ss["Normal"], fontSize=7.5, leading=9)
-    miss_style = ParagraphStyle("m", parent=cell, textColor="#b91c1c")
+    miss_style = ParagraphStyle("m", parent=cell, textColor="#374151")
     W = doc.width
 
     def P(t, st=cell):

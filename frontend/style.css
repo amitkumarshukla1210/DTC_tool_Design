@@ -109,7 +109,7 @@ footer { margin-top: 0; }
 
 /* ===== Example-rate warning (costs that use EXAMPLE rates) ===== */
 .example-banner { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 12px; padding: 9px 14px; border-radius: 6px;
-  background: #b91c1c; color: #fff; font-size: 13.5px; }
+  background: #374151; color: #fff; font-weight: 600; font-size: 13.5px; }
 .example-banner span { font-size: 12px; opacity: 0.92; }
 .example-banner:empty { display: none; }
 
@@ -124,7 +124,7 @@ footer { margin-top: 0; }
 .tf-btn.on { opacity: 1; background: #f5b400; color: #111; border-color: #f5b400; }
 tr.tf-hidden { display: none; }
 .tf-bar { margin: 6px 0; font-size: .85rem; color: #555; }
-.tf-bar .tf-clear { margin-left: 6px; border: 1px solid #c0392b; color: #c0392b; background: #fff; border-radius: 4px;
+.tf-bar .tf-clear { margin-left: 6px; border: 1px solid #374151; color: #374151; background: #fff; border-radius: 4px;
   padding: 1px 8px; cursor: pointer; }
 .tf-pop { position: fixed; z-index: 10000; width: 280px; max-width: calc(100vw - 16px); background: #fff; color: #111;
   border: 1px solid #ccd; border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.18); padding: 8px; font-size: .88rem;

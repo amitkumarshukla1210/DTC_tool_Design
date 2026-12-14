@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/theme/dtc-theme.css" />
   <link rel="stylesheet" href="/static/style.css" />
   <link rel="stylesheet" href="/static/master-data.css" />
+  <link rel="stylesheet" href="/static/page-head.css" />
 </head>
 <body>
   <header>
@@ -32,33 +33,34 @@
   </header>
 
   <main>
-    <section class="bg-grey md-head">
+    <section class="bg-grey page-head compact">
       <div class="container">
-        <div class="section-head">
-          <p class="kicker">Master data</p>
-          <h2>Rates, rules &amp; tool database</h2>
-          <p>Every value the estimator uses lives here. Nothing is hard-coded, so change it here or in Excel.
-            Country rates (with monthly versions and approval) are on the <a class="link" href="/rates#library">Rates</a> page.</p>
-        </div>
-        <div class="datasets" role="tablist" aria-label="Data set">
-          <button role="tab" class="card" data-dataset="general" aria-selected="true">
-            <b>General master data</b><span>Rates, defaults, materials, machines · Excel file</span>
-          </button>
-          <button role="tab" class="card" data-dataset="mould">
-            <b>Mould &amp; die database</b><span>Bases, tool steels, BOM rules, process rates · SQLite</span>
-          </button>
-          <button role="tab" class="card" data-dataset="setup">
-            <b>Countries, machines &amp; formulas</b><span>Rate engine logic: MHR &amp; labour formulas · SQLite</span>
-          </button>
-          <button role="tab" class="card" data-dataset="register">
-            <b>Part register setup</b><span>Processes, statuses, sourcing, part codes, file storage · SQLite</span>
-          </button>
-          <a class="card checklist" href="/master-data/prices">
-            <b>Price master</b><span>Month-wise prices by country: tool steels, part raw materials, scrap value</span>
-          </a>
-          <a class="card checklist" href="/master-data/examples">
-            <b>Replace example values</b><span>Checklist: every EXAMPLE rate and row left, by category</span>
-          </a>
+        <!-- one compact bar like the Parts page: the page title and the data sets in one line (their full text is the tooltip) -->
+        <div class="card toolbar filters-2 head-bar" id="headBar">
+          <div class="frow">
+            <h1 class="ph-title" title="Rates, rules &amp; tool database. Every value the estimator uses lives here. Nothing is hard-coded, so change it here or in Excel. Country rates (with monthly versions and approval) are on the Rates page.">Master data</h1>
+            <div class="datasets" role="tablist" aria-label="Data set">
+              <button role="tab" class="card" data-dataset="general" aria-selected="true" title="Rates, defaults, materials, machines · Excel file">
+                <b>General master data</b><span>Rates, defaults, materials, machines · Excel file</span>
+              </button>
+              <button role="tab" class="card" data-dataset="mould" title="Bases, tool steels, BOM rules, process rates · SQLite">
+                <b>Mould &amp; die database</b><span>Bases, tool steels, BOM rules, process rates · SQLite</span>
+              </button>
+              <button role="tab" class="card" data-dataset="setup" title="Rate engine logic: MHR &amp; labour formulas · SQLite">
+                <b>Countries, machines &amp; formulas</b><span>Rate engine logic: MHR &amp; labour formulas · SQLite</span>
+              </button>
+              <button role="tab" class="card" data-dataset="register" title="Processes, statuses, sourcing, part codes, file storage · SQLite">
+                <b>Part register setup</b><span>Processes, statuses, sourcing, part codes, file storage · SQLite</span>
+              </button>
+              <a class="card checklist" href="/master-data/prices" title="Month-wise prices by country: tool steels, part raw materials, scrap value">
+                <b>Price master</b><span>Month-wise prices by country: tool steels, part raw materials, scrap value</span>
+              </a>
+              <a class="card checklist" href="/master-data/examples" title="Checklist: every EXAMPLE rate and row left, by category">
+                <b>Replace example values</b><span>Checklist: every EXAMPLE rate and row left, by category</span>
+              </a>
+            </div>
+            <span class="fbtns"><a class="btn btn-outline" href="/rates#library">Country rates</a></span>
+          </div>
         </div>
       </div>
     </section>

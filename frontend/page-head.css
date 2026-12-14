@@ -1,0 +1,48 @@
+/* The compact page head (one card, the page title and the filters in one or two lines), like the Parts page.
+   Used by register.css (Dashboard, Parts, Import, Output packs, Harness & PCB) and loaded alone by Estimate, Rates and Master data. */
+
+.page-head { padding-bottom: 24px; }
+.page-head .section-head { margin-bottom: 18px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.page-head.compact { padding: 16px 0 12px; }               /* Parts: no title block, the filters on top */
+.page-body.compact { padding-top: 12px; }
+.page-body.compact .status:empty { display: none; }
+.page-body { padding-top: 24px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; padding: 14px 18px; }
+.toolbar label { margin: 0; }
+.toolbar .spacer, .row-actions .spacer { flex: 1; }
+.toolbar .grow { flex: 1; min-width: 200px; }
+/* Parts filters in two lines: labels beside the boxes, shorter boxes */
+.filters-2 { display: block; padding: 10px 14px; }
+.filters-2 .frow { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.filters-2 .frow + .frow { margin-top: 8px; }
+.filters-2 label.inl, .filters-2 .rng { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 11.5px; font-weight: 700;
+  letter-spacing: 0.3px; text-transform: uppercase; color: var(--grey); white-space: nowrap; }
+.filters-2 .grow { flex: 1; min-width: 150px; }
+.filters-2 input, .filters-2 select { padding: 5px 8px; height: 32px; font-size: 13px; }
+.filters-2 .grow input { width: 100%; }
+.filters-2 select { width: 108px; }
+.filters-2 .fbtns { margin-left: auto; display: flex; gap: 8px; }
+.filters-2 input[name="rev"] { width: 54px; }
+.filters-2 .rng input { width: 58px; }
+.filters-2 label.check { font-size: 12.5px; gap: 5px; white-space: nowrap; }
+.filters-2 .btn { padding: 6px 12px; height: 32px; display: inline-flex; align-items: center; }
+.filters-2 label.check input { height: auto; }
+/* Page title inside the top bar (Dashboard, Import, Parts): the whole head is one card of one or two lines */
+.head-bar .ph-title { margin: 0 6px 0 0; font-size: 20px; line-height: 32px; font-weight: 800; color: var(--ink); white-space: nowrap; }
+.head-bar #project { width: 240px; }
+.head-bar #variant { width: 220px; }
+.head-bar .tabs { flex-wrap: nowrap; }
+.head-bar > .status, .head-bar > .note { margin: 6px 0 0; }
+.head-bar > .status:empty, .head-bar > .note:empty { display: none; }
+.head-bar .ph-note { font-size: 12.5px; color: var(--grey); }
+/* Harness & PCB: the upload in the head bar */
+.bom-head input[type="file"] { width: 230px; padding: 3px 6px; }
+.bom-head input[type="number"] { width: 72px; }
+/* Master data: the data sets as compact buttons in the head bar (their long text is the tooltip) */
+.head-bar .datasets { display: flex; flex-wrap: wrap; gap: 6px; max-width: none; margin: 0; }
+.head-bar .datasets button, .head-bar .datasets a.checklist { padding: 5px 12px; height: 32px; min-height: 0; border-radius: 6px;
+  display: inline-flex; align-items: center; gap: 0; }
+.head-bar .datasets button b, .head-bar .datasets a.checklist b { font-size: 13px; }
+.head-bar .datasets button span, .head-bar .datasets a.checklist span { display: none; }
+.head-bar .datasets button[aria-selected="true"] { border: 2px solid var(--brand); box-shadow: none; background: var(--blue-soft); }

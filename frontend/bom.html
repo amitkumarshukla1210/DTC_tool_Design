@@ -33,25 +33,26 @@
   </header>
 
   <main>
-    <section class="bg-grey page-head">
+    <section class="bg-grey page-head compact">
       <div class="container">
-        <div class="section-head">
-          <p class="kicker">Option 3 · Page A</p>
-          <h2>Harness &amp; PCB BOM extraction</h2>
-          <p>Read the BOM from a harness (KBL / VEC XML or a text PDF drawing) or a PCB (KiCad / Altium / generic BOM, optional pick-and-place file). Check the yellow lines, edit, mark reviewed.</p>
-        </div>
-        <form class="card grid2" id="uploadForm">
-          <label class="span2">BOM file (.xml, .pdf text or scan, .dxf, .dwg, scan image, .csv, .xlsx) <input type="file" name="file" accept=".xml,.pdf,.dxf,.dwg,.png,.jpg,.jpeg,.tif,.tiff,.csv,.tsv,.txt,.xlsx" required /></label>
-          <label>Name <input name="name" placeholder="e.g. Door harness rev B" /></label>
-          <label>Project <select name="project_id" id="project"><option value="">None</option></select></label>
-          <label class="span2">PCB only: pick-and-place / CPL file (.csv, optional) <input type="file" name="cpl" accept=".csv,.tsv,.txt,.xlsx" /></label>
-          <label>PCB layers <input type="number" name="layers" min="1" step="1" /></label>
-          <label>Thickness (mm) <input type="number" name="thickness_mm" min="0" step="any" /></label>
-          <label>Board width (mm) <input type="number" name="width_mm" min="0" step="any" /></label>
-          <label>Board height (mm) <input type="number" name="height_mm" min="0" step="any" /></label>
-          <div class="span2 dialog-actions"><button type="submit" class="btn btn-primary">Read BOM</button></div>
-          <p class="status span2" id="uploadStatus"></p>
-          <p class="note span2" id="toolStatus"></p>
+        <!-- one compact bar like the Parts page: the page title and the upload in two lines (BOM, then PCB data) -->
+        <form class="card toolbar filters-2 head-bar bom-head" id="uploadForm">
+          <div class="frow">
+            <h1 class="ph-title" title="Read the BOM from a harness (KBL / VEC XML or a text PDF drawing) or a PCB (KiCad / Altium / generic BOM, optional pick-and-place file). Check the yellow lines, edit, mark reviewed.">Harness &amp; PCB</h1>
+            <label class="inl" title="BOM file (.xml, .pdf text or scan, .dxf, .dwg, scan image, .csv, .xlsx)">BOM file <input type="file" name="file" accept=".xml,.pdf,.dxf,.dwg,.png,.jpg,.jpeg,.tif,.tiff,.csv,.tsv,.txt,.xlsx" required /></label>
+            <label class="inl grow">Name <input name="name" placeholder="e.g. Door harness rev B" /></label>
+            <label class="inl">Project <select name="project_id" id="project"><option value="">None</option></select></label>
+            <span class="fbtns"><button type="submit" class="btn btn-primary">Read BOM</button></span>
+          </div>
+          <div class="frow">
+            <label class="inl" title="PCB only: pick-and-place / CPL file (.csv, optional)">PCB pick-and-place (optional) <input type="file" name="cpl" accept=".csv,.tsv,.txt,.xlsx" /></label>
+            <label class="inl">Layers <input type="number" name="layers" min="1" step="1" /></label>
+            <label class="inl">Thickness mm <input type="number" name="thickness_mm" min="0" step="any" /></label>
+            <label class="inl">Width mm <input type="number" name="width_mm" min="0" step="any" /></label>
+            <label class="inl">Height mm <input type="number" name="height_mm" min="0" step="any" /></label>
+          </div>
+          <p class="status" id="uploadStatus"></p>
+          <p class="note" id="toolStatus"></p>
         </form>
       </div>
     </section>

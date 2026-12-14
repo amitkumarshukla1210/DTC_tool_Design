@@ -28,16 +28,17 @@
         const done = p.packs.find((x) => x.status === "done");
         const packs = all ? p.packs : done && done !== p.packs[0] && window.OutputPacks.busy(p.packs.slice(0, 1)) ? [p.packs[0], done] : p.packs.slice(0, 1);
         const busy = window.OutputPacks.busy(p.packs);
+        const partCode = `${p.part_code} · ${p.name}`;          // the Part column filter value, on every revision row
         const partCell = `<a href="/parts?part=${p.id}" class="pk-thumb">${thumb(p.thumbnail_file_id)}</a>
           <a class="link" href="/parts?part=${p.id}"><b>${esc(p.part_code)}</b></a> · ${esc(p.name)}
           <div class="note">${esc(p.project)} · ${esc(TYPES[p.part_type] || p.part_type || "–")}${p.packs.length > 1 ? ` · ${p.packs.length} revisions` : ""}</div>
           <button type="button" class="btn btn-outline small op-start" data-part="${p.id}" ${busy ? "disabled" : ""}>${p.packs.length ? "New revision" : "Make output pack"}</button>`;
         if (!packs.length) {
-          return `<tr><td>${partCell}</td><td colspan="${cols.length + 4}" class="note">No output pack yet.</td></tr>`;
+          return `<tr><td data-tf-value="${esc(partCode)}">${partCell}</td><td colspan="${cols.length + 4}" class="note">No output pack yet.</td></tr>`;
         }
-        return window.OutputPacks.rows(p.id, packs, cols, { partCell, all: true });
+        return window.OutputPacks.rows(p.id, packs, cols, { partCell, partCode, all: true });
       }).join("");
-      window.OutputPacks.swap($("out"), parts.length ? `<div class="table-wrap"><table class="cost-table pk-table">${window.OutputPacks.head(cols, true)}<tbody>${body}</tbody></table></div>`
+      window.OutputPacks.swap($("out"), parts.length ? `<div class="table-wrap"><table class="cost-table pk-table" id="packsTable">${window.OutputPacks.head(cols, true)}<tbody>${body}</tbody></table></div>`
         : '<p class="note">No part matches.</p>');
       if (r.parts.some((p) => window.OutputPacks.busy(p.packs))) timer = setTimeout(load, 5000);
     } catch (err) { window.OutputPacks.swap($("out"), `<p class="status error">${esc(err.message)}</p>`); }

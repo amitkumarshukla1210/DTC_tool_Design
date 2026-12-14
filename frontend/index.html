@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/theme/dtc-theme.css" />
   <link rel="stylesheet" href="/static/style.css" />
   <link rel="stylesheet" href="/static/rates.css" />
+  <link rel="stylesheet" href="/static/page-head.css" />
   <script type="importmap">
     {
       "imports": {
@@ -40,13 +41,19 @@
   </header>
 
   <main>
-    <section>
+    <section class="bg-grey page-head compact">
       <div class="container">
-        <div class="section-head">
-          <p class="kicker">Part Cost Estimator</p>
-          <h2>Estimate a part from its 3D model</h2>
-          <p>Upload a STEP file to get geometry, weight, RM cost, cavities, tools and a mould BOM.</p>
+        <!-- one compact bar like the Parts page: the page title in one line -->
+        <div class="card toolbar filters-2 head-bar" id="headBar">
+          <div class="frow">
+            <h1 class="ph-title" title="Quick estimate from a 3D model, for a file that is not in a project. For a project part use Parts.">Estimate</h1>
+            <span class="ph-note">Upload a STEP file to get geometry, weight, RM cost, cavities, tools and a mould BOM.</span>
+          </div>
         </div>
+      </div>
+    </section>
+    <section class="page-body compact">
+      <div class="container">
         <div class="card part-banner" id="partBanner" hidden>
           <p><b id="partBannerText"></b></p>
           <p class="status" id="partBannerStatus" role="status"></p>

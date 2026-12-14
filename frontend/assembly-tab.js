@@ -93,7 +93,7 @@ window.AssyTab = (function () {
         ${a.stations.map((s) => `<div class="assy-st"><div class="assy-bar-wrap"><div class="assy-bar" style="height:${Math.max(4, s.cycle_s / peak * 100)}%"></div>
           <div class="assy-takt" style="bottom:${a.takt_s / peak * 100}%"></div></div>
           <b>S${s.no}${s.parallel > 1 ? ` ×${s.parallel}` : ""}</b><span>${esc(s.machine_id)}</span><span>${num(s.cycle_s, 1)} s</span></div>`).join("")}</div>
-      <p class="note">Red line = takt ${num(a.takt_s, 1)} s (${num(a.annual_volume, 0)} assemblies a year, Parameters working days × shifts × hours × OEE).</p>
+      <p class="note">Dark grey dashed line = takt ${num(a.takt_s, 1)} s (${num(a.annual_volume, 0)} assemblies a year, Parameters working days × shifts × hours × OEE).</p>
       <div class="table-wrap"><table class="cost-table" data-nofilter><thead><tr><th>Station</th><th>Machine</th><th>Joints</th><th class="num">Work s</th>
         <th class="num">Parallel</th><th class="num">Cycle s</th><th class="num">Operators</th><th class="num">Cost / piece</th></tr></thead><tbody>
         ${a.stations.map((s) => `<tr><td>S${s.no}</td><td>${esc(s.machine_id)}</td><td>${esc(s.joints.join(", "))}</td><td class="num">${num(s.time_s, 1)}</td>

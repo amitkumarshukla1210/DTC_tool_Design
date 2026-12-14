@@ -13,6 +13,8 @@
 
   function cellValue(td) {
     if (!td) return BLANK;
+    // a cell may name its own filter value (data-tf-value): e.g. the Output packs page puts the part on every revision row
+    if (td.dataset && td.dataset.tfValue !== undefined) return td.dataset.tfValue.trim() || BLANK;
     const box = td.querySelector("input[type=checkbox]");
     if (box && !td.querySelector("input:not([type=checkbox]), select")) return box.checked ? "Yes" : "No";
     const sel = td.querySelector("select");

@@ -208,8 +208,8 @@ def _layout(a: dict, width, th) -> Drawing:
         d.add(Rect(x + bw * .25, 10, bw * .5, hb, fillColor=th["brand"], strokeColor=None))
         d.add(String(x + bw / 2, 2, f"{s['cycle_s']:,.0f} s", fontName="Helvetica", fontSize=6, textAnchor="middle", fillColor=th["ink"]))
     yt = 10 + bar_h * a["takt_s"] / peak
-    d.add(Line(0, yt, width, yt, strokeColor="#b91c1c", strokeDashArray=[3, 2]))
-    d.add(String(width, yt + 2, f"takt {a['takt_s']:,.0f} s", fontName="Helvetica", fontSize=6.5, textAnchor="end", fillColor="#b91c1c"))
+    d.add(Line(0, yt, width, yt, strokeColor="#374151", strokeDashArray=[3, 2]))
+    d.add(String(width, yt + 2, f"takt {a['takt_s']:,.0f} s", fontName="Helvetica", fontSize=6.5, textAnchor="end", fillColor="#374151"))
     return d
 
 
