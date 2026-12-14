@@ -2313,7 +2313,7 @@ async function feaLoad(again) {
   box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
     <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load = clamp / press force of the tool cost on the part's outline; limits, steel data,
       mesh size and the parts checked are in Mould &amp; die database → Design rules (<code>fea_*</code>)${r.tools.some((t) => t.is_example) ? ' <span class="badge example">EXAMPLE</span>' : ""}.</p>
-    ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun">Run strength check (rev ${esc(r.rev)})</button></p><div id="feJob"></div>`
+    ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun">Run strength check (rev ${esc(r.rev)}) · tool design Rev${String(r.design_rev || 0).padStart(2, "0")}</button></p><div id="feJob"></div>`
       : `<p><span class="badge missing">Not available</span> <span class="note">${esc(pr.message)}</span></p>`}
     ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa</p>
       <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Picture</th></tr></thead><tbody>
@@ -2323,15 +2323,70 @@ async function feaLoad(again) {
           <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td><td></td>`
         : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}${x.mesh_note ? `<br/><span class="note">${esc(x.mesh_note)}</span>` : ""}</td>
           <td class="num">${fmt(x.max_deflection_mm, 4)}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
-          <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}<br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
+          <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design Rev${String(x.design_rev || 0).padStart(2, "0")}: run the check again</span>` : ""}<br/><span class="note">tool design Rev${String(x.design_rev || 0).padStart(2, "0")} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
           : `<td colspan="6"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}
-      </tbody></table></div>`).join("")}`;
+      </tbody></table></div>`).join("")}
+    ${r.fix_offered ? `<div class="card" id="feFix" data-fea-fix><b>Strength check failed - choose the next step</b>
+      <p class="note">A bottom shoe is over a limit on tool design Rev${String(r.design_rev || 0).padStart(2, "0")}. The limits stay as they are: the tool design is corrected.</p>
+      <p><button type="button" class="btn btn-primary small" id="feFixShow">Correct the tool design → Rev${String((r.design_rev || 0) + 1).padStart(2, "0")}</button></p>
+      <div id="feFixOut"></div></div>` : ""}
+    ${(r.corrections || []).length ? `<details class="card"><summary><b>Tool design revisions</b> · ${r.corrections.length} correction(s) after the strength check</summary>
+      <div class="table-wrap"><table class="cost-table"><thead><tr><th>Rev</th><th>Die</th><th>Before</th><th>After</th><th>Why</th><th>By</th></tr></thead><tbody>
+      ${r.corrections.map((h) => h.dies.map((x) => `<tr><td>Rev${String(h.rev).padStart(2, "0")}</td><td>${esc(x.name)}</td>
+        <td>shoe ${fmt(x.before.shoe_mm, 0)} mm, ${esc(x.before.support || "")}: ${fmt(x.before.deflection_mm, 3)} mm, ${fmt(x.before.stress_mpa, 0)} MPa</td>
+        <td>shoe ${fmt(x.after.shoe_mm, 0)} mm on ${esc(x.after.parallels)} parallels, span ${fmt(x.after.span_mm, 0)} mm</td>
+        <td class="note">${esc(x.why)}</td><td>${esc(h.by)}${h.note ? `<br/><span class="note">${esc(h.note)}</span>` : ""}</td></tr>`).join("")).join("")}
+      </tbody></table></div></details>` : ""}`;
+  $("feFixShow")?.addEventListener("click", () => feaFixShow(pid));
   if (lj && lj.status !== "failed") setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
   $("feRun")?.addEventListener("click", () => {
     $("feRun").disabled = true;
     box.querySelector("[data-fea-stopped]")?.remove();     // stage 77o: the old stop note goes once a new check starts
     runJob(`/api/parts/${part.id}/fea`, $("feJob"), () => { feaLoad(); toolReviewLoad(); });
+  });
+}
+
+// stage 78a: FEA failed -> the correction of the tool design (parallels under the bottom shoe, a thicker shoe), shown before it
+// is made: before / after and why per die; Apply stores it as the next tool design revision and works the tool cost out again
+async function feaFixShow(pid) {
+  const out = $("feFixOut");
+  if (!out) return;
+  out.innerHTML = '<p class="status">Working out the correction…</p>';
+  let r;
+  try { r = await api(`/api/parts/${pid}/fea/fix`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  if (part?.id !== pid || !$("feFixOut")) return;
+  if (!r.dies.length) { out.innerHTML = '<p class="note">Nothing to correct on the current tool design: run the strength check first.</p>'; return; }
+  const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
+  out.innerHTML = `<p>Tool design <b>${rev(r.design_rev)} → ${rev(r.next_rev)}</b>${r.rules_are_examples ? ' <span class="badge example">EXAMPLE rules</span>' : ""}
+      <span class="note">(Mould &amp; die database → Design rules <code>shoe_*</code>)</span></p>
+    <div class="table-wrap"><table class="cost-table"><thead><tr><th>Apply</th><th>Die</th><th>Now</th><th>Correction</th><th>Why</th></tr></thead><tbody>
+    ${r.dies.map((x) => `<tr><td><input type="checkbox" class="feFixDie" value="${esc(x.key)}" checked aria-label="Apply to ${esc(x.name)}" /></td>
+      <td>${esc(x.name)}</td>
+      <td>bottom shoe ${fmt(x.before.shoe_mm, 0)} mm on ${esc(x.before.support || "")}, span ${fmt(x.before.span_mm, 0)} mm<br/>
+        deflection <b>${fmt(x.before.deflection_mm, 3)}</b> mm (≤ ${fmt(x.limits.deflection_mm, 3)}), stress <b>${fmt(x.before.stress_mpa, 0)}</b> MPa (≤ ${fmt(x.limits.stress_mpa, 0)})</td>
+      <td><b>${esc(x.after.parallels)} parallels</b> ${fmt(x.after.parallel_mm[0], 0)} × ${fmt(x.after.parallel_mm[1], 0)} mm, span ${fmt(x.after.span_mm, 0)} mm<br/>
+        bottom shoe <b>${fmt(x.after.shoe_mm, 0)} mm</b>${x.after.shoe_mm > x.before.shoe_mm ? ` (+${fmt(x.after.shoe_mm - x.before.shoe_mm, 0)} mm, made thicker downwards)` : ""}</td>
+      <td class="note">${esc(x.why)}</td></tr>`).join("")}
+    </tbody></table></div>
+    <label>Note (optional) <input id="feFixNote" maxlength="200" /></label>
+    <p><button type="button" class="btn btn-primary small" id="feFixApply">Apply → tool design ${rev(r.next_rev)}</button>
+      <span class="note">The parallels and the extra shoe steel go into the tool BOM and tool cost; then run the strength check again.</span></p>
+    <p class="status" id="feFixStatus"></p>`;
+  $("feFixApply").addEventListener("click", async () => {
+    const dies = [...document.querySelectorAll(".feFixDie:checked")].map((c) => c.value);
+    if (!dies.length) { $("feFixStatus").textContent = "Tick at least one die."; return; }
+    $("feFixApply").disabled = true;
+    $("feFixStatus").textContent = "Saving the correction and working the tool cost out again…";
+    try {
+      const a = await api(`/api/parts/${pid}/fea/fix`, { method: "POST", body: JSON.stringify({ dies, note: $("feFixNote").value }) });
+      if (part?.id !== pid) return;
+      $("feFixStatus").textContent = `Tool design ${rev(a.design_rev)} saved${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
+      setTimeout(() => { feaLoad(); }, 800);
+    } catch (err) {
+      $("feFixApply").disabled = false;
+      $("feFixStatus").textContent = err.message;
+    }
   });
 }
 

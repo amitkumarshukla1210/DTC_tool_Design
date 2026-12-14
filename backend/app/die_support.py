@@ -175,15 +175,34 @@ def place(across: float, block: list, load: tuple, R: dict) -> tuple[list, float
     return sorted(bands), best_s
 
 
-def thickness(h0: float, span0: float, span1: float, defl0: float, stress0: float, R: dict, limits: dict) -> tuple[float, str]:
-    """(shoe thickness, how) that brings the failed result under shoe_fix_target × the limits on the new span: plate bending,
-    deflection ~ span³ / h³ and stress ~ span / h²."""
+# How fast deflection and stress fall with the shoe thickness. Plate theory says h³ and h², but a shoe with slug escapes on
+# parallels falls slower (OM00123-type check: about h² and h^1.5), so the first correction starts from these and every
+# later correction of the same die learns the real rate from its two checks (bounded 1 … 3).
+DEFL_EXP, STRESS_EXP = 2.0, 1.5
+
+
+def learned(points: list) -> tuple[float, float, str]:
+    """(deflection exponent, stress exponent, note) from two checks of the same die on the same span: [(h, defl, stress), ...]."""
+    if len(points) < 2:
+        return DEFL_EXP, STRESS_EXP, ""
+    (h0, d0, s0), (h1, d1, s1) = points[-2], points[-1]
+    if h1 <= h0 or min(d0, d1, s0, s1) <= 0:
+        return DEFL_EXP, STRESS_EXP, ""
+    nd = min(3.0, max(1.0, math.log(d0 / d1) / math.log(h1 / h0)))
+    ns = min(3.0, max(1.0, math.log(s0 / s1) / math.log(h1 / h0)))
+    return nd, ns, f"learned from the checks at {h0:g} and {h1:g} mm: deflection ~ 1/h^{nd:.2f}, stress ~ 1/h^{ns:.2f}"
+
+
+def thickness(h0: float, span0: float, span1: float, defl0: float, stress0: float, R: dict, limits: dict,
+              nd: float = DEFL_EXP, ns: float = STRESS_EXP) -> tuple[float, str]:
+    """(shoe thickness, how) that brings the failed result under shoe_fix_target × the limits on the new span: deflection
+    ~ span³ / h^nd and stress ~ span / h^ns."""
     tgt = R["shoe_fix_target"]
     ratio = span1 / span0 if span0 > 0 else 1.0
     d1 = defl0 * ratio ** 3
     s1 = stress0 * ratio
-    need_d = h0 * (d1 / (tgt * limits["fea_max_deflection_mm"])) ** (1 / 3) if d1 > 0 else h0
-    need_s = h0 * (s1 / (tgt * limits["fea_allow_stress_mpa"])) ** 0.5 if s1 > 0 else h0
+    need_d = h0 * (d1 / (tgt * limits["fea_max_deflection_mm"])) ** (1 / nd) if d1 > 0 else h0
+    need_s = h0 * (s1 / (tgt * limits["fea_allow_stress_mpa"])) ** (1 / ns) if s1 > 0 else h0
     need = max(h0, need_d, need_s)
     step = R["shoe_step_mm"]
     h1 = math.ceil((need - 1e-6) / step) * step if need > h0 + 1e-6 else h0
@@ -327,7 +346,15 @@ def propose(part_id: int) -> dict:
             bands, span1 = place(across, block, load, R)
             how_b = (f"{len(bands)} parallels {R['shoe_support_parallel_w_mm']:g} × {R['shoe_support_parallel_h_mm']:g} mm clear of "
                      f"{len(block)} opening(s) through the shoe: largest span {span0:.0f} → {span1:.0f} mm")
-        h1, how_h = thickness(H, span0, span1, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), R, lim)
+        # checks of this die on the same span (earlier corrections, then this one): the real rate of thickness → stiffness
+        pts = [(float(x["before"]["shoe_mm"]), float(x["before"]["deflection_mm"]), float(x["before"]["stress_mpa"]))
+               for h in cur["history"] for x in h["dies"]
+               if x["key"] == des["key"] and abs(float(x["before"].get("span_mm") or 0) - span1) < 1 and "parallel" in str(x["before"].get("support"))]
+        pts.append((H, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"])))
+        nd, ns, note_n = learned(pts) if old.get("bands") else (DEFL_EXP, STRESS_EXP, "")
+        h1, how_h = thickness(H, span0, span1, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), R, lim, nd, ns)
+        if note_n:
+            how_h += f" ({note_n})"
         if old.get("bands") and h1 <= H:          # same span and the estimate says enough, yet it failed: one step more
             h1 = min(R["shoe_max_mm"], H + R["shoe_step_mm"])
             how_h += f"; the check still failed on this span, so one step more ({h1:g} mm)"
