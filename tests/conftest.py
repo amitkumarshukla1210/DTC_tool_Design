@@ -23,6 +23,9 @@ def master_data_copy(tmp_path, monkeypatch):
     # output packs are made in the test process (stage 77m makes them in their own process in the app; the tests that
     # check that turn it on themselves)
     monkeypatch.setenv("DTC_PACK_PROCESS", "0")
+    # the parts of a strength check are checked one after the other (stage 77o checks them side by side in the app; the
+    # test that checks that turns it on itself), so a test sees them in page order
+    monkeypatch.setenv("DTC_FEA_PARALLEL", "1")
     return copy
 
 

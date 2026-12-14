@@ -2618,6 +2618,19 @@ says how it comes from the stages. The PDF has the column too.
 opened; an update, which only merges the master data files outside the app, still keeps them. PDFs get their logo and name
 again with the newer PDF library (pypdf 6 refused the old way of merging the stamp, so downloads went out without it).
 
+**The Dashboard after log in, a part opens at once, the strength check side by side (stage 77o).** The app's start address
+(`/`) now opens the **Dashboard**, also after the log in; the Estimate page has its own address, `/estimate` (old links to
+`/?part=…` still open it). A part used to show *Loading the part…* for 17-25 s on every click of its row, because the sheet
+tools, the strip layout (twice) and the whole tool cost were worked out again each time. These results are now kept, in memory
+and on disk, until something they come from changes: the part's own data, its files, a revision, the master data (also a
+master data edit in the app), the learned BOM, the date (rates go by date) or the software. A strength check result, a saved
+simulation or a worked-out cost does not count. On the slotted filter part the first open takes about 6 s and every later
+open, also after closing the app, about 0.1 s (strip layout tab 14.5 s → 0.01 s). The strength check now meshes and solves
+up to 3 parts at the same time (half the CPU cores, and only as many as the free memory holds at `fea_max_elements` each),
+with the same meshes, solver and results, stored in page order; CalculiX gets the cores left free. On the 5 parts of the
+test part, 134 s → 75 s on a 4-core PC (two at a time); `DTC_FEA_PARALLEL=1` checks one after the other as before. The red
+*stopped* note of an older output pack goes when *Run* is pressed and when a newer check has results.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
