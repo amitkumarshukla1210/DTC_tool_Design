@@ -62,19 +62,26 @@ def _detail(body) -> str:
     return str(body.get("detail") if isinstance(body, dict) else getattr(body, "text", body))[:300]
 
 
+EXTRA: dict[str, tuple] = {}         # --parts: your own parts (name -> file path, material, process, volume)
+
+
 def register(f: Flow, name: str) -> tuple[int, str]:
-    case = next(x for x in A.CASES if x[0] == name)
-    _, file, mat, proc, vol, pt = case
+    if name in EXTRA:
+        file, mat, proc, vol = EXTRA[name]
+    else:
+        _, file, mat, proc, vol, _pt = next(x for x in A.CASES if x[0] == name)
     code = name.upper().replace("_", "-")[:14] + "-1"
     _, proj = f.post("/api/projects", {"code": name.upper().replace("_", "-")[:18], "name": f"Flow {name}"})
-    with open(A.SAMPLES / file, "rb") as fh:
-        m = f.c.post("/api/import/step", files={"file": (file, fh)}).json()
+    path = Path(file) if Path(file).is_absolute() else A.SAMPLES / file
+    with open(path, "rb") as fh:
+        m = f.c.post("/api/import/step", files={"file": (path.name, fh)}).json()
     key = next((k for k, v in m["defs"].items() if not v["is_assembly"] and (v.get("suggestion") or {}).get("process") == proc), m["root"])
     f.post(f"/api/import/{m['token']}/commit", {"project_id": proj["id"], "items": {key: {"material": mat, "process": proc, "part_code": code}}})
     pid = next(x["id"] for x in f.c.get("/api/parts", params={"q": code, "limit": 50}).json()["rows"] if x["part_code"] == code)
     if vol:
         f.c.put(f"/api/parts/{pid}", json={"annual_volume": vol})
-    return pid, pt
+    from backend.app import output_pack as op
+    return pid, ("sheet_metal" if proc.startswith("sheet_metal") else op.part_type(pid))
 
 
 def design_analysis(f, P, pt):
@@ -304,6 +311,8 @@ def main():
     ap.add_argument("--only", default="")
     ap.add_argument("--out", required=True)
     ap.add_argument("--no-pack", action="store_true")
+    ap.add_argument("--parts", default="", help="JSON list of your own parts: name, file (absolute path), material, process, "
+                    "annual_volume; with --parts only these run (keep the files and the results out of the repository)")
     args = ap.parse_args()
     tmp = Path(tempfile.mkdtemp(prefix="dtc_flow_"))
     A._env(tmp)
@@ -311,7 +320,12 @@ def main():
     from backend.app.main import app
     f = Flow(TestClient(app))
     res = []
-    for name in FLOW_CASES:
+    names = FLOW_CASES
+    if args.parts:
+        for x in json.loads(Path(args.parts).read_text()):
+            EXTRA[x["name"]] = (x["file"], x["material"], x["process"], x.get("annual_volume"))
+        names = list(EXTRA)
+    for name in names:
         if args.only and args.only not in name:
             continue
         print(f"== {name}", flush=True)
