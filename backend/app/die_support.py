@@ -40,7 +40,7 @@ RULES = (
     ("shoe_support_max_parallels", 4.0, "pcs", "Bottom-shoe support (stage 78a): most parallels under one shoe"),
     ("shoe_step_mm", 5.0, "mm", "Bottom-shoe support (stage 78a): the shoe is made thicker in steps of this"),
     ("shoe_max_mm", 120.0, "mm", "Bottom-shoe support (stage 78a): thickest bottom shoe the correction may give"),
-    ("shoe_fix_target", 0.8, "-", "Bottom-shoe support (stage 78a): the correction aims at this share of the FEA limits (margin)"),
+    ("shoe_fix_target", 1.0, "-", "Bottom-shoe support (stage 78a): the correction aims at this share of the FEA limits (1 = the limits themselves)"),
 )
 BOM = [
     {"element": "Parallel (support under the bottom shoe)", "category": "made", "quantity_rule": "par_count",
