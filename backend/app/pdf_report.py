@@ -27,10 +27,10 @@ def _theme() -> dict:
 
 
 def _example_banner(ss, detail: str = "") -> Table:
-    """Red warning box for a cost that uses EXAMPLE rates."""
+    """Dark grey warning box (white text) for a cost that uses EXAMPLE rates."""
     text = f"<font color='#ffffff'><b>{EXAMPLE_WARNING}</b></font>" + (f"<br/><font color='#ffffff' size=7>{detail}</font>" if detail else "")
     t = Table([[Paragraph(text, ss["Normal"])]], colWidths=[None])
-    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#b91c1c")),
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#374151")),
                            ("LEFTPADDING", (0, 0), (-1, -1), 8), ("TOPPADDING", (0, 0), (-1, -1), 5),
                            ("BOTTOMPADDING", (0, 0), (-1, -1), 5)]))
     return t
@@ -286,7 +286,7 @@ def simulation_pdf(res: dict, pictures: list, part: dict, rev: str) -> bytes:
         story += [Spacer(1, 2 * mm), _example_banner(ss, "Simulation rules are EXAMPLE values.")]
     story.append(Paragraph("Corrections required" if res["corrections"] else "No corrections required", h2))
     for c in res["corrections"]:
-        story.append(Paragraph(f"<font color='#b91c1c'>■</font> {c}", ss["Normal"]))
+        story.append(Paragraph(f"<font color='#374151'>■</font> {c}", ss["Normal"]))
     story.append(Paragraph("Maps", h2))
     story.append(Table([[Image(io.BytesIO(png), 85 * mm, 69 * mm) for _, png in pictures]]))
     mp = res["maps"]
@@ -378,7 +378,7 @@ def flow_pdf(res: dict, pictures: list, part: dict, rev: str) -> bytes:
         story += [Spacer(1, 2 * mm), _example_banner(ss, "Flow materials / Flow rules are EXAMPLE values.")]
     story.append(Paragraph("Corrections required" if res["corrections"] else "No corrections required", h2))
     for c in res["corrections"]:
-        story.append(Paragraph(f"<font color='#b91c1c'>■</font> {c}".replace("&", "&amp;").replace("&amp;lt;", "&lt;"), ss["Normal"]))
+        story.append(Paragraph(f"<font color='#374151'>■</font> {c}".replace("&", "&amp;").replace("&amp;lt;", "&lt;"), ss["Normal"]))
     r = res["results"]
     rows = [["Result", "Value", "Unit"]] + [[label, num(r[k]), unit] for k, label, unit in FLOW_RESULTS if r.get(k) is not None]
     m = res["machine"]

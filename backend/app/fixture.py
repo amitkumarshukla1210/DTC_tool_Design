@@ -542,7 +542,7 @@ def _png(lay: dict) -> bytes:
     return buf.getvalue()
 
 
-_COL = {"plate": "#8f9aab", "pad": "#e0a92e", "locator": "#3c9650", "clamp": "#c83c3c", "part": "#9aa3b5"}
+_COL = {"plate": "#8f9aab", "pad": "#e0a92e", "locator": "#3c9650", "clamp": "#374151", "part": "#9aa3b5"}
 
 
 def _rects(lay: dict, view: str) -> list[tuple[str, tuple]]:

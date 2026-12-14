@@ -177,7 +177,7 @@ def chart_png(res: dict) -> bytes:
             ("Other", lambda r: r["components_inr"]["other"]), ("Freight + insurance", lambda r: r["landed"]["freight"] + r["landed"]["insurance"]),
             ("Duty (BCD + SWS + IGST net)", lambda r: r["landed"]["bcd"] + r["landed"]["sws"] + r["landed"]["igst"] - r["landed"]["igst_credit"]),
             ("Clearance + inland", lambda r: r["landed"]["clearance"] + r["landed"]["inland"])]
-    colours = ["#1f6feb", "#2da44e", "#bf8700", "#8250df", "#8b949e", "#0969da", "#cf222e", "#6e7781"]
+    colours = ["#1f6feb", "#2da44e", "#bf8700", "#8250df", "#8b949e", "#0969da", "#24292f", "#6e7781"]
     fig, ax = plt.subplots(figsize=(8, 4), dpi=110)
     bottom = [0.0] * len(ok)
     for (label, f), col in zip(keys, colours):
@@ -227,7 +227,7 @@ def to_pdf(res: dict, part: dict) -> bytes:
               if ok else Spacer(1, 1)]
     for r in res["rows"]:
         if r["error"]:
-            story.append(Paragraph(f"<font color='#b91c1c'>■</font> {r['country']}: {r['error']}", ss["Normal"]))
+            story.append(Paragraph(f"<font color='#374151'>■</font> {r['country']}: {r['error']}", ss["Normal"]))
     doc.build(story)
     return buf.getvalue()
 
@@ -510,6 +510,6 @@ def versus_pdf(v: dict, labels: dict | None, part: dict) -> bytes:
         story += [Paragraph(title, h2), _table([head] + rows, theme, widths)]
     for b in v["countries"]:
         if b.get("error"):
-            story.append(Paragraph(f"<font color='#b91c1c'>■</font> {b['name']}: {b['error']}", ss["Normal"]))
+            story.append(Paragraph(f"<font color='#374151'>■</font> {b['name']}: {b['error']}", ss["Normal"]))
     doc.build(story)
     return buf.getvalue()

@@ -3623,12 +3623,12 @@ def dashboard(project_id: int) -> dict:
 # ---------- exports ----------
 
 def _excel_banner(ws, width: int) -> None:
-    """Red warning row at the top of a sheet whose costs use EXAMPLE rates."""
+    """Dark grey warning row (white text) at the top of a sheet whose costs use EXAMPLE rates."""
     ws.append([EXAMPLE_WARNING])
     ws.merge_cells(start_row=ws.max_row, start_column=1, end_row=ws.max_row, end_column=max(width, 2))
     cell = ws.cell(ws.max_row, 1)
     cell.font = Font(bold=True, color="FFFFFF", size=12)
-    cell.fill = PatternFill("solid", fgColor="B91C1C")
+    cell.fill = PatternFill("solid", fgColor="374151")
 
 
 def export_parts_excel(**filters) -> bytes:

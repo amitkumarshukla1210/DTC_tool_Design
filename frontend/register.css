@@ -1,37 +1,6 @@
+@import url("/static/page-head.css");   /* the compact page head bar, shared with pages that do not load this file */
 /* Layout for the register pages (Dashboard, Parts, Import). Colours/fonts from theme/dtc-theme.css. */
 
-.page-head { padding-bottom: 24px; }
-.page-head .section-head { margin-bottom: 18px; }
-.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.page-head.compact { padding: 16px 0 12px; }               /* Parts: no title block, the filters on top */
-.page-body.compact { padding-top: 12px; }
-.page-body.compact .status:empty { display: none; }
-.page-body { padding-top: 24px; }
-.toolbar { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; padding: 14px 18px; }
-.toolbar label { margin: 0; }
-.toolbar .spacer, .row-actions .spacer { flex: 1; }
-.toolbar .grow { flex: 1; min-width: 200px; }
-/* Parts filters in two lines: labels beside the boxes, shorter boxes */
-.filters-2 { display: block; padding: 10px 14px; }
-.filters-2 .frow { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
-.filters-2 .frow + .frow { margin-top: 8px; }
-.filters-2 label.inl, .filters-2 .rng { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 11.5px; font-weight: 700;
-  letter-spacing: 0.3px; text-transform: uppercase; color: var(--grey); white-space: nowrap; }
-.filters-2 .grow { flex: 1; min-width: 150px; }
-.filters-2 input, .filters-2 select { padding: 5px 8px; height: 32px; font-size: 13px; }
-.filters-2 .grow input { width: 100%; }
-.filters-2 select { width: 108px; }
-.filters-2 .fbtns { margin-left: auto; display: flex; gap: 8px; }
-.filters-2 input[name="rev"] { width: 54px; }
-.filters-2 .rng input { width: 58px; }
-.filters-2 label.check { font-size: 12.5px; gap: 5px; white-space: nowrap; }
-.filters-2 .btn { padding: 6px 12px; height: 32px; display: inline-flex; align-items: center; }
-.filters-2 label.check input { height: auto; }
-/* Page title inside the top bar (Dashboard, Import, Parts): the whole head is one card of one or two lines */
-.head-bar .ph-title { margin: 0 6px 0 0; font-size: 20px; line-height: 32px; font-weight: 800; color: var(--ink); white-space: nowrap; }
-.head-bar #project { width: 240px; }
-.head-bar #variant { width: 220px; }
-.head-bar .tabs { flex-wrap: nowrap; }
 label.check { display: flex; gap: 8px; align-items: center; text-transform: none; font-size: 13px; color: var(--ink); margin: 0; }
 input[type="checkbox"] { width: auto; }
 .btn.small { padding: 4px 10px; font-size: 11px; }
@@ -244,7 +213,7 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
   border-left: 4px solid var(--grey-border); border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; background: var(--white); }
 .of-card.ok { border-left-color: #2e8b57; background: #f1faf4; }
 .of-card.na { opacity: .7; background: var(--grey-light); }
-.of-card.bad { border-left-color: #c0392b; }
+.of-card.bad { border-left-color: #374151; }
 /* stage 77j: card colour by the % shown - 100 % green, 1-99.99 % dark grey (white text), below 1 % white (black text) */
 .of-card.of-done { background: #1e7b45; border-color: #1e7b45; border-left-color: #145c33; color: #fff; opacity: 1; }
 .of-card.of-run { background: #4a4f57; border-color: #4a4f57; border-left-color: #2f3338; color: #fff; opacity: 1; }
@@ -259,7 +228,7 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .of-btns { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
 .hi-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
 .hi-cmp { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-#hiTable td.up { color: #c0392b; } #hiTable td.down { color: #2e8b57; }
+#hiTable td.up { color: #374151; font-weight: 700; } #hiTable td.down { color: #2e8b57; }
 .part-page .pp-body { padding: 18px 0 40px; }
 .pp-pane > .card, .pp-pane > div > .card { margin-bottom: 14px; }
 .pp-pane .block-title:first-child { margin-top: 4px; }
@@ -279,13 +248,13 @@ body.rev-old .pp-pane form, body.rev-old .pp-pane .btn-primary { opacity: .55; p
 .assy-st span { color: var(--grey); font-size: 11px; }
 .assy-bar-wrap { position: relative; width: 100%; height: 110px; border-bottom: 1px solid var(--grey-border); background: var(--blue-soft); border-radius: 6px 6px 0 0; }
 .assy-bar { position: absolute; bottom: 0; left: 25%; width: 50%; background: var(--brand); border-radius: 4px 4px 0 0; }
-.assy-takt { position: absolute; left: 0; right: 0; border-top: 2px dashed #b91c1c; }
+.assy-takt { position: absolute; left: 0; right: 0; border-top: 2px dashed #374151; }
 #assyJointForm input, #assyJointForm select { padding: 3px 5px; font-size: 13px; }
 @media (max-width: 640px) { .pp-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* stage 76: crack check per feature, red / amber / green */
 .crack-check { margin: 0.6rem 0; }
-.rag-red { color: #b91c1c; }
+.rag-red { color: #374151; font-weight: 700; }
 .rag-amber { color: #b45309; }
 .rag-green { color: #15803d; }
 

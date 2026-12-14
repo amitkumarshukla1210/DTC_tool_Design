@@ -38,6 +38,9 @@ window.OutputPacks = (function () {
     return out || '<span class="note">…</span>';
   }
 
+  // one word per pack status, used by the table column filter (Progress column)
+  const STATUS_WORD = { done: "Done", running: "Running", queued: "Waiting", failed: "Failed", stopped: "Stopped" };
+
   function progress(p) {
     const pct = Math.round(p.progress || 0);
     const run = p.status === "running" || p.status === "queued";
@@ -48,13 +51,13 @@ window.OutputPacks = (function () {
 
   function rows(pid, packs, cols, opts = {}) {
     return packs.map((p, i) => `<tr${i && !opts.all ? ' class="muted"' : ""}>
-        ${opts.partCell ? `<td>${i ? "" : opts.partCell}</td>` : ""}
-        <td><b>${esc(p.rev)}</b><div class="note">${esc(when(p.created_at))}<br/>${esc(p.created_by)}${p.auto ? " · auto" : ""}</div>
+        ${opts.partCell ? `<td data-tf-value="${esc(opts.partCode || "")}">${i ? "" : opts.partCell}</td>` : ""}
+        <td data-tf-value="${esc(p.rev)}"><b>${esc(p.rev)}</b><div class="note">${esc(when(p.created_at))}<br/>${esc(p.created_by)}${p.auto ? " · auto" : ""}</div>
           ${p.changed && p.changed !== "first pack" ? `<div class="note" title="What changed">${esc(p.changed)}</div>` : ""}</td>
         <td>${esc(p.design_stage || "")}</td>
-        <td class="pk-prog">${progress(p)}${p.status === "running" || p.status === "queued" ? ` <button type="button" class="btn btn-outline small pk-stop" data-part="${pid}" data-pack="${p.id}">Stop</button>` : ""}${p.status === "queued" && p.place > 1 ? ` <button type="button" class="btn btn-outline small pk-next" data-part="${pid}" data-pack="${p.id}" title="Run this pack right after the one being made now">Make this pack next</button>` : ""}</td>
+        <td class="pk-prog" data-tf-value="${esc(STATUS_WORD[p.status] || p.status || "")}">${progress(p)}${p.status === "running" || p.status === "queued" ? ` <button type="button" class="btn btn-outline small pk-stop" data-part="${pid}" data-pack="${p.id}">Stop</button>` : ""}${p.status === "queued" && p.place > 1 ? ` <button type="button" class="btn btn-outline small pk-next" data-part="${pid}" data-pack="${p.id}" title="Run this pack right after the one being made now">Make this pack next</button>` : ""}</td>
         ${cols.map((c) => `<td>${cell(pid, p, (p.groups || {})[c.key])}</td>`).join("")}
-        <td>${p.zip_file_id ? `<a class="btn ${p.zip_stage === "quick" ? "btn-outline" : "btn-primary"} small" href="/api/parts/${pid}/output-packs/${p.id}/pack.zip" title="${esc(p.zip_name)}">⬇ ZIP</a>
+        <td data-tf-value="${p.zip_file_id ? (p.zip_stage === "quick" ? "ZIP (files only)" : "ZIP ready") : "No ZIP yet"}">${p.zip_file_id ? `<a class="btn ${p.zip_stage === "quick" ? "btn-outline" : "btn-primary"} small" href="/api/parts/${pid}/output-packs/${p.id}/pack.zip" title="${esc(p.zip_name)}">⬇ ZIP</a>
           <div class="note">${kb(p.zip_size || 0)}${p.zip_stage === "quick" ? "<br/>files only: simulation and FEA still running" : ""}</div>` : ""}</td>
       </tr>`).join("");
   }

@@ -34,22 +34,20 @@
   </header>
 
   <main>
-    <section class="bg-grey page-head">
+    <section class="bg-grey page-head compact">
       <div class="container">
-        <div class="section-head">
-          <p class="kicker">Outputs</p>
-          <h2>Output packs</h2>
-          <p>Every output of every part (tool design pack, 2D, 3D, strip layout, simulation, FEA, tool / RM / part cost of all countries,
-            BOM, PO pack) in one ZIP per revision. The app makes them in the background: you may close this page, the progress stays.</p>
-        </div>
-        <form class="card toolbar" id="filters">
-          <label>Project <select name="project_id"><option value="">All projects</option></select></label>
-          <label>Tool type <select name="part_type"><option value="">All</option><option value="plastic">Plastic mould</option>
-            <option value="die_casting">Die casting</option><option value="foundry">Foundry</option><option value="sheet_metal">Press parts (sheet metal)</option>
-            <option value="fin">Fin press die</option><option value="eps">EPS</option><option value="blow">Blow moulding</option><option value="machined">Machined</option></select></label>
-          <label class="grow">Search part <input type="search" name="q" placeholder="code or name" /></label>
-          <label class="note"><input type="checkbox" name="all" /> Show every revision</label>
-          <span class="status" id="status"></span>
+        <!-- one compact bar like the Parts page: the page title and the filters in one line -->
+        <form class="card toolbar filters-2 head-bar" id="filters">
+          <div class="frow">
+            <h1 class="ph-title" title="Every output of every part (tool design pack, 2D, 3D, strip layout, simulation, FEA, tool / RM / part cost of all countries, BOM, PO pack) in one ZIP per revision. The app makes them in the background: you may close this page, the progress stays.">Output packs</h1>
+            <label class="inl">Project <select name="project_id"><option value="">All projects</option></select></label>
+            <label class="inl">Tool type <select name="part_type"><option value="">All</option><option value="plastic">Plastic mould</option>
+              <option value="die_casting">Die casting</option><option value="foundry">Foundry</option><option value="sheet_metal">Press parts (sheet metal)</option>
+              <option value="fin">Fin press die</option><option value="eps">EPS</option><option value="blow">Blow moulding</option><option value="machined">Machined</option></select></label>
+            <label class="inl grow">Search part <input type="search" name="q" placeholder="code or name" /></label>
+            <label class="check"><input type="checkbox" name="all" /> Show every revision</label>
+            <span class="status" id="status"></span>
+          </div>
         </form>
       </div>
     </section>
@@ -66,5 +64,6 @@
   <script src="/static/output-packs.js"></script>
   <script src="/static/auth.js"></script>
   <script src="/static/select-search.js"></script>
+  <script src="/static/table-filter.js"></script>
 </body>
 </html>

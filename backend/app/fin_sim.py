@@ -350,7 +350,7 @@ def report_pdf(des: dict, ck: list[dict], fe: dict | None, pics: list, title: st
     bad = [c for c in ck if not c["ok"]] + ([{"name": "Collar forming FEA"}] if fe and not fe["ok"] else [])
     story = [drawing_style.pdf_header(st, "FIN SIMULATION", title), Spacer(1, 2 * mm), _example_banner(ss, "Material data and limits are EXAMPLE rules."),
              Paragraph("Result: " + ("<font color='#15803d'><b>no correction required</b></font>" if not bad else
-                                     "<font color='#b91c1c'><b>check: " + ", ".join(c["name"] for c in bad) + "</b></font>"), cell),
+                                     "<font color='#374151'><b>check: " + ", ".join(c["name"] for c in bad) + "</b></font>"), cell),
              Paragraph("Collar forming and press checks", h2),
              _table([["Check", "Value", "Limit", "Unit", "Result", "Formula"]] +
                     [[P(c["name"]), f"{c['value']:g}", P(c["limit"]), c["unit"], "OK" if c["ok"] else "FAIL", P(c["formula"] + (f" · {c['note']}" if c["note"] else ""))]

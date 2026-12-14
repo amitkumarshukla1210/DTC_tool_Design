@@ -294,7 +294,7 @@ def pack_pdf(fp: dict, sl: dict, res: dict, part: dict, rev: str) -> bytes:
                 ["Pilots", f"{int(v['pilots'])} × Ø{v['pilot_dia_mm']:.1f}"], ["Material utilisation (%)", f"{v['utilisation_pct']:.1f}"],
                 ["Other feed direction utilisation (%)", f"{sl['other']['values']['utilisation_pct']:.1f}"]], theme, [80 * mm, 60 * mm])]
     for p in sl["problems"]:
-        story.append(Paragraph(f"<font color='#b91c1c'>■</font> {p}", ss["Normal"]))
+        story.append(Paragraph(f"<font color='#374151'>■</font> {p}", ss["Normal"]))
     story += [PageBreak(), Paragraph("3 · Stages (simplified sketches)", h2)]
     ew, eh = 85 * mm, 55 * mm
     sketches, pierced = [], False
