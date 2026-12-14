@@ -104,12 +104,16 @@ def machine_need(parts: dict) -> dict:
         if not pc or p["is_assembly"]:
             continue
         tr = pc["trace"]
+        # a part cost without a parts-per-hour figure (fin press parts are costed per fin and per kg) gives no machine
+        # hours: leave it out of the machine need instead of failing the whole project dashboard (error 500)
+        pph = ((tr.get("nodes") or {}).get("calc:parts_per_h") or {}).get("value")
+        if not pph or not tr.get("machine"):
+            continue
         part_type = tr["part_type"]
         params = master_data.parameters(part_type)
         vol, _ = register._annual_volume(register.part_detail(p["id"], with_rm=False))
         vol = vol or params.get("annual_volume")            # as the tool and part cost do: the master-data default
-        pph = tr["nodes"]["calc:parts_per_h"]["value"]
-        if not vol or not pph:
+        if not vol:
             continue
         oee = (params.get("oee_pct") or 100) / 100
         hours[tr["machine"]] += vol / pph / oee

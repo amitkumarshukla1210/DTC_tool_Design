@@ -93,3 +93,25 @@ def test_setup_checks():
     s["capex_milestones"][0]["pct"] = 50
     r = client.put("/api/register-setup", json=s)
     assert r.status_code == 400 and "100 %" in r.text
+
+
+def test_project_with_a_fin_part_opens_the_leader_view():
+    """A fin press part's cost has no parts-per-hour figure: the project dashboard (leader view) used to fail with error 500."""
+    from tests.test_fin_part import fin_part_id
+    fid, proj = fin_part_id("FIN-L")
+    assert client.post(f"/api/parts/{fid}/piece-cost", json={}).json()["stored"]
+    assert "calc:parts_per_h" not in client.get(f"/api/parts/{fid}/piece-cost/trace").json()["nodes"]
+    p = client.get(f"/api/projects/{proj}").json()
+    pid = costed(p, code="LP-FIN")                                   # a moulded part in the same project still counts
+    r = client.get(f"/api/projects/{proj}/leader")
+    assert r.status_code == 200, r.text
+    rows = r.json()["machines"]["rows"]
+    assert len(rows) == 1 and rows[0]["hours_needed"] > 0
+    assert client.get(f"/api/projects/{proj}/leader.xlsx").status_code == 200
+    assert client.get(f"/api/projects/{proj}/leader.pdf").status_code == 200
+
+
+def test_machine_need_skips_a_cost_without_parts_per_hour():
+    parts = {1: {"id": 1, "is_assembly": False, "piece": {"trace": {"part_type": "fin", "machine": "YKC-48SH-125", "nodes": {}},
+                                                          "country": "IN", "as_of": "2026-12"}}}
+    assert leader.machine_need(parts) == {"rows": [], "capex_inr": None, "is_example": False}
