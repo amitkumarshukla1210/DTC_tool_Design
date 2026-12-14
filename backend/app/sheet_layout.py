@@ -148,9 +148,13 @@ def strip_variant(fp: dict, feed_len: float, across: float, ops: int, t: float, 
     return {"feed": "along the blank length" if feed_len == fp["length_mm"] else "along the blank width", "values": env, "steps": steps}
 
 
-def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None, codes: list | None = None) -> dict:
+def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None, codes: list | None = None,
+                 mode: str = "progressive") -> dict:
     """Both feed directions, the better one first. With the operation codes the station count is the designed one
-    (stage 75: station_plan - pierce + pilot holes, notch, one forming station per bend group, cut-off)."""
+    (stage 75: station_plan - pierce + pilot holes, notch, one forming station per bend group, cut-off).
+    mode = the part's tool type: the strip width limit is a problem only for a progressive die; a part on stage dies
+    (multi_stage) is blanked first, so a wide progressive strip is only a note (it said "use multi-stage" to a
+    multi-stage part before)."""
     plan = None
     if codes is not None:
         from . import station_plan
@@ -160,11 +164,17 @@ def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None, co
     b = strip_variant(fp, fp["width_mm"], fp["length_mm"], ops, t, {}, net_area)
     best, other = sorted((a, b), key=lambda v: -v["values"]["utilisation_pct"])
     mx = master_data.parameters("sheet_metal").get("strip_max_width_mm")
-    problems = []
+    problems, notes = [], []
     if mx and best["values"]["strip_width_mm"] > mx:
-        problems.append(f"Strip width {best['values']['strip_width_mm']:.0f} mm is above the limit of {mx:g} mm "
-                        "(Parameters → strip_max_width_mm): use multi-stage or a wider line.")
-    out = {"best": best, "other": other, "problems": problems, "is_example": any(s["is_example"] for s in best["steps"])}
+        if mode == "multi_stage":
+            notes.append(f"A progressive strip would be {best['values']['strip_width_mm']:.0f} mm wide, above the line limit of "
+                         f"{mx:g} mm (Parameters → strip_max_width_mm). This part runs on stage dies (blank first), so the limit "
+                         "does not stop it.")
+        else:
+            problems.append(f"Strip width {best['values']['strip_width_mm']:.0f} mm is above the limit of {mx:g} mm "
+                            "(Parameters → strip_max_width_mm): use stage dies (multi-stage) or a wider line.")
+    out = {"best": best, "other": other, "problems": problems, "notes": notes,
+           "is_example": any(s["is_example"] for s in best["steps"])}
     if plan is not None:
         from . import station_plan
         out |= {"designed_operations": ops, "station_names": [s["name"] for s in plan["stations"]], "bend_groups": plan["groups"],
@@ -295,6 +305,8 @@ def pack_pdf(fp: dict, sl: dict, res: dict, part: dict, rev: str) -> bytes:
                 ["Other feed direction utilisation (%)", f"{sl['other']['values']['utilisation_pct']:.1f}"]], theme, [80 * mm, 60 * mm])]
     for p in sl["problems"]:
         story.append(Paragraph(f"<font color='#374151'>■</font> {p}", ss["Normal"]))
+    for p in sl.get("notes") or []:
+        story.append(Paragraph(p, ss["Normal"]))
     story += [PageBreak(), Paragraph("3 · Stages (simplified sketches)", h2)]
     ew, eh = 85 * mm, 55 * mm
     sketches, pierced = [], False

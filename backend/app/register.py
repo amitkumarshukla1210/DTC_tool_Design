@@ -1882,7 +1882,7 @@ def _layout(part_id: int):
     t = res["features"]["t"]
     fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, t)
     sl = sheet_layout.strip_layout(fp, t, len(res["operations"]), float(rev["geometry"].get("volume_mm3") or 0) / t or None,
-                                   [o["code"] for o in res["operations"]])
+                                   [o["code"] for o in res["operations"]], res["mode"])
     return d, rev, fp, sl, res
 
 
@@ -3957,7 +3957,7 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
         fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])
         sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]),
                                        float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None,
-                                       [o["code"] for o in res["operations"]])
+                                       [o["code"] for o in res["operations"]], res["mode"])
         plan = {p["key"]: p for p in die_cost.plan(res, {"strip": sl})}
         fp_prog = sheet_layout.turned(fp) if sl["best"]["feed"] == "along the blank width" else fp   # progressive: as the strip feeds
         out = []

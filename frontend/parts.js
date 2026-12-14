@@ -1533,6 +1533,7 @@ function layoutBlock(p) {
       <tr><td>Stations · pilots</td><td class="calc num">${fmt(v.stations)} · ${fmt(v.pilots)} × Ø${fmt(v.pilot_dia_mm, 1)}</td></tr>
       <tr class="total"><td>Material utilisation: part net area ÷ strip area of this drawn strip (other feed direction ${fmt(o.utilisation_pct, 1)} %)</td><td class="calc num">${fmt(v.utilisation_pct, 1)} %</td></tr></tbody></table></div>
     ${l.strip.problems.map((x) => `<p class="note"><b>${esc(x)}</b></p>`).join("")}
+    ${(l.strip.notes || []).map((x) => `<p class="note">${esc(x)}</p>`).join("")}
     ${stripRowsHtml(l.strip_rows, "Material per part – the same rule as the RM cost")}
     <p class="downloads"><a class="btn btn-primary small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/strip.stl`)}&type=stl&name=${encodeURIComponent(`${p.part_code} strip layout (3D)`)}">🧊 View strip 3D</a>
       <a class="btn btn-outline small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${p.id}/sheet-layout/strip.dxf`)}&type=dxf&name=${encodeURIComponent(`${p.part_code} strip layout (2D)`)}">View strip 2D</a>
