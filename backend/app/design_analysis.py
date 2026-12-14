@@ -337,16 +337,26 @@ def _steps_group(key, title, note, steps, sheet):
 # Stage 77n: the design analysis is kept. Before, every opening of the tab read the 3D model again and went over every face
 # (about 8 s for a sheet part with many slots, longer while an output pack runs) inside the app, where OpenCascade holds
 # Python's lock: the tab stayed on "Reading the 3D model…" and other pages waited too. Now the result is kept (in memory and
-# on disk) until the part's own data, the master data or the software changes, and a result not kept yet is worked out in
-# its own process while the tab shows "Working…".
+# on disk) until the part's own data or the master data changes (stage 77p: a software update keeps it, see
+# ANALYSIS_FORMAT), and a result not kept yet is worked out in its own process while the tab shows "Working…".
 _KEPT: dict = {}
 _KEPT_LOCK = threading.RLock()                # now() looks at the kept result while it holds it
 _STAMPS: dict = {}
 _BUILDS: dict = {}
 
 
+# Stage 77p: a kept analysis stays valid over a software update. Raise ANALYSIS_FORMAT only when an update changes
+# what the analysis works out or how it is kept, so every part is worked out again once after that update.
+ANALYSIS_FORMAT = 1
+
+# Tables of the master data database that no design rule reads: the rate library (money is the tool cost tab, not the
+# design; an update adds the new month's rates) and the app's own settings.
+_NOT_DESIGN = {"rates", "settings"}
+
+
 def _content(path) -> str:
-    """What a master data file holds (hashed once per file time and size)."""
+    """What a master data file holds (worked out once per file time and size). Stage 77p: the data itself, not the file's
+    bytes: an update merges the master data and writes both files again, so their bytes change although no row did."""
     try:
         st = Path(path).stat()
     except OSError:
@@ -354,13 +364,42 @@ def _content(path) -> str:
     k = (str(path), st.st_size, st.st_mtime_ns)
     if k not in _STAMPS:
         _STAMPS.clear() if len(_STAMPS) > 32 else None
-        _STAMPS[k] = hashlib.sha1(Path(path).read_bytes()).hexdigest()[:16]
+        try:
+            _STAMPS[k] = _rows_hash(Path(path))
+        except Exception:  # noqa: BLE001 - an unreadable file: its bytes (never stops the tab)
+            _STAMPS[k] = "b" + hashlib.sha1(Path(path).read_bytes()).hexdigest()[:16]
     return _STAMPS[k]
+
+
+def _rows_hash(path: Path) -> str:
+    """Hash of the rows a master data file holds, in a fixed order (row order, file layout and dates of the file left out)."""
+    import json
+    import sqlite3
+    from contextlib import closing
+    h = hashlib.sha1()
+    if path.suffix.lower() == ".sqlite":
+        with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as con:
+            names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
+            for t in names:
+                if t in _NOT_DESIGN or t.startswith("sqlite_"):
+                    continue
+                cur = con.execute(f'SELECT * FROM "{t}"')
+                names_in = [d[0] for d in cur.description]
+                cols = sorted(names_in)
+                at = [names_in.index(c) for c in cols]                  # the same columns in a fixed order
+                rows = sorted(json.dumps([r[i] for i in at], default=str) for r in cur.fetchall())
+                h.update(json.dumps([t, cols, rows]).encode())
+    else:
+        tables = master_data._read_workbook(path)
+        h.update(json.dumps({s: sorted(json.dumps(r, sort_keys=True, default=str) for r in rows)
+                             for s, rows in sorted(tables.items())}, sort_keys=True).encode())
+    return h.hexdigest()[:16]
 
 
 def key(part_id: int) -> tuple:
     from . import costing_db
-    return (part_id, register._design_fingerprint(part_id, files=False), _content(master_data.path()), _content(costing_db.path()))
+    return (ANALYSIS_FORMAT, part_id, register._design_fingerprint(part_id, files=False), _content(master_data.path()),
+            _content(costing_db.path()))
 
 
 def kept(part_id: int) -> dict | None:
@@ -370,7 +409,7 @@ def kept(part_id: int) -> dict | None:
     with _KEPT_LOCK:
         if k in _KEPT:
             return copy.deepcopy(_KEPT[k])
-    got = saved_files.disk_get("design_analysis", k)
+    got = saved_files.disk_get("design_analysis", k, over_updates=True)
     if isinstance(got, dict):
         with _KEPT_LOCK:
             _KEPT[k] = got
@@ -390,7 +429,7 @@ def run(part_id: int) -> dict:
         if len(_KEPT) > 64:
             _KEPT.clear()
         _KEPT[k] = out
-    saved_files.disk_put("design_analysis", k, out)
+    saved_files.disk_put("design_analysis", k, out, over_updates=True)
     return copy.deepcopy(out)
 
 
