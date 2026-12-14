@@ -1,0 +1,329 @@
+"""Flow check: every step of the tool design flow chart, in order, for every sample part, ending with the Tool / Mould pack.
+
+    python scripts/flow_check.py --out results.json            # all cases
+    python scripts/flow_check.py --only sheet --out r.json     # cases whose name contains 'sheet'
+    python scripts/flow_check.py --no-pack --out r.json        # skip the output pack (quick)
+
+Flow (one line per step, as on the flow chart):
+    1 Design analysis   2 Strip layout   3 Gross weight   4 Simulation 1 (part)   5 Tool design
+    6 Simulation 2 (mould / die)   7 Process parameters   8 FEA (with the Fix loop)   9 Tool BOM   10 Tool cost
+    11 Output (Tool / Mould pack)
+
+Every line gets a verdict: Pass, Watch (works, with a warning to read), Fail (blocks the flow), N/A (not for this
+part type) or Not built (a planned stage). A failed FEA is corrected the way a user would do it on the FEA page
+(Correct the tool design -> Rev n+1, run again) until it passes or no correction is offered.
+
+Runs on temporary copies of the master data and an empty project database (your data is never touched). The results
+are written as JSON to --out (keep reports out of the repository).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import audit_e2e as A          # noqa: E402  (same sample cases and file checks as the audit)
+
+STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Tool design", "Simulation 2 (mould / die)",
+         "Process parameters", "FEA", "Tool BOM", "Tool cost", "Output (Tool / Mould pack)"]
+FLOW_CASES = ["plastic_low", "plastic_large", "insert_moulding", "diecast_low", "foundry", "eps", "blow",
+              "sheet_multistage", "sheet_progressive_high", "sheet_drawn_large", "sheet_channel_large", "forging_hot_flange"]
+FEA_TYPES = ("plastic", "die_casting", "sheet_metal", "forging")     # tool types the FEA checks
+MAX_FIX = 4                                                          # FEA corrections tried before the line is a Fail
+
+
+class Flow:
+    def __init__(self, client):
+        self.c = client
+
+    def get(self, url, **kw):
+        r = self.c.get(url, **kw)
+        return r.status_code, (r.json() if "json" in (r.headers.get("content-type") or "") else r)
+
+    def post(self, url, body=None):
+        r = self.c.post(url, json=body or {})
+        return r.status_code, (r.json() if "json" in (r.headers.get("content-type") or "") else r)
+
+
+def _v(verdict, detail="", **numbers):
+    return {"verdict": verdict, "detail": detail, **({"numbers": numbers} if numbers else {})}
+
+
+def _detail(body) -> str:
+    return str(body.get("detail") if isinstance(body, dict) else getattr(body, "text", body))[:300]
+
+
+def register(f: Flow, name: str) -> tuple[int, str]:
+    case = next(x for x in A.CASES if x[0] == name)
+    _, file, mat, proc, vol, pt = case
+    code = name.upper().replace("_", "-")[:14] + "-1"
+    _, proj = f.post("/api/projects", {"code": name.upper().replace("_", "-")[:18], "name": f"Flow {name}"})
+    with open(A.SAMPLES / file, "rb") as fh:
+        m = f.c.post("/api/import/step", files={"file": (file, fh)}).json()
+    key = next((k for k, v in m["defs"].items() if not v["is_assembly"] and (v.get("suggestion") or {}).get("process") == proc), m["root"])
+    f.post(f"/api/import/{m['token']}/commit", {"project_id": proj["id"], "items": {key: {"material": mat, "process": proc, "part_code": code}}})
+    pid = next(x["id"] for x in f.c.get("/api/parts", params={"q": code, "limit": 50}).json()["rows"] if x["part_code"] == code)
+    if vol:
+        f.c.put(f"/api/parts/{pid}", json={"annual_volume": vol})
+    return pid, pt
+
+
+def design_analysis(f, P, pt):
+    st, d = f.get(f"{P}/design-analysis")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    rows = [r for s in d["sections"] for r in (s.get("rows") or [])]
+    bad = [r["name"] for r in rows if r.get("status") == "bad"]
+    warn = [r["name"] for r in rows if r.get("status") == "warn"]
+    st2, pdf = f.get(f"{P}/design-analysis.pdf")
+    if st2 != 200 or A._check_file("pdf", pdf.content):
+        return _v("Fail", "design analysis PDF does not open")
+    if bad:
+        return _v("Watch", "not OK: " + ", ".join(bad) + "  (Simulation 1 decides; fix = part 3D, stage 79)", rows=len(rows))
+    return _v("Watch" if warn else "Pass", ("watch: " + ", ".join(warn)) if warn else f"{len(rows)} checks OK", rows=len(rows))
+
+
+def strip_layout(f, P, pt):
+    if pt != "sheet_metal":
+        return _v("N/A", "strip layout is for sheet metal")
+    st, d = f.get(f"{P}/sheet-layout")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    probs = (d.get("strip") or {}).get("problems") or []
+    for k, kind in (("strip.dxf", "dxf"), ("blank.dxf", "dxf"), ("tool-pack.pdf", "pdf")):
+        s2, b = f.get(f"{P}/sheet-layout/{k}")
+        if s2 != 200 or A._check_file(kind, b.content):
+            return _v("Fail", f"{k} does not open")
+    fp = d["flat_pattern"]
+    num = dict(blank_l=fp["length_mm"], blank_w=fp["width_mm"])
+    return _v("Watch", "; ".join(probs), **num) if probs else _v("Pass", f"blank {fp['length_mm']:.1f} × {fp['width_mm']:.1f} mm", **num)
+
+
+def gross_weight(f, P, pt):
+    st, d = f.post(f"{P}/rm-cost")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    part = f.get(P)[1]
+    rm = part.get("rm_cost_inr")
+    if not rm or rm <= 0:
+        return _v("Fail", f"RM cost {rm!r}")
+    st, tr = f.get(f"{P}/rm-cost/trace")
+    nd = (tr.get("nodes") or {}) if st == 200 else {}
+    gross = next((n["value"] for k, n in nd.items() if "gross" in k and isinstance(n.get("value"), (int, float))), None)
+    return _v("Pass", f"RM ₹{rm:,.2f}" + (f", gross {gross:g}" if gross else ""), rm_inr=rm, gross=gross)
+
+
+def simulation_1(f, P, pt):
+    if pt == "sheet_metal":
+        st, d = f.get(f"{P}/crack-check")
+        if st != 200:
+            return _v("Fail", _detail(d))
+        s2, pdf = f.get(f"{P}/forming-simulation.pdf")
+        if s2 != 200 or A._check_file("pdf", pdf.content):
+            return _v("Fail", "forming simulation PDF does not open")
+        c = d.get("counts") or {}
+        if c.get("red"):
+            return _v("Fail", f"crack check: {c.get('red')} red (fix = part 3D / radius, stage 79)", **c)
+        return _v("Watch" if c.get("amber") else "Pass", f"crack check: {c}", **c)
+    if pt == "forging":
+        st, d = f.get(f"{P}/forging/fill")
+        if st != 200:
+            return _v("Fail", _detail(d))
+        fill = d.get("fill_pct")
+        return _v("Pass" if fill and fill >= 99 else "Watch", f"fill {fill}%", fill_pct=fill)
+    st, d = f.get(f"{P}/simulation")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    s2, pdf = f.get(f"{P}/simulation/report.pdf")
+    if s2 != 200 or A._check_file("pdf", pdf.content):
+        return _v("Fail", "simulation report PDF does not open")
+    corr = d.get("corrections") or []
+    return _v("Watch" if corr else "Pass", "; ".join(corr)[:300] if corr else "no correction needed",
+              corrections=len(corr))
+
+
+def tool_design(f, P, pt):
+    st, d = f.get(f"{P}/tool-design")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    n = len(d["tools"])
+    s2, z = f.get(f"{P}/tool-design.zip")
+    if s2 != 200 or A._check_file("zip", z.content):
+        return _v("Fail", "tool design ZIP does not open")
+    fails = [f"{t['name']}: {c.get('check') or c.get('name')}" for t in d["tools"] for c in (t.get("checks") or [])
+             if c.get("passed") is False or c.get("ok") is False]
+    st, mc = f.get(f"{P}/machine-check")
+    rec = ((mc.get("recommended") or {}).get("nearest") or {}) if st == 200 else {}
+    note = f"{n} tool(s), {sum(len(t.get('components') or []) for t in d['tools'])} parts"
+    if rec:
+        note += f"; machine {rec.get('name') or rec.get('machine_id') or ''}"
+    return _v("Fail", "; ".join(fails)) if fails else _v("Pass", note, tools=n)
+
+
+def simulation_2(f, P, pt):
+    if pt not in A.MOULD_TYPES:
+        return _v("N/A", "mould simulation is for moulds and dies that are filled")
+    if pt in ("plastic", "die_casting"):
+        st, j = f.post(f"{P}/flow-simulation", {"gate_from": "design", "video": False})
+        if st != 200:
+            return _v("Fail", _detail(j))
+        from backend.app import sim_jobs
+        j = sim_jobs.wait(j["id"], 1200) or {}
+        if j.get("status") != "done":
+            return _v("Fail", f"flow simulation {j.get('status')}: {j.get('error', '')}"[:300])
+        return _v("Watch", "flow simulation on the mould gates runs; defect verdict (blow hole, porosity) per mould is stage 80")
+    return _v("Not built", "simulation of this mould type with its design: stage 80")
+
+
+def process_parameters(f, P, pt):
+    st, d = f.get(f"{P}/process-parameters")
+    if st == 400 and pt not in A.TOOL_TYPES:
+        return _v("N/A", _detail(d))
+    if st != 200:
+        return _v("Fail", _detail(d))
+    for k in ("xlsx", "pdf"):
+        s2, b = f.get(f"{P}/process-parameters.{k}")
+        if s2 != 200 or A._check_file(k, b.content):
+            return _v("Fail", f"process parameters {k} does not open")
+    risks = d.get("risks") or []
+    return _v("Watch" if risks else "Pass", "; ".join(risks)[:300] if risks else f"{len(d['parameters'])} parameters",
+              parameters=len(d["parameters"]))
+
+
+def fea(f, P, pt, pid):
+    if pt not in FEA_TYPES:
+        return _v("N/A", "no FEA for this tool type")
+    from backend.app import sim_jobs
+    revs = []
+    for attempt in range(MAX_FIX + 1):
+        st, j = f.post(f"{P}/fea")
+        if st != 200:
+            return _v("Fail", _detail(j))
+        j = sim_jobs.wait(j["id"], 1800) or {}
+        if j.get("status") != "done":
+            return _v("Fail", f"FEA job {j.get('status')}: {j.get('error', '')}"[:300], revisions=revs)
+        st, s = f.get(f"{P}/fea")
+        runs = [(t["name"], p["name"], p["run"]) for t in s["tools"] for p in t["parts"] if p.get("run")]
+        bad = [(tn, pn, r) for tn, pn, r in runs if r.get("failed") or not r.get("ok")]
+        worst = max((r.get("max_deflection_mm") or 0 for *_, r in runs), default=0)
+        revs.append({"design_rev": s["design_rev"], "checked": len(runs), "over": len(bad), "max_defl_mm": worst})
+        if not bad:
+            return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d}"
+                      + (f" after {attempt} correction(s)" if attempt else ""), revisions=revs)
+        if not s.get("fix_offered"):
+            names = ", ".join(f"{tn} / {pn}" for tn, pn, _ in bad)
+            return _v("Fail", f"over the limit, no correction offered: {names}", revisions=revs)
+        st, prop = f.get(f"{P}/fea/fix")
+        keys = [d["key"] for d in prop.get("dies", [])] if st == 200 else []
+        st, done = f.post(f"{P}/fea/fix", {"dies": keys, "note": f"flow check correction {attempt + 1}"})
+        if st != 200:
+            return _v("Fail", "correction could not be applied: " + _detail(done), revisions=revs)
+    return _v("Fail", f"still over the limit after {MAX_FIX} corrections", revisions=revs)
+
+
+def tool_bom(f, P, pt):
+    st, d = f.get(f"{P}/tool-bom")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    st, tr = f.get(f"{P}/tool-cost/trace")
+    if d.get("tool_total") is None or st != 200:
+        return _v("Fail", "no tool cost behind the Tool BOM")
+    if abs(d["tool_total"] - tr["value"]) > 1e-6 * max(1, tr["value"]):
+        return _v("Fail", f"Tool BOM {d['tool_total']:.2f} ≠ tool cost {tr['value']:.2f}")
+    extra = [x["name"] for x in d["cost"] if "Parallel" in str(x.get("name")) or "extra thickness" in str(x.get("name"))]
+    return _v("Pass", f"{len(d['design'])} design parts, {len(d['cost'])} cost lines" + (f"; FEA correction lines: {', '.join(extra)}" if extra else ""),
+              lines=len(d["cost"]))
+
+
+def tool_cost(f, P, pt):
+    part = f.get(P)[1]
+    t = part.get("tool_capex_inr")
+    if not t or t <= 0:
+        return _v("Fail", f"tool cost {t!r}")
+    for k in ("xlsx", "pdf"):
+        s2, b = f.get(f"{P}/tool-cost/export.{k}")
+        if s2 != 200 or A._check_file(k, b.content):
+            return _v("Fail", f"tool cost {k} does not open")
+    return _v("Pass", f"tool ₹{t:,.0f}, part ₹{(part.get('piece_cost_inr') or 0):,.2f}", tool_inr=t, piece_inr=part.get("piece_cost_inr"))
+
+
+def output_pack(f, P, pt, pid):
+    from backend.app import output_pack as op
+    st, p = f.post(f"{P}/output-packs", {"force": True})
+    if st != 200:
+        return _v("Fail", _detail(p))
+    p = op.wait(pid, p["id"], 5400)
+    items = p.get("items") or []
+    bad = [f"{x['label']}: {x.get('reason') or x.get('status')}" for x in items if x.get("status") not in ("done", "n/a")]
+    na = [x["label"] for x in items if x.get("status") == "n/a"]
+    if p.get("status") != "done" or bad:
+        return _v("Fail", f"pack {p.get('status')}: " + "; ".join(bad)[:600], items=len(items))
+    s2, z = f.get(f"{P}/output-packs/{p['id']}/pack.zip")
+    if s2 != 200 or A._check_file("zip", z.content):
+        return _v("Fail", "pack ZIP does not open")
+    return _v("Pass", f"{p.get('zip_name')}: {len(items) - len(na)} items OK" + (f", {len(na)} not applicable" if na else ""),
+              items=len(items), size_kb=round(len(z.content) / 1024))
+
+
+def run_case(f: Flow, name: str, pack: bool) -> dict:
+    t0 = time.time()
+    pid, pt = register(f, name)
+    P = f"/api/parts/{pid}"
+    steps = [("Design analysis", lambda: design_analysis(f, P, pt)), ("Strip layout", lambda: strip_layout(f, P, pt)),
+             ("Gross weight", lambda: gross_weight(f, P, pt)), ("Simulation 1 (part)", lambda: simulation_1(f, P, pt)),
+             ("Tool design", lambda: tool_design(f, P, pt)), ("Simulation 2 (mould / die)", lambda: simulation_2(f, P, pt)),
+             ("Process parameters", lambda: process_parameters(f, P, pt)), ("FEA", lambda: fea(f, P, pt, pid)),
+             ("Tool BOM", lambda: tool_bom(f, P, pt)), ("Tool cost", lambda: tool_cost(f, P, pt)),
+             ("Output (Tool / Mould pack)", (lambda: output_pack(f, P, pt, pid)) if pack else (lambda: _v("N/A", "skipped (--no-pack)")))]
+    out = {"case": name, "part_type": pt, "part_id": pid, "steps": []}
+    for label, fn in steps:
+        s0 = time.time()
+        try:
+            v = fn()
+        except Exception:                                   # noqa: BLE001
+            v = _v("Fail", "error: " + traceback.format_exc().strip().splitlines()[-1][:300])
+        v |= {"step": label, "s": round(time.time() - s0, 1)}
+        out["steps"].append(v)
+        print(f"  {name:24s} {label:28s} {v['verdict']:9s} {v['detail'][:110]}", flush=True)
+    out["ok"] = not any(s["verdict"] == "Fail" for s in out["steps"])
+    out["s"] = round(time.time() - t0, 1)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--only", default="")
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--no-pack", action="store_true")
+    args = ap.parse_args()
+    tmp = Path(tempfile.mkdtemp(prefix="dtc_flow_"))
+    A._env(tmp)
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+    f = Flow(TestClient(app))
+    res = []
+    for name in FLOW_CASES:
+        if args.only and args.only not in name:
+            continue
+        print(f"== {name}", flush=True)
+        try:
+            res.append(run_case(f, name, not args.no_pack))
+        except Exception:                                   # noqa: BLE001
+            res.append({"case": name, "ok": False, "error": traceback.format_exc()[-800:], "steps": []})
+        Path(args.out).write_text(json.dumps(res, indent=1, default=str))
+    ok = sum(r["ok"] for r in res)
+    print(f"FLOW CHECK: {ok}/{len(res)} cases without a Fail")
+    return 0 if ok == len(res) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
