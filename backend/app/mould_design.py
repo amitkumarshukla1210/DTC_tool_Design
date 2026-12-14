@@ -420,6 +420,13 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     des["gates"] = ctx.get("gates") or []
     des["cooling"] = [{k: v for k, v in c.items() if k != "xs"} for c in cooling]
     des["ops"] = sp["ops"]
+    if ejection and tsp:
+        # stage 78c: the room under the support plate between the spacer blocks, for support pillars (FEA correction of
+        # the B plate): mould coordinates; keep_out = (x, y, r) of what passes through the ejector plates
+        des["ejector_box"] = {"L": L, "W": W, "rails_w": rails_w, "x0": -ej_l / 2, "x1": ej_l / 2, "y0": -W / 2 + rails_w,
+                              "y1": W / 2 - rails_w, "z_floor": z_ej, "h": tsp, "tb": tb,
+                              "keep_out": [(x, y, epd / 2 + 1) for x, y in pin_holes_B] + [(x, y, rpd / 2 + 1) for x, y in rp]
+                              + [(0.0, 0.0, 20.0)]}
     # stage 46: how the mould opens and ejects (3D viewer): the fixed half lifts by the opening stroke, then the ejector
     # system and the part move by the ejector stroke
     eject = mould_systems.value(systems, "eject_stroke", None)

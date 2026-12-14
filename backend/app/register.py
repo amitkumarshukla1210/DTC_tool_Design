@@ -701,6 +701,10 @@ def update_part(part_id: int, data: dict, refresh: bool = True) -> dict:
                 and "die_support" not in (data.get("sheet_inputs") or {}):
             # stage 78a: the Sheet-metal tools form does not carry the FEA corrections of the tool design: keep them
             vals["sheet_inputs"] = dict(vals["sheet_inputs"] or {}) | {"die_support": old["sheet_inputs"]["die_support"]}
+        if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("mould_support") \
+                and "mould_support" not in (data.get("tool_inputs") or {}):
+            # stage 78c: the Tool features form does not carry the FEA correction of the B plate: keep it
+            vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"mould_support": old["tool_inputs"]["mould_support"]}
         changes = {k: {"old": old[k], "new": v} for k, v in vals.items() if not _same(old[k], v)}
         if "process" in changes:
             from . import scope
@@ -2134,6 +2138,15 @@ def _tool_inputs(v, where):
             if bom:
                 out["bom"] = bom
             continue
+        if k == "mould_support":                 # stage 78c: FEA correction of the B plate (support pillars), tool design Rev n
+            from . import mould_support
+            try:
+                ms = mould_support.validate(val)
+            except (mould_support.SupportError, TypeError, ValueError) as exc:
+                raise RegisterError(f"{where}: {exc}") from None
+            if ms:
+                out["mould_support"] = ms
+            continue
         if k not in TOOL_INPUTS:
             raise RegisterError(f"{where}: '{k}' is not a tool input ({', '.join(TOOL_INPUTS)}).")
         if k in TOOL_FLAGS:
@@ -2287,7 +2300,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
-        part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
+        mould_support=typed.get("mould_support") or {}, part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
         part_length_mm=across[0], part_width_mm=across[1], part_height_mm=g["bbox_axes_mm"][pull],
         projected_area_cm2=g["projected_area_mm2"][pull] / 100, part_weight_g=t.value("weight"),
         part_volume_cm3=g["volume_cm3"], part_surface_cm2=g["surface_area_mm2"] / 100,
@@ -4055,6 +4068,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                if part_type == "foundry" else mould_design.mould_design(info, shape, tr, part_type, axis))
     except tool_design.DesignError as exc:
         raise RegisterError(str(exc)) from None
+    from . import mould_support                  # stage 78c: support pillars of the FEA correction (tool design Rev n)
+    des = mould_support.apply_design(des, mould_support.current(d.get("tool_inputs")))
     from . import drawing_data
     return d, rev, drawing_data.attach(part_id, [(1, des)])
 

@@ -1818,6 +1818,13 @@ def parts_fea_run(part_id: int):
     av = fea.available()
     if not av["available"]:
         raise HTTPException(400, av["message"])
+    try:                    # flow check: a foundry pattern's tool cost has no machine force - say so before a job fails
+        tr = register.tool_trace(part_id)
+    except (register.RegisterError, register.ToolNotApplicable, ValueError):
+        tr = None
+    if tr is not None and not tr.get("dies") and not float((tr.get("trial") or {}).get("force_t") or 0):
+        raise HTTPException(400, "Strength check not applicable: the tool cost has no clamp / press force for this tool "
+                                 "(e.g. a foundry pattern is rammed with sand, not loaded by a press).")
 
     def work(progress):
         runs = fea.run(part_id, progress)["runs"]
@@ -1829,16 +1836,23 @@ def parts_fea_run(part_id: int):
 def parts_fea_fix(part_id: int):
     """Stage 78a: what the correction of the tool design would change for every bottom shoe over a limit in the latest check
     of the current tool design (parallels, shoe thickness, before / after, why). Nothing is changed."""
-    from . import die_support
-    return _design_error(lambda: die_support.propose(part_id))
+    return _design_error(lambda: _support_module(part_id).propose(part_id))
 
 
 @app.post("/api/parts/{part_id}/fea/fix")
 def parts_fea_fix_apply(part_id: int, data: dict):
     """Stage 78a: store the correction as the next tool design revision (Rev n+1) and work the tool and part cost out again;
     the strength check is then run again on the new design. data = {dies: [die keys] (empty = all proposed), note}."""
-    from . import die_support
-    return _design_error(lambda: die_support.apply(part_id, list(data.get("dies") or []), str(data.get("note") or "")))
+    m = _support_module(part_id)
+    if m.__name__.endswith("mould_support"):
+        return _design_error(lambda: m.apply(part_id, str(data.get("note") or "")))
+    return _design_error(lambda: m.apply(part_id, list(data.get("dies") or []), str(data.get("note") or "")))
+
+
+def _support_module(part_id: int):
+    """Stage 78a: bottom shoe of a sheet-metal die; stage 78c: B plate of a plastic / die-casting mould."""
+    from . import die_support, mould_support, output_pack
+    return mould_support if output_pack.part_type(part_id) in mould_support.TYPES else die_support
 
 
 @app.get("/api/parts/{part_id}/fea/{run_id}.png")

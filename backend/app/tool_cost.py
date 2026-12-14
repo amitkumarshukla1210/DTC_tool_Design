@@ -74,6 +74,7 @@ class ToolInput(mould.MouldInput):
     bom: dict = Field(default_factory=dict)        # your changes per BOM line: {line key: {grade, make, qty, price_each, std_part}}
     learned: dict = Field(default_factory=dict)    # learned from your earlier parts: {element: {grade, make, std_part, note}}
     overrides: dict = Field(default_factory=dict)  # your changes of traced values for this part: {node id: {value | formula}}
+    mould_support: dict = Field(default_factory=dict)  # stage 78c: support pillars under the B plate (FEA correction)
 
 
 def default_country() -> str:
@@ -270,6 +271,15 @@ class _Run:
                         f"{b['series']} {b['size_code']}", b["is_example"],
                         ref=_ref("mould_db", "mould_bases", {"part_type": b["part_type"], "series": b["series"],
                                                              "size_code": b["size_code"]}, field))
+        elif name in ("pil_count", "pil_d_mm", "pil_h_mm"):
+            sup = i.mould_support or {}
+            value = {"pil_count": len(sup.get("pillars") or []), "pil_d_mm": float(sup.get("d_mm") or 0),
+                     "pil_h_mm": float(sup.get("h_mm") or 0)}[name]
+            label, unit = {"pil_count": ("Support pillars under the B plate", "pcs"), "pil_d_mm": ("Support pillar diameter", "mm"),
+                           "pil_h_mm": ("Support pillar length", "mm")}[name]
+            note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c)" if sup.get("pillars")
+                    else "No FEA correction of the B plate (stage 78c)")
+            t.add_input(nid, label, float(value), unit, {"type": "register", "note": note})
         elif name == "part_box_cm3":
             t.compute(nid, "Part bounding box", "part_l * part_w * part_h / 1000", "cm³",
                       names={k: self.var(k) for k in ("part_l", "part_w", "part_h")},

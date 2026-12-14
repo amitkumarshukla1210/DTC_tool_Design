@@ -503,13 +503,21 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     zs = zmax if back_top else zmin
     sup = [i for i, p in nodes.items() if abs(p[2] - zs) < tol]
     long_x = (xmax - xmin) >= (ymax - ymin)
+    pillars = strip[2] if isinstance(strip, tuple) and strip and strip[0] == "pillars" else None
+    if pillars:
+        # stage 78c: the B plate rests on the two spacer-block strips and on its support pillars (plate coordinates)
+        w_ = strip[1]
+        edge = (lambda p: p[1] - ymin <= w_ or ymax - p[1] <= w_) if long_x else (lambda p: p[0] - xmin <= w_ or xmax - p[0] <= w_)
+        on_pil = lambda p: any((p[0] - xmin - px) ** 2 + (p[1] - ymin - py) ** 2 <= (r + tol) ** 2 for px, py, r in pillars)
+        sup = [i for i in sup if edge(nodes[i]) or on_pil(nodes[i])]
+        strip = w_
     bands = tuple(strip) if isinstance(strip, (tuple, list)) else None
     if bands:
         # stage 78a: the bottom shoe rests on its parallels: bands across the shoe (shoe coordinates, along its long side)
         k_ = 1 if long_x else 0
         lo_ = ymin if long_x else xmin
         sup = [i for i in sup if any(a - tol <= nodes[i][k_] - lo_ <= b + tol for a, b in bands)]
-    elif strip:
+    elif strip and not pillars:
         edge = (lambda p: p[1] - ymin <= strip or ymax - p[1] <= strip) if long_x else (lambda p: p[0] - xmin <= strip or xmax - p[0] <= strip)
         sup = [i for i in sup if edge(nodes[i])]
     if len(sup) < 3:
@@ -564,7 +572,8 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     return {"max_deflection_mm": round(defl, 5), "max_von_mises_mpa": round(vm, 2), "limit_deflection_mm": R["fea_max_deflection_mm"],
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
             "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
-            "support": _support_text(strip, back_top), "strip_mm": None if bands else strip,
+            "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
+                        else _support_text(strip, back_top)), "strip_mm": None if bands else strip,
             "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
                                      f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else ""), "is_example": R["is_example"],
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
@@ -757,6 +766,9 @@ def run(part_id: int, progress=None) -> dict:
             strip = None
             if any(c.name.lower().startswith(s) for s in SPANNING):
                 strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
+                if des.get("support_pillars") and c.name.lower().startswith("b plate"):
+                    from . import mould_support                                                  # stage 78c: and on its pillars
+                    strip = mould_support.fea_support(des, strip)
                 if des.get("support_bands") and c.name.lower().startswith("bottom shoe"):
                     strip = tuple(tuple(float(v) for v in b) for b in des["support_bands"])     # stage 78a: on its parallels
             title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
@@ -872,13 +884,14 @@ def summary(part_id: int) -> dict:
             # stage 78a: a run made on an older tool design revision (before a correction) is out of date
             old = bool(run) and int(run.get("design_rev") or 0) != design_rev
             parts.append({"item": c.no, "name": c.name, "run": run, "out_of_date": old})
-            if run and not old and not run.get("failed") and not run.get("ok") and c.name.lower().startswith("bottom shoe") \
-                    and pt == "sheet_metal":
-                fix = True
+            if run and not old and not run.get("failed") and not run.get("ok") and (
+                    (c.name.lower().startswith("bottom shoe") and pt == "sheet_metal")
+                    or (c.name.lower().startswith("b plate") and pt in ("plastic", "die_casting") and des.get("ejector_box"))):
+                fix = True                                       # stage 78a (bottom shoe) / 78c (B plate): a correction is offered
         tools.append({"key": des["key"], "name": des["name"], "parts": parts, "design_rev": int(des.get("design_rev") or 0),
                       "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
-    from . import die_support
-    hist = die_support.current(d.get("sheet_inputs"))["history"]
+    from . import die_support, mould_support
+    hist = die_support.current(d.get("sheet_inputs"))["history"] or mould_support.current(d.get("tool_inputs"))["history"]
     return {"part_id": part_id, "rev": rev["rev"], "design_rev": design_rev, "programs": available(), "tools": tools,
             "last_job": last_job(part_id), "fix_offered": fix, "corrections": hist}
 
