@@ -1825,6 +1825,22 @@ def parts_fea_run(part_id: int):
     return sim_jobs.start(part_id, "fea", work, register.user())
 
 
+@app.get("/api/parts/{part_id}/fea/fix")
+def parts_fea_fix(part_id: int):
+    """Stage 78a: what the correction of the tool design would change for every bottom shoe over a limit in the latest check
+    of the current tool design (parallels, shoe thickness, before / after, why). Nothing is changed."""
+    from . import die_support
+    return _design_error(lambda: die_support.propose(part_id))
+
+
+@app.post("/api/parts/{part_id}/fea/fix")
+def parts_fea_fix_apply(part_id: int, data: dict):
+    """Stage 78a: store the correction as the next tool design revision (Rev n+1) and work the tool and part cost out again;
+    the strength check is then run again on the new design. data = {dies: [die keys] (empty = all proposed), note}."""
+    from . import die_support
+    return _design_error(lambda: die_support.apply(part_id, list(data.get("dies") or []), str(data.get("note") or "")))
+
+
 @app.get("/api/parts/{part_id}/fea/{run_id}.png")
 def parts_fea_png(part_id: int, run_id: int):
     return Response(_fea(lambda m: m.picture(part_id, run_id)), media_type="image/png")

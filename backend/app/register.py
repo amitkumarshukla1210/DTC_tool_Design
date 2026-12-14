@@ -697,6 +697,10 @@ def update_part(part_id: int, data: dict, refresh: bool = True) -> dict:
         old = conn.execute(select(db.parts).where(db.parts.c.id == part_id)).mappings().first()
         if not old:
             raise RegisterError(f"Part {part_id} does not exist.")
+        if "sheet_inputs" in vals and (old["sheet_inputs"] or {}).get("die_support") \
+                and "die_support" not in (data.get("sheet_inputs") or {}):
+            # stage 78a: the Sheet-metal tools form does not carry the FEA corrections of the tool design: keep them
+            vals["sheet_inputs"] = dict(vals["sheet_inputs"] or {}) | {"die_support": old["sheet_inputs"]["die_support"]}
         changes = {k: {"old": old[k], "new": v} for k, v in vals.items() if not _same(old[k], v)}
         if "process" in changes:
             from . import scope
@@ -1588,6 +1592,14 @@ def _sheet_inputs(v, where):
             if n < 0:
                 raise RegisterError(f"{where}: {k} must not be negative.")
             out[k] = n
+    if v.get("die_support") not in (None, "", {}):        # stage 78a: FEA corrections of the bottom shoe (tool design Rev n)
+        from . import die_support
+        try:
+            ds = die_support.validate(v["die_support"])
+        except die_support.SupportError as exc:
+            raise RegisterError(f"{where}: {exc}") from None
+        if ds:
+            out["die_support"] = ds
     return out or None
 
 
@@ -3936,7 +3948,7 @@ def tool_design_now(part_id: int, fresh: bool = False, again: bool = False) -> d
 def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
     """(part, revision, [(stage no, design)]) - every die stage of a sheet-metal part or the mould of a moulded part,
     designed in 3D from the current revision and the stored (else live) tool cost."""
-    from . import die_cost, mould_design, tool_design
+    from . import die_cost, die_support, mould_design, tool_design
     d = part_detail(part_id, with_rm=False)
     tr = tool_trace(part_id)
     if tr.get("dies"):
@@ -4002,6 +4014,11 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                 raise RegisterError(f"{die['name']}: {exc}") from None
             finally:
                 fp = fp_die
+            # stage 78a: the FEA correction stored on the part (tool design Rev n): parallels under the bottom shoe and the
+            # shoe made thicker, so the design, its BOM and the next strength check match
+            sup_all = die_support.current(d.get("sheet_inputs"))
+            des = die_support.apply_design(des, sup_all["dies"].get(die["key"]))
+            des = des | {"design_rev": sup_all["rev"]}         # one tool design revision for all dies of the part
             out.append((k, des | {"part_type": "sheet_metal"}))
         if key and not out:
             raise RegisterError(f"There is no die '{key}' in this tool cost.")

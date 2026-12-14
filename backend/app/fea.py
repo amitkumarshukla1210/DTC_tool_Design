@@ -503,7 +503,13 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     zs = zmax if back_top else zmin
     sup = [i for i, p in nodes.items() if abs(p[2] - zs) < tol]
     long_x = (xmax - xmin) >= (ymax - ymin)
-    if strip:
+    bands = tuple(strip) if isinstance(strip, (tuple, list)) else None
+    if bands:
+        # stage 78a: the bottom shoe rests on its parallels: bands across the shoe (shoe coordinates, along its long side)
+        k_ = 1 if long_x else 0
+        lo_ = ymin if long_x else xmin
+        sup = [i for i in sup if any(a - tol <= nodes[i][k_] - lo_ <= b + tol for a, b in bands)]
+    elif strip:
         edge = (lambda p: p[1] - ymin <= strip or ymax - p[1] <= strip) if long_x else (lambda p: p[0] - xmin <= strip or xmax - p[0] <= strip)
         sup = [i for i in sup if edge(nodes[i])]
     if len(sup) < 3:
@@ -558,10 +564,18 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     return {"max_deflection_mm": round(defl, 5), "max_von_mises_mpa": round(vm, 2), "limit_deflection_mm": R["fea_max_deflection_mm"],
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
             "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
-            "support": "two edge strips" if strip else ("full back face (top)" if back_top else "full back face (bottom)"),
-            "strip_mm": strip, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
+            "support": _support_text(strip, back_top), "strip_mm": None if bands else strip,
+            "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
                                      f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else ""), "is_example": R["is_example"],
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
+
+
+def _support_text(strip, back_top: bool = False) -> str:
+    if isinstance(strip, (tuple, list)) and strip:
+        return f"{len(strip)} parallels under the shoe (tool design correction)"
+    if strip:
+        return "two edge strips"
+    return "full back face (top)" if back_top else "full back face (bottom)"
 
 
 # ---------- a tool design ----------
@@ -743,6 +757,8 @@ def run(part_id: int, progress=None) -> dict:
             strip = None
             if any(c.name.lower().startswith(s) for s in SPANNING):
                 strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
+                if des.get("support_bands") and c.name.lower().startswith("bottom shoe"):
+                    strip = tuple(tuple(float(v) for v in b) for b in des["support_bands"])     # stage 78a: on its parallels
             title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
             shape = note = key = err = None
             try:
@@ -799,13 +815,13 @@ def run(part_id: int, progress=None) -> dict:
                 # stage 77n: stored with its reason; the next parts are still checked (before, the whole check stopped here)
                 errors.append(f"{des['name']}: {c.name}: {exc}")
                 res, png = {"ok": False, "failed": True, "error": str(exc), "force_n": round(force, 1),
-                            "support": "two edge strips" if strip else "full back face", "seconds": round(time.time() - t0, 1)}, None
+                            "support": _support_text(strip), "seconds": round(time.time() - t0, 1)}, None
             done += 1
             if done < todo:
                 nx = jobs[done]
                 say(5 + 90 * done / max(1, todo), f"{nx[0]['name']}: {nx[1].name} - meshing (Gmsh) and solving (CalculiX), "
                                                   f"part {done + 1} of {todo}{at_once}")
-            res |= {"load_source": source}
+            res |= {"load_source": source, "design_rev": int(des.get("design_rev") or 0)}     # stage 78a: checked on this tool design
             with db.engine().begin() as conn:
                 rid = conn.execute(db.tool_fea_runs.insert().values(part_id=part_id, rev=rev["rev"], tool_key=des["key"], item=c.no, name=c.name,
                                                                     result=res, png=png, by=auth.username() or "local user")).inserted_primary_key[0]
@@ -844,14 +860,27 @@ def summary(part_id: int) -> dict:
     from . import register
     d, rev, designs = register.tool_designs(part_id)
     runs = latest(part_id, rev["rev"])
+    design_rev = max((int(des.get("design_rev") or 0) for _, des in designs), default=0)
     tools = []
+    fix = False
     for _, des in designs:
         pt = des.get("part_type", "")
         R = rules(pt)
-        tools.append({"key": des["key"], "name": des["name"], "parts": [
-            {"item": c.no, "name": c.name, "run": runs.get((des["key"], c.no))} for c in targets(des, pt)],
-            "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
-    return {"part_id": part_id, "rev": rev["rev"], "programs": available(), "tools": tools, "last_job": last_job(part_id)}
+        parts = []
+        for c in targets(des, pt):
+            run = runs.get((des["key"], c.no))
+            # stage 78a: a run made on an older tool design revision (before a correction) is out of date
+            old = bool(run) and int(run.get("design_rev") or 0) != design_rev
+            parts.append({"item": c.no, "name": c.name, "run": run, "out_of_date": old})
+            if run and not old and not run.get("failed") and not run.get("ok") and c.name.lower().startswith("bottom shoe") \
+                    and pt == "sheet_metal":
+                fix = True
+        tools.append({"key": des["key"], "name": des["name"], "parts": parts, "design_rev": int(des.get("design_rev") or 0),
+                      "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
+    from . import die_support
+    hist = die_support.current(d.get("sheet_inputs"))["history"]
+    return {"part_id": part_id, "rev": rev["rev"], "design_rev": design_rev, "programs": available(), "tools": tools,
+            "last_job": last_job(part_id), "fix_offered": fix, "corrections": hist}
 
 
 def last_job(part_id: int) -> dict | None:
