@@ -1691,7 +1691,7 @@ _LIVE_CACHE: OrderedDict = OrderedDict()
 _LIVE_LOCK = threading.Lock()
 _LIVE_KEY_LOCKS: dict = {}
 _LIVE_LIMIT = 24
-_LIVE_RESULT_TABLES = ("tool_fea_runs", "fin_fea_part_runs", "tool_reviews", "history")
+_LIVE_RESULT_TABLES = ("tool_fea_runs", "fin_fea_part_runs", "tool_reviews", "history", "history_own")
 
 
 _MASTER_CONTENT: dict = {}
