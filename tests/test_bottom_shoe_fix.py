@@ -123,6 +123,10 @@ def test_fea_fail_then_correct_the_tool_design_until_the_check_passes():
     par = lines[(die["key"], "Parallel (support under the bottom shoe)")]
     assert par["quantity"] == die["after"]["parallels"] and par["total"] > 0
     assert tr1["value_inr"] > cost0
+    from backend.app import drawings
+    stack = dict(drawings.tool_layout(tr1, die["key"])["stack"])          # the 2D concept stack shows the correction too
+    assert stack[f"Parallels ({die['after']['parallels']}, FEA correction)"] == die["support"]["parallel_h_mm"]
+    assert max(h for n, h in stack.items() if n.startswith("Bottom shoe")) == die["after"]["shoe_mm"]
     other = [k for k in lines if k[0] != die["key"] and k[1].startswith("Parallel")]
     assert all(lines[k]["quantity"] == 0 for k in other)          # the other dies are not changed
 
