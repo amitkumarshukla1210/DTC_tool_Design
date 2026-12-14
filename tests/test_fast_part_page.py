@@ -133,6 +133,39 @@ def test_a_master_data_edit_made_in_the_app_works_it_out_again(counted):
     assert counted["tool"] == 2
 
 
+def test_an_update_that_writes_the_master_data_again_keeps_the_results(counted):
+    """DTC_Update merges the master data files: the same content with a new file time keeps the results, new content
+    (e.g. new rates in the update) works them out again."""
+    import os
+    import time
+    from backend.app import costing_db, master_data
+    pid = _sheet_part("FP13", counted)
+    client.get(f"/api/parts/{pid}")
+    later = time.time() + 120
+    for f in (costing_db.path(), master_data.path()):
+        os.utime(f, (later, later))
+    register.clear_live_cache()                                        # the app is started again after the update
+    client.get(f"/api/parts/{pid}")
+    assert counted["tool"] == 1
+
+
+def test_the_master_data_is_compared_by_content(monkeypatch, tmp_path):
+    import os
+    import time
+    from backend.app import costing_db, master_data
+    a, b = tmp_path / "costing_db.sqlite", tmp_path / "master_data.xlsx"
+    a.write_bytes(b"rates v1")
+    b.write_bytes(b"sheets v1")
+    monkeypatch.setattr(costing_db, "path", lambda: a)
+    monkeypatch.setattr(master_data, "path", lambda: b)
+    first = register._master_content()
+    later = time.time() + 120
+    os.utime(a, (later, later))                                        # written again, same content
+    assert register._master_content() == first
+    a.write_bytes(b"rates v2")                                         # new rates
+    assert register._master_content() != first
+
+
 def test_a_new_day_works_it_out_again(counted, clock):
     """Rates are chosen by date: the next day the tool cost is worked out with the rates of that day."""
     pid = _sheet_part("FP5", counted)

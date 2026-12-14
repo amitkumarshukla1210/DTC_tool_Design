@@ -1694,9 +1694,35 @@ _LIVE_LIMIT = 24
 _LIVE_RESULT_TABLES = ("tool_fea_runs", "fin_fea_part_runs", "tool_reviews", "history")
 
 
+_MASTER_CONTENT: dict = {}
+
+
+def _master_content() -> str:
+    """What the master data files hold (not their time): an update that writes them again with the same content keeps the
+    kept results; read again only when a file's size or time changed."""
+    from . import costing_db, saved_files
+    out = []
+    for path in (costing_db.path(), master_data.path()):
+        stamp = tuple(saved_files._file_stamp(path))
+        hit = _MASTER_CONTENT.get(str(path))
+        if not hit or hit[0] != stamp:
+            h = hashlib.sha1()
+            try:
+                with open(path, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+            except OSError:
+                pass
+            hit = (stamp, h.hexdigest()[:16])
+            _MASTER_CONTENT[str(path)] = hit
+        out.append(hit[1])
+    return "/".join(out)
+
+
 def _live_key(part_id: int, *extra) -> tuple:
     from . import saved_files
     st = {k: v for k, v in saved_files.part_state(part_id).items() if k not in _LIVE_RESULT_TABLES and k != "software"}
+    st["master"] = _master_content()
     with db.engine().connect() as conn:
         learned = list(conn.execute(select(func.max(db.bom_learning.c.id), func.count()).select_from(db.bom_learning)).first())
         hist = conn.execute(select(func.max(db.history.c.id)).where(
