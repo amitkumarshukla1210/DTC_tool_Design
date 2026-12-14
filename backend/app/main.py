@@ -2444,6 +2444,16 @@ def master_data_error(request, exc):
 
 
 @app.get("/")
+def home(request: Request):
+    """Stage 77o: the start page is the Dashboard (Amit: "after login, my dash board page should open"). The app opens
+    http://127.0.0.1:8100/ and the log in came back to "/", which was the Estimate page. Old links to "/?part=..."
+    still open the Estimate page."""
+    from fastapi.responses import RedirectResponse
+    q = request.url.query
+    return RedirectResponse("/estimate" + (f"?{q}" if q else "") if q else "/dashboard", status_code=303)
+
+
+@app.get("/estimate")
 def index():
     return FileResponse(FRONTEND_DIR / "index.html")
 

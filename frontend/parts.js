@@ -349,7 +349,7 @@ function rmBlock(p) {
     <p class="note">Click any value for its formula, inputs, sources and rate versions (#${v.rates_used.map((r) => r.id).join(", #")}).
       Stored ${esc(v.created_at.slice(0, 16).replace("T", " "))} by ${esc(v.created_by)} · ${esc(v.reason)}.
       <a class="link" href="/api/parts/${p.id}/rm-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/rm-cost/export.pdf">PDF</a>
-      ${p.file_id ? ` · <a class="link" href="/?part=${p.id}">Open in Estimate</a>` : ""}</p>`;
+      ${p.file_id ? ` · <a class="link" href="/estimate?part=${p.id}">Open in Estimate</a>` : ""}</p>`;
   }
   if (rm.versions) {
     html += `<details class="card add-insert"><summary class="btn btn-outline small">RM cost versions (${rm.versions})</summary>
@@ -558,7 +558,7 @@ function toolBlock(p) {
     <p class="note">${stored ? "" : "<b>Live preview, not stored yet.</b> "}Tool country ${esc(tr.country)} · rates of ${esc(tr.as_of)}. Click any value for its formula,
       inputs, sources and rate versions.${stored ? ` Stored ${esc(v.created_at.slice(0, 16).replace("T", " "))} by ${esc(v.created_by)} · ${esc(v.reason)}.` : ""}
       ${stored ? `<a class="link" href="/api/parts/${p.id}/tool-cost/export.xlsx">Excel</a> · <a class="link" href="/api/parts/${p.id}/tool-cost/export.pdf">PDF</a>` : ""}
-      ${p.file_id ? ` · <a class="link" href="/?part=${p.id}">Open in Estimate (full BOM)</a>` : ""}</p>
+      ${p.file_id ? ` · <a class="link" href="/estimate?part=${p.id}">Open in Estimate (full BOM)</a>` : ""}</p>
     ${tr.part_type === "fin" ? '<div id="finBox" class="card"><p class="note">Loading the fin die…</p></div>' : `<p class="note downloads">${tr.dies ? "<b>Tool drawings per stage</b>: in the Dies table above." :
       `<b>Mould concept drawing</b> (plan, plate stack, main BOM): <a class="link" href="/api/parts/${p.id}/tool-drawing.pdf">PDF</a> ·
       <a class="link" href="/api/parts/${p.id}/tool-drawing.dxf">DXF</a>.`}
@@ -2308,7 +2308,7 @@ async function feaLoad(again) {
   const pr = r.programs, lj = r.last_job;
   // stage 77l: a check running now (also one an output pack started) or the reason the last one stopped
   const jobLine = !lj ? "" : lj.status === "failed"
-    ? `<p class="status error">The last strength check stopped${lj.source && lj.source !== "job" ? ` (${esc(lj.source)})` : ""}: ${esc(lj.error || "no reason given")}</p>`
+    ? `<p class="status error" data-fea-stopped>The last strength check stopped${lj.source && lj.source !== "job" ? ` (${esc(lj.source)})` : ""}: ${esc(lj.error || "no reason given")}</p>`
     : `<p class="status">Strength check running: ${esc(lj.pct)} %${lj.text ? ` · ${esc(lj.text)}` : ""}. The table fills in when it is done.</p>`;
   box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
     <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load = clamp / press force of the tool cost on the part's outline; limits, steel data,
@@ -2330,6 +2330,7 @@ async function feaLoad(again) {
   if (lj && lj.status !== "failed") setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
   $("feRun")?.addEventListener("click", () => {
     $("feRun").disabled = true;
+    box.querySelector("[data-fea-stopped]")?.remove();     // stage 77o: the old stop note goes once a new check starts
     runJob(`/api/parts/${part.id}/fea`, $("feJob"), () => { feaLoad(); toolReviewLoad(); });
   });
 }
