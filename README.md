@@ -2623,7 +2623,8 @@ again with the newer PDF library (pypdf 6 refused the old way of merging the sta
 `/?part=…` still open it). A part used to show *Loading the part…* for 17-25 s on every click of its row, because the sheet
 tools, the strip layout (twice) and the whole tool cost were worked out again each time. These results are now kept, in memory
 and on disk, until something they come from changes: the part's own data, its files, a revision, the master data (also a
-master data edit in the app), the learned BOM, the date (rates go by date) or the software. A strength check result, a saved
+master data edit in the app; the master data files are compared by content, so an update that writes them again with
+the same content keeps the results), the learned BOM, the date (rates go by date) or the software. A strength check result, a saved
 simulation or a worked-out cost does not count. On the slotted filter part the first open takes about 6 s and every later
 open, also after closing the app, about 0.1 s (strip layout tab 14.5 s → 0.01 s). The strength check now meshes and solves
 up to 3 parts at the same time (half the CPU cores, and only as many as the free memory holds at `fea_max_elements` each),
