@@ -59,6 +59,23 @@ def _edge_pts(edge, n=16):
     return [np.array(edge.positionAt(i / k).toTuple()) for i in range(k + 1)]
 
 
+def _line_ends(seg, p0, p1) -> list:
+    """End points of a bend line cut to the flat outline.
+
+    A bend line that crosses a cut-out or a notch meets the outline in two or more pieces (a MultiLineString). Shapely
+    raises NotImplementedError on .coords of such a piece list (hasattr does not catch it), which stopped the whole
+    part page with an Internal Server Error. The line then runs from the first end of the first piece to the last end
+    of the last piece, ordered along the bend line; an empty or point result keeps the full line p0 to p1.
+    """
+    pieces = [g for g in getattr(seg, "geoms", [seg]) if g.geom_type == "LineString" and not g.is_empty]
+    if not pieces:
+        return [p0, p1]
+    pts = [c for g in pieces for c in (g.coords[0], g.coords[-1])]
+    dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+    pts.sort(key=lambda c: (c[0] - p0[0]) * dx + (c[1] - p0[1]) * dy)
+    return [[float(v) for v in pts[0]], [float(v) for v in pts[-1]]]
+
+
 def _wire_pts(wire):
     """Points of a wire in order (edges joined end to start)."""
     segs = [_edge_pts(e) for e in wire.Edges()]
@@ -242,7 +259,7 @@ def unfold(shape, t: float, k_factor: float) -> dict:
         c, d = b.pop("_c"), b.pop("_d")
         p0, p1 = mv(*(c - d * 1e4)), mv(*(c + d * 1e4))
         seg = LineString([p0, p1]).intersection(Polygon(outline).buffer(0.5))
-        b["line"] = [[float(v) for v in seg.coords[0]], [float(v) for v in seg.coords[-1]]] if not seg.is_empty and hasattr(seg, "coords") else [p0, p1]
+        b["line"] = _line_ends(seg, p0, p1)
         b["far_side"] = mv(*b.pop("_far"))
     L, W = (y1 - y0, x1 - x0) if swap else (x1 - x0, y1 - y0)
     return {"outline": outline, "holes": holes, "bends": bends, "length_mm": round(L, 3), "width_mm": round(W, 3),

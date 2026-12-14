@@ -32,21 +32,21 @@
   </header>
 
   <main>
-    <section class="bg-grey page-head">
+    <section class="bg-grey page-head compact">
       <div class="container">
-        <div class="section-head">
-          <p class="kicker">Step 1 · Upload &amp; part register</p>
-          <h2>Import parts</h2>
-          <p>A single part or a whole assembly (STEP), or many parts at once with the Excel template.</p>
-        </div>
-        <div class="card toolbar">
-          <label>Project <select id="project"></select></label>
-          <label>Add to BOM of variant <select id="variant"></select></label>
-          <a class="btn btn-outline" href="/dashboard">+ New project / variant</a>
-          <span class="spacer"></span>
-          <div class="tabs" role="tablist" id="tabs">
-            <button type="button" role="tab" class="btn btn-outline" data-tab="step" aria-selected="true">3D file (part or assembly)</button>
-            <button type="button" role="tab" class="btn btn-outline" data-tab="excel" aria-selected="false">Excel bulk upload</button>
+        <!-- one compact bar: the page title, project, variant and the upload choice in one line (like the Parts page) -->
+        <div class="card toolbar filters-2 head-bar" id="headBar">
+          <div class="frow">
+            <h1 class="ph-title" title="A single part or a whole assembly (STEP), or many parts at once with the Excel template.">Import parts</h1>
+            <label class="inl">Project <select id="project"></select></label>
+            <label class="inl">Add to BOM of variant <select id="variant"></select></label>
+            <a class="btn btn-outline" href="/dashboard">+ New project / variant</a>
+            <span class="fbtns">
+              <span class="tabs" role="tablist" id="tabs">
+                <button type="button" role="tab" class="btn btn-outline" data-tab="step" aria-selected="true">3D file (part or assembly)</button>
+                <button type="button" role="tab" class="btn btn-outline" data-tab="excel" aria-selected="false">Excel bulk upload</button>
+              </span>
+            </span>
           </div>
         </div>
       </div>

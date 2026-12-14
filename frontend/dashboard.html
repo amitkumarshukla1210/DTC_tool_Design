@@ -32,31 +32,35 @@
   </header>
 
   <main>
-    <section class="bg-grey page-head">
+    <section class="bg-grey page-head compact">
       <div class="container">
-        <div class="section-head">
-          <p class="kicker">Project leader view</p>
-          <h2>Project dashboard</h2>
-          <p>Status of every part, RM cost and tool &amp; mould CAPEX against target and budget, per project and variant.</p>
-        </div>
-        <div class="card toolbar">
-          <label>Project <select id="project"></select></label>
-          <button type="button" class="btn btn-outline" id="newProject">+ New project</button>
-          <button type="button" class="btn btn-outline" id="editProject">Edit project</button>
-          <button type="button" class="btn btn-outline" id="newVariant">+ Variant</button>
-          <span class="spacer"></span>
-          <a class="btn btn-outline" id="openParts" href="/parts">Open parts</a>
-          <a class="btn btn-outline" id="importLink" href="/import">Import parts</a>
-          <button type="button" class="btn btn-outline" id="rmRecalc" title="Recalculate the RM cost of every part with the latest approved rates">Recalculate RM</button>
-          <button type="button" class="btn btn-outline" id="pieceRecalc" title="One click: RM cost, tool cost and part cost of every part with the latest approved rates">Recalculate part costs (RM + tool + part)</button>
-          <button type="button" class="btn btn-outline" id="toolRecalc" title="Recalculate the tool cost of every part with the latest approved rates">Recalculate tools</button>
-          <a class="btn btn-outline" id="xlsx">Export Excel</a>
-          <a class="btn btn-primary" id="pdf">Export PDF</a>
+        <!-- one compact bar: the page title, the project and its actions in two lines (like the Parts page) -->
+        <div class="card toolbar filters-2 head-bar" id="headBar">
+          <div class="frow">
+            <h1 class="ph-title" title="Status of every part, RM cost and tool &amp; mould CAPEX against target and budget, per project and variant.">Project dashboard</h1>
+            <label class="inl">Project <select id="project"></select></label>
+            <button type="button" class="btn btn-outline" id="newProject">+ New project</button>
+            <button type="button" class="btn btn-outline" id="editProject">Edit project</button>
+            <button type="button" class="btn btn-outline" id="newVariant">+ Variant</button>
+            <span class="fbtns">
+              <a class="btn btn-outline" id="openParts" href="/parts">Open parts</a>
+              <a class="btn btn-outline" id="importLink" href="/import">Import parts</a>
+            </span>
+          </div>
+          <div class="frow">
+            <button type="button" class="btn btn-outline" id="rmRecalc" title="Recalculate the RM cost of every part with the latest approved rates">Recalculate RM</button>
+            <button type="button" class="btn btn-outline" id="pieceRecalc" title="One click: RM cost, tool cost and part cost of every part with the latest approved rates">Recalculate part costs (RM + tool + part)</button>
+            <button type="button" class="btn btn-outline" id="toolRecalc" title="Recalculate the tool cost of every part with the latest approved rates">Recalculate tools</button>
+            <span class="fbtns">
+              <a class="btn btn-outline" id="xlsx">Export Excel</a>
+              <a class="btn btn-primary" id="pdf">Export PDF</a>
+            </span>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="page-body">
+    <section class="page-body compact">
       <div class="container">
         <p id="status" class="status" role="status"></p>
         <div id="empty" class="card" hidden>

@@ -50,7 +50,14 @@ GROUP_LABELS = {"part": "part data", "project": "project", "inserts": "insert pa
                 "brand": "drawing settings (logo, company)", "drawing": "drawing settings (company, notes)", "logo": "drawing logo", "software": "software version", "revisions": "part revision (3D)",
                 "tool_costs": "tool cost", "part_inserts": "inserts", "tool_drawing_data": "drawing data",
                 "tool_reviews": "toolmaker review", "tool_fea_runs": "FEA run", "sim_runs": "simulation run",
-                "history": "part history"}
+                "history": "part history", "history_own": "part history"}
+# Stage 77r: results that are only looked at (an FEA strength check, a saved simulation) are new rows of the part, but
+# they do not change a drawing, a 3D model or a cost sheet. Before, opening the Strength check tab stored an FEA run
+# (tool_fea_runs + a "fea run" line in the part history), every saved file of the part showed OUT OF DATE and, with
+# Auto on, the whole output pack was made again 2 minutes later. Only the files that show such results still count them.
+RUN_GROUPS = ("sim_runs", "tool_fea_runs", "fin_fea_part_runs", "fin_fea_runs")
+RUN_FILES = re.compile(r"^(simulation/|forming-simulation|fin-design/(po-pack|all)|po-pack|tool-design\.zip|process-parameters"
+                       r"|tool-review|fea)")
 
 
 def is_saved_path(rest: str) -> bool:
@@ -120,8 +127,11 @@ def part_state(part_id: int, conn=None) -> dict:
             if ids:
                 out["inserts"] = _h([dict(r) for r in conn.execute(select(db.parts).where(db.parts.c.id.in_(ids))).mappings()])
         hist = db.history
-        out["history"] = _h(list(conn.execute(select(func.count(), func.max(hist.c.id)).where(
-            (hist.c.entity == "part") & (hist.c.entity_id == part_id))).first()))
+        from .register import RESULT_ONLY_ACTIONS
+        # stage 77r: history_own (a new name, so states saved before are not compared on it) leaves out the lines that only
+        # record a result (fea run, simulation saved, cost calculated: the cost rows count on their own)
+        out["history_own"] = _h(list(conn.execute(select(func.count(), func.max(hist.c.id)).where(
+            (hist.c.entity == "part") & (hist.c.entity_id == part_id) & hist.c.action.notin_(RESULT_ONLY_ACTIONS))).first()))
     finally:
         if own:
             conn.close()
@@ -158,15 +168,21 @@ def older_made(old: dict | None, new: dict) -> str:
     return ", ".join(GROUP_LABELS[k] for k in NOT_AUTO if k in old and old[k] != new.get(k))
 
 
+def run_skip(key: str | None) -> tuple:
+    """Groups a file does not depend on: the FEA / simulation runs, unless the file shows them (RUN_FILES)."""
+    return () if key is None or RUN_FILES.search(key) else RUN_GROUPS
+
+
 def is_current(row: dict, now_state: dict, now_hash: str | None = None) -> bool:
-    return row["state_hash"] == (now_hash or state_hash(now_state)) or same_data(row.get("state"), now_state)
+    return (row["state_hash"] == (now_hash or state_hash(now_state))
+            or same_data(row.get("state"), now_state, run_skip(row.get("file_key"))))
 
 
 def what_changed(old: dict | None, new: dict) -> str:
     if not old:
         return "first issue"
     keys = [k for k in sorted(set(old) | set(new)) if old.get(k) != new.get(k)]
-    return ", ".join(GROUP_LABELS.get(k, k.replace("_", " ")) for k in keys) or "made again"
+    return ", ".join(dict.fromkeys(GROUP_LABELS.get(k, k.replace("_", " ")) for k in keys)) or "made again"
 
 
 # ---------- saved files ----------

@@ -1691,7 +1691,7 @@ _LIVE_CACHE: OrderedDict = OrderedDict()
 _LIVE_LOCK = threading.Lock()
 _LIVE_KEY_LOCKS: dict = {}
 _LIVE_LIMIT = 24
-_LIVE_RESULT_TABLES = ("tool_fea_runs", "fin_fea_part_runs", "tool_reviews", "history")
+_LIVE_RESULT_TABLES = ("tool_fea_runs", "fin_fea_part_runs", "tool_reviews", "history", "history_own")
 
 
 _MASTER_CONTENT: dict = {}
@@ -2776,6 +2776,11 @@ def tool_summary(d: dict) -> dict:
         r = _tool_compute(d["id"])
     except (ToolNotApplicable, RegisterError, tool_cost.ToolCostError) as exc:
         out["problem"] = str(exc)
+        return out
+    except Exception as exc:          # stage 77q: a fault in the tool cost must not stop the whole part page (error 500)
+        import logging
+        logging.getLogger(__name__).exception("tool summary of part %s", d["id"])
+        out["problem"] = f"The tool cost could not be worked out ({type(exc).__name__}: {exc})."
         return out
     out["live"] = {"cavities": r["cavities"], "tools_count": r["tools_count"], "stage_c": r["stage_c"],
                    "country": r["country"], "currency": r["currency"], "part_type": r["part_type"]}
