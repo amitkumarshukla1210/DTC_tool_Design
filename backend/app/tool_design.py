@@ -87,15 +87,26 @@ def _circle_of(pts):
     return (c.x, c.y, r) if r > 0 and max(abs(x - r) for x in rs) < 0.01 * r + 0.01 else None
 
 
+def _ring(pts, tol: float = 1e-3) -> list:
+    """Stage 77r: an outline as an open list of (x, y) for a CAD profile, without points closer than tol to the one before
+    (and without the closing point). Two such points make an edge of length ~0, which OpenCascade cannot build ("BRepAdaptor_Curve::
+    No geometry" - RF220CRLRL002's punch outline had two points 6e-14 mm apart from the shapely union of its section faces)."""
+    out = []
+    for p in pts:
+        q = (float(p[0]), float(p[1]))
+        if not out or abs(q[0] - out[-1][0]) > tol or abs(q[1] - out[-1][1]) > tol:
+            out.append(q)
+    while len(out) > 1 and abs(out[0][0] - out[-1][0]) <= tol and abs(out[0][1] - out[-1][1]) <= tol:
+        out.pop()
+    return out
+
+
 def _prism(pts, z0, h):
     circ = _circle_of(pts)
     if circ:
         cx, cy, r = circ
         return cq.Workplane("XY").workplane(offset=z0).center(cx, cy).circle(r).extrude(h)
-    q = [tuple(map(float, p)) for p in pts]
-    if q[0] == q[-1]:
-        q = q[:-1]
-    return cq.Workplane("XY").workplane(offset=z0).polyline(q).close().extrude(h)
+    return cq.Workplane("XY").workplane(offset=z0).polyline(_ring(pts)).close().extrude(h)
 
 
 def _offset(pts, d):
@@ -936,7 +947,8 @@ def _outline_at(solid, z: float):
     u = unary_union(polys)
     if isinstance(u, MultiPolygon):
         u = max(u.geoms, key=lambda g: g.area)
-    return [list(c) for c in u.exterior.coords]
+    ring = _ring(u.exterior.coords)
+    return [list(c) for c in ring + ring[:1]] if len(ring) >= 3 else None
 
 
 # stage 76c: what counts as a hole through the sheet (Master data -> Parameters, sheet_metal; EXAMPLE values)
@@ -1231,7 +1243,7 @@ def _outline_punch(s, bb, pl: float, t: float):
     hull = MultiPoint(pts).convex_hull.buffer(-0.25 * t, join_style=2)   # edge inside the flange metal (no shared faces)
     if hull.geom_type != "Polygon" or hull.area < 1:
         return None
-    ring = [tuple(c) for c in list(hull.exterior.coords)[:-1]]
+    ring = _ring(hull.exterior.coords)
     z0 = pl + 0.25 * t                             # no face shared with the flange ends or the panel (the cut fails on those)
     prism = cq.Workplane("XY").workplane(offset=z0).polyline(ring).close().extrude(bb.zmax - 0.25 * t - z0).val()
     pieces = sorted(prism.cut(s).Solids(), key=lambda x: -x.Volume())
@@ -1275,7 +1287,7 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
         raise DesignError("Could not find the punch outline at the parting plane.")
     hb = rules("draw_holder_h_mm", 50)
     clear = t * (1 + rules("draw_clearance_pct", 10) / 100)
-    punch_base = cq.Workplane("XY").workplane(offset=pl - hb).polyline([tuple(p) for p in outline[:-1]]).close().extrude(hb).val()
+    punch_base = cq.Workplane("XY").workplane(offset=pl - hb).polyline(_ring(outline)).close().extrude(hb).val()
     punch = sp["enclosed"].fuse(punch_base).clean()
     holder = Plate(DL, DW, hb)
     holder.opening(_move(_offset(outline, clear), DL / 2, DW / 2), f"Blank holder opening = punch + {clear:.2f} mm per side", "")
