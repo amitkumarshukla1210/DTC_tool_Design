@@ -201,3 +201,15 @@ def test_a_blow_moulded_bottle_gets_no_slides_from_its_blown_inside():
     tr = {ln["element"]: ln for ln in register.tool_trace(pid)["lines"] if ln.get("total")}
     assert not any(k.lower().startswith("slide") for k in tr)
     assert _review_notes(pid) == []
+
+
+def test_release_check_does_not_change_the_part_size():
+    """Root cause (stage 78e): the release check meshed the part itself; OpenCascade kept that coarse mesh on the
+    shape, so BoundingBox() grew and the tub's height went 462.3 -> 462.37 mm (ejector stroke and mould size changed)."""
+    import cadquery as cq
+    from backend.app.mould_design import release_check
+    part = cq.Workplane("XY").box(300, 200, 100).faces(">Z").shell(-3).val()
+    before = part.BoundingBox()
+    release_check(part, -50.0, True, True)
+    after = part.BoundingBox()
+    assert (after.xlen, after.ylen, after.zlen) == (before.xlen, before.ylen, before.zlen)

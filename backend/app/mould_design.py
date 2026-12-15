@@ -77,7 +77,9 @@ class _Slicer:
 
     def __init__(self, shape, tol: float = 0.05):
         import numpy as np
-        verts, tris = shape.tessellate(tol, 0.2)
+        # Mesh a copy: OpenCascade keeps the mesh on the shape, and a coarse mesh left on the part makes its
+        # BoundingBox() grow (stage 78e: the tub's height went 462.3 -> 462.37 mm, so the ejector stroke changed).
+        verts, tris = shape.copy().tessellate(tol, 0.2)
         self.v = np.array([(p.x, p.y, p.z) for p in verts], dtype=float)
         self.t = np.array(tris, dtype=np.int64)
 
