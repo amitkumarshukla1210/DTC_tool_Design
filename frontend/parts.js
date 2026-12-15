@@ -2323,7 +2323,7 @@ async function feaLoad(again) {
           <td colspan="2"><span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span></td>
           <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td><td></td>`
         : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}${x.mesh_note ? `<br/><span class="note">${esc(x.mesh_note)}</span>` : ""}</td>
-          <td class="num">${fmt(x.max_deflection_mm, 4)}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
+          <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the moulding face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
           <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design Rev${String(x.design_rev || 0).padStart(2, "0")}: run the check again</span>` : ""}<br/><span class="note">tool design Rev${String(x.design_rev || 0).padStart(2, "0")} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
           : `<td colspan="6"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}

@@ -32,7 +32,7 @@ RULES = (
     ("mould_support_gap_mm", 8.0, "mm", "B-plate support (stage 78c): clear gap between a support pillar and an ejector pin, return "
                                         "pin or the ejector rod (they pass through the ejector plates)"),
     ("mould_support_pitch_mm", 120.0, "mm", "B-plate support (stage 78c): largest distance between support pillars along a row"),
-    ("mould_support_max_rows", 3.0, "rows", "B-plate support (stage 78c): most rows of support pillars across the ejector box"),
+    ("mould_support_max_rows", 8.0, "rows", "B-plate support (stage 78c): most rows of support pillars across the ejector box"),
     ("mould_support_d_step_mm", 10.0, "mm", "B-plate support (stage 78c): a pillar is made larger in steps of this when no row can be added"),
     ("mould_support_d_max_mm", 70.0, "mm", "B-plate support (stage 78c): largest support pillar the correction may give"),
     ("mould_fix_target", 1.0, "-", "B-plate support (stage 78c): the correction aims at this share of the FEA limits (1 = the limits)"),

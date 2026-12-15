@@ -478,6 +478,24 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
     raise FeaError(f"{last} (also with every finer mesh)")
 
 
+BENDING_ONLY = "bending of the moulding face (its even squeeze and tilt taken out)"
+
+
+def _bending(nodes: dict, disp: dict, face: list) -> float:
+    """Largest bending of the loaded (moulding) face: each displacement component minus its best fit a + b·x + c·y + d·z over
+    the face - the even part (uniform squeeze along the height, the bulge that goes with it, a tilt) - then the largest
+    length of what is left."""
+    import numpy as np
+    ids = [i for i in face if i in disp]
+    if len(ids) < 4:
+        return max(math.sqrt(sum(c * c for c in disp[i])) for i in ids) if ids else 0.0
+    X = np.array([[1.0, *nodes[i]] for i in ids])
+    U = np.array([disp[i] for i in ids], dtype=float)
+    coef, *_ = np.linalg.lstsq(X, U, rcond=None)
+    rest = U - X @ coef
+    return float(np.sqrt((rest ** 2).sum(axis=1)).max())
+
+
 def _drop_flat(nodes: dict, elems: list) -> tuple:
     """(nodes, elements, how many left out): elements without volume left out, and the nodes only they used.
     Stage 78c (real EPS packaging PKDGR001, cavity insert): Gmsh left 1,862 tetrahedra with all four corners on the flat
@@ -609,10 +627,18 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         disp, vm = _parse_dat(dat.read_text(errors="replace"))
     if not disp:
         raise FeaError("CalculiX gave no displacements.")
-    defl = max(math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2) for u in disp.values())
+    total = max(math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2) for u in disp.values())
+    held = not strip
+    # stage 78c (sample plastic_large, core insert 446 mm tall, solid): an insert held in its pocket gets evenly shorter under
+    # the cavity pressure (46 MPa: 0.109 mm), which is no bending and moves the moulding face as a whole - the 0.05 mm limit
+    # could never be met by a tall insert. The user's decision: count only bending. For an insert the deflection checked is
+    # the moulding face's movement with the even part (uniform squeeze and bulge along the height, tilt) taken out.
+    defl = _bending(nodes, disp, list(loads)) if held and loads else total
     ok_d, ok_s = defl <= R["fea_max_deflection_mm"], vm <= R["fea_allow_stress_mpa"]
     face_nodes = [i for i, q in nodes.items() if abs(q[2] - (zmin if back_top else zmax)) < tol] or list(nodes)
-    return {"max_deflection_mm": round(defl, 5), "max_von_mises_mpa": round(vm, 2), "limit_deflection_mm": R["fea_max_deflection_mm"],
+    return {"max_deflection_mm": round(defl, 5), "total_movement_mm": round(total, 5),
+            "deflection_is": BENDING_ONLY if held and loads else "largest movement", "max_von_mises_mpa": round(vm, 2),
+            "limit_deflection_mm": R["fea_max_deflection_mm"],
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
             "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
             "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
@@ -798,6 +824,8 @@ def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
     d, s = defl * f, vm * f
     ok_d, ok_s = d <= R["fea_max_deflection_mm"], s <= R["fea_allow_stress_mpa"]
     out = {k: v for k, v in base.items() if k not in ("_raw", "png", "seconds")}
+    if base.get("total_movement_mm") is not None:
+        out["total_movement_mm"] = round(base["total_movement_mm"] * f, 5)
     out |= {"max_deflection_mm": round(d, 5), "max_von_mises_mpa": round(s, 2), "ok_deflection": ok_d, "ok_stress": ok_s,
             "ok": ok_d and ok_s, "force_n": round(force_n, 1), "pressure_mpa": round(p * f, 3), "seconds": 0.0,
             "same_as": src, "mesh_note": (f"Same part, outline and support as {src}: not solved again, its result is scaled to this "
