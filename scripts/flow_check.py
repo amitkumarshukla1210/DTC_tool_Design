@@ -298,6 +298,10 @@ def tool_cost(f, P, pt):
             return _v("Fail", f"tool cost {k} does not open")
     s3, pc = f.get(f"{P}/piece-cost")
     pc = pc if s3 == 200 else {}
+    if s3 == 200 and not pc.get("latest") and (pc.get("live") or {}).get("value_inr"):
+        f.post(f"{P}/piece-cost", {"reason": "flow check"})          # the page's Store part cost button
+        s3, pc = f.get(f"{P}/piece-cost")
+        pc = pc if s3 == 200 else {}
     piece = (pc.get("latest") or {}).get("piece_cost_inr")
     if not piece or piece <= 0:
         return _v("Fail", f"tool ₹{t:,.0f}, but no part cost: {pc.get('problem') or 'not stored'}", tool_inr=t)
