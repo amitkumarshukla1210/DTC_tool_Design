@@ -472,10 +472,36 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
         except FeaError as exc:
             if "jacobian" not in str(exc).lower() or not used:
                 raise
-            last, start = exc, used[0] + 1
+            # stage 78c (real EPS PKDGR001): a finer attempt too big for fea_max_elements was meshed coarser from the first
+            # attempt again (used[0] = 0), so the next try went back to an attempt already refused - for ever. Always onward.
+            last, start = exc, max(start, used[0]) + 1
     raise FeaError(f"{last} (also with every finer mesh)")
 
 
+def _drop_flat(nodes: dict, elems: list) -> tuple:
+    """(nodes, elements, how many left out): elements without volume left out, and the nodes only they used.
+    Stage 78c (real EPS packaging PKDGR001, cavity insert): Gmsh left 1,862 tetrahedra with all four corners on the flat
+    parting face - no volume, so no steel - and CalculiX refused the whole mesh ("nonpositive jacobian"). They carry nothing,
+    so the result is the same without them."""
+    import numpy as np
+    if not elems:
+        return nodes, elems, 0
+    ids = list(nodes)
+    idx = {t: j for j, t in enumerate(ids)}
+    P = np.array([nodes[t] for t in ids], dtype=float)
+    E = np.array([[idx[n] for n in e[1][:4]] for e in elems])
+    a, b, c, d = (P[E[:, k]] for k in range(4))
+    vol = np.abs(np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a)) / 6
+    keep = vol > FLAT_VOLUME * float(np.median(vol))
+    n = int((~keep).sum())
+    if not n:
+        return nodes, elems, 0
+    elems = [e for e, k in zip(elems, keep) if k]
+    used = {m for e in elems for m in e[1]}
+    return {t: q for t, q in nodes.items() if t in used}, elems, n
+
+
+FLAT_VOLUME = 1e-6                 # an element below this share of the usual (median) element volume has none to speak of
 MIN_RETRY_ELEMENTS = 5000          # below this a coarser mesh would not say much any more
 
 
@@ -506,6 +532,7 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         raise FeaError(av["message"])
     nodes, elems, mesh_mm = _mesh(shape, R["fea_mesh_mm"], start, used, R["fea_max_elements"], R["fea_mesh_per_circle"],
                                   spread=int(R.get("_spread", 1)))
+    nodes, elems, flat = _drop_flat(nodes, elems)
     zmin = min(p[2] for p in nodes.values())
     zmax = max(p[2] for p in nodes.values())
     xmin, xmax = min(p[0] for p in nodes.values()), max(p[0] for p in nodes.values())
@@ -591,7 +618,9 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
             "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
                         else _support_text(strip, back_top)), "strip_mm": None if bands else strip,
             "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
-                                     f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else ""), "is_example": R["is_example"],
+                                     f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else "")
+            + (f" {flat:,} flat elements (no volume, on a flat face) left out: they hold no steel." if flat else ""), "is_example": R["is_example"],
+            "flat_dropped": flat,
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
 
 
