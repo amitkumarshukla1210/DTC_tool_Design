@@ -71,6 +71,15 @@ def _ray_top(shape, x: float, y: float, z0: float):
     return min(zs) if zs else None
 
 
+def _cavity_first(solids, il: float, iw: float) -> list:
+    """The pieces of the upper block, the cavity first: the piece that reaches the sides of the insert (il × iw), then by
+    volume."""
+    def outer(x):
+        b = x.BoundingBox()
+        return b.xlen >= il - 0.01 and b.ylen >= iw - 0.01
+    return sorted(solids, key=lambda x: (not outer(x), -x.Volume()))
+
+
 def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, backing: float, middle: bool = False) -> dict:
     """Core and cavity of one cavity (also the punch and die of a drawing die).
 
@@ -102,11 +111,14 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
     hb = backing + max(0.0, pl - bb.zmin)             # core insert height (below the parting plane)
     upper = cq.Solid.makeBox(il, iw, ha, cq.Vector(-il / 2, -iw / 2, pl))
     lower = cq.Solid.makeBox(il, iw, hb, cq.Vector(-il / 2, -iw / 2, pl - hb))
-    pieces = sorted(upper.cut(s).Solids(), key=lambda x: -x.Volume())
+    # the cavity is the piece that reaches the sides of the insert block; the rest is what the part encloses (the core).
+    # stage 78c (sample plastic_large, deep tub, 22 mm steel round it): sorting by volume alone took the inside of the tub
+    # as the cavity, because it held more steel than the thin ring round the part - core and cavity were swapped
+    pieces = _cavity_first(upper.cut(s).Solids(), il, iw)
     if not middle and len(pieces) == 1:
         # nothing enclosed: maybe the open side is the other end (ribs or bosses made the section test pick it): try it
         f = s.rotate((0, 0, 0), (1, 0, 0), 180).translate(cq.Vector(0, 0, H))
-        fp = sorted(upper.cut(f).Solids(), key=lambda x: -x.Volume())
+        fp = _cavity_first(upper.cut(f).Solids(), il, iw)
         if len(fp) > 1:
             s, pieces, bb = f, fp, f.BoundingBox()
             ops.append(("flip", H))
