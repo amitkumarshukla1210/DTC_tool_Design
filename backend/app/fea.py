@@ -202,12 +202,14 @@ _MESHER = r"""
 import json, sys
 import gmsh
 step, size, algo, out, most, curv = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], int(float(sys.argv[5])), float(sys.argv[6])
+spread = int(sys.argv[7]) if len(sys.argv) > 7 else 1
 gmsh.initialize(["-noenv"])
 gmsh.option.setNumber("General.Terminal", 0)
 gmsh.model.add("part")
 gmsh.model.occ.importShapes(step)
 gmsh.model.occ.synchronize()
 gmsh.option.setNumber("Mesh.MeshSizeMax", size)
+gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", spread)  # 0: the fine size of small holes stays at the holes
 gmsh.option.setNumber("Mesh.Algorithm", algo)
 gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curv)  # elements per full circle: a slender core pin (Ø3) gets several elements
 gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)       # mid-side nodes on straight edges: no inverted elements on curved faces
@@ -232,12 +234,14 @@ gmsh.finalize()
 ATTEMPTS = ((1.0, 6), (1.0, 1), (0.5, 6), (0.5, 1), (0.25, 6))
 
 
-def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: float = 250000, curv: float = 12, coarsen: int = 0):
+def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: float = 250000, curv: float = 12, coarsen: int = 0,
+          spread: int = 1):
     """Second-order tetrahedra of a CadQuery shape: (nodes {id: (x, y, z)}, elements [(id, [10 node ids])], element size used).
     Gmsh runs in its own Python process: it needs the main thread (signals) and keeps one global model.
     start: the first of ATTEMPTS to try; used (a list) gets the number of the attempt that meshed. most: the largest number of
     elements (Design rules → fea_max_elements); a bigger mesh stops the check (a finer attempt would only be bigger). curv: elements
-    around a full circle of a curved face (Design rules → fea_mesh_per_circle)."""
+    around a full circle of a curved face (Design rules → fea_mesh_per_circle). spread 1: Gmsh carries the element size of the
+    edges across each face (as before); 0: the fine size of small holes stays near the holes (used when a mesh is too big)."""
     import json
     import sys
     import cadquery as cq
@@ -251,7 +255,8 @@ def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: fl
                 continue
             out.unlink(missing_ok=True)
             try:
-                r = subprocess.run([sys.executable, "-c", _MESHER, str(step), str(size * factor), str(algo), str(out), str(most), str(curv)],
+                r = subprocess.run([sys.executable, "-c", _MESHER, str(step), str(size * factor), str(algo), str(out), str(most), str(curv),
+                                    str(spread)],
                                    capture_output=True, text=True, timeout=MESH_SECONDS)
             except subprocess.TimeoutExpired:
                 raise TooSlow(f"Gmsh took more than {MESH_SECONDS // 60} minutes to mesh the part at {size * factor:g} mm.", 0) from None
@@ -260,9 +265,14 @@ def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: fl
                 # stage 74: a large die is meshed coarser by itself (elements grow with 1 / size³) instead of failing;
                 # the size used is in the result and the report. Only when even that is too big does the check stop.
                 # small round features keep their fine elements, so the curvature setting is halved on each try too
+                # stage 78c (real 1000 t mould, B plate 1000 x 1000 x 230 with 7 mm ejector pin holes): Gmsh carried the
+                # fine size of the small holes across the whole 1 m face - 6 million elements even at 43 mm, 213,000 at
+                # 3,794 mm. First the same size with the fine size kept at the holes (52,740 elements at 43 mm), then coarser.
+                if spread:
+                    return _mesh(shape, size, k, used, most, curv, coarsen, 0)
                 if coarsen < 5:
                     coarser = size * factor * max(1.3, (n / most) ** (1 / 2) * 1.2)
-                    return _mesh(shape, coarser / ATTEMPTS[0][0], 0, used, most, max(4.0, curv / 2) if curv else 0, coarsen + 1)
+                    return _mesh(shape, coarser / ATTEMPTS[0][0], 0, used, most, max(4.0, curv / 2) if curv else 0, coarsen + 1, 0)
                 raise FeaError(f"The mesh at {size * factor:g} mm would have {n:,} elements, more than fea_max_elements ({most:,.0f}, "
                                "Mould & die database → Design rules): the solver would need more memory than allowed. Make fea_mesh_mm "
                                "larger, or raise fea_max_elements if this PC has the memory (about 1 GB per 130,000 elements).")
