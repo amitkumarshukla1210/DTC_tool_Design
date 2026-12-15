@@ -617,9 +617,9 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
             "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
             "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
                         else _support_text(strip, back_top)), "strip_mm": None if bands else strip,
-            "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
+            "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": ((f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
                                      f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else "")
-            + (f" {flat:,} flat elements (no volume, on a flat face) left out: they hold no steel." if flat else ""), "is_example": R["is_example"],
+            + (f" {flat:,} flat elements (no volume, on a flat face) left out: they hold no steel." if flat else "")).strip(), "is_example": R["is_example"],
             "flat_dropped": flat,
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
 
