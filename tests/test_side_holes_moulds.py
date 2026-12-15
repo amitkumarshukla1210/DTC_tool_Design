@@ -107,7 +107,7 @@ def test_mould_with_side_holes_end_to_end(material, process, slide_line):
         assert sum(n.startswith("Heel block") for n in names) == holes
         core = next(c for c in des["components"] if c.name == "Core insert")
         assert core.size[2] > H                                      # the inside of the part, not a flat plate
-        assert not any("Designer review needed" in n for n in des["notes"])
+        assert not any("Designer review needed" in n for n in des["notes"]), [n for n in des["notes"] if "Designer" in n]
     assert costs[0] < costs[1] < costs[2]
 
 

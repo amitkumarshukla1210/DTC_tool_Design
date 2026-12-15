@@ -158,7 +158,11 @@ def analyze(vertices, triangles, part_type: str, projected_area_mm2: dict) -> di
         nrm = (best["n"][idx] * a[:, None]).sum(axis=0) / a.sum()
         cen = (tri[idx].mean(axis=1) * a[:, None]).sum(axis=0) / a.sum()
         lateral = [i for i in range(3) if i != ax]
-        outward = float(np.dot(nrm[lateral], (cen - centre)[lateral])) >= 0
+        side = float(np.linalg.norm(nrm[lateral]))
+        if side >= AMBIGUOUS_SIDE * max(float(np.linalg.norm(nrm)), 1e-12):
+            outward = float(np.dot(nrm[lateral], (cen - centre)[lateral])) >= 0
+        else:                                        # flat to the opening: the bore of a side hole or a ledge inside
+            outward = _reachable(tri, cen + nrm / max(float(np.linalg.norm(nrm)), 1e-12) * p["undercut_offset_mm"], lateral)
         kind = "slide" if outward or part_type != "plastic" else "lifter"
         regions.append({"kind": kind, "area_mm2": float(a.sum() * 1.0), "centre_mm": [round(float(x), 2) for x in cen],
                         "reason": ("faces outward from the part, shadowed along the opening direction: side action (slide)"
@@ -172,6 +176,33 @@ def analyze(vertices, triangles, part_type: str, projected_area_mm2: dict) -> di
             "regions": regions, "slides": slides, "lifters": lifters,
             "undercut_area_cm2": best["undercut_area_mm2"] / 100, "rules": p, "triangles": len(tri),
             "sampled": best["step"] > 1, "_mask": best["hit"]}
+
+
+AMBIGUOUS_SIDE = 0.3
+
+
+def _reachable(tri: np.ndarray, point: np.ndarray, lateral: list) -> bool:
+    """True when a straight side path leaves the part from just off the region (a slide can reach it from outside).
+    Root cause (stage 78e): the top and bottom halves of a round hole through a side wall face up / down; their sideways
+    direction averages to zero and rounding made it 'inward', so a round side hole was costed as a lifter too."""
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+    e1, e2 = b - a, c - a
+    for i in lateral:
+        for sgn in (1.0, -1.0):
+            d = np.zeros(3)
+            d[i] = sgn
+            h = np.cross(d, e2)
+            det = (e1 * h).sum(axis=1)
+            ok = np.abs(det) > 1e-12
+            inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+            s = point - a
+            u = (s * h).sum(axis=1) * inv
+            q = np.cross(s, e1)
+            v = (q * d).sum(axis=1) * inv
+            t = (e2 * q).sum(axis=1) * inv
+            if not (ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-6)).any():
+                return True
+    return False
 
 
 def _groups(regions: list, kind: str, ax: int, p: dict) -> int:

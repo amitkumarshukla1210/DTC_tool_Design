@@ -2655,15 +2655,23 @@ def _found_actions(rev: dict, part_type: str) -> dict:
     side and group). Before, the tool cost and the mould design took only the typed number (default none), so a part with
     a hole through a side wall had no slide in its cost or design."""
     none = {"slides": 0, "lifters": 0, "regions": 0}
-    if part_type not in ("plastic", "die_casting", "eps", "blow", "foundry") or not rev or not rev.get("file_id"):
+    # blow moulding (stage 78e): the inside of a bottle is blown air - its shadowed inside faces are no undercut, and the
+    # halves open across the part; a slide is typed when one is needed (as before stage 78d)
+    if part_type not in ("plastic", "die_casting", "eps", "foundry") or not rev or not rev.get("file_id"):
         return none
     rules = {k: (r["value"], r["is_example"]) for k, r in sorted(mould_db.sizing_rules(part_type).items()) if k.startswith("undercut")}
-    key = (rev["file_id"], part_type, repr(rules))
-    if key in _FOUND:
-        return _FOUND[key]
     try:
         with db.engine().connect() as conn:
             row = conn.execute(select(db.files).where(db.files.c.id == rev["file_id"])).mappings().first()
+    except Exception:  # noqa: BLE001
+        return none
+    if row is None:
+        return none
+    # keyed by the file's content, not its id: an id is reused by another file after a database restore or reset (stage 78e)
+    key = (row["sha256"], part_type, repr(rules))
+    if key in _FOUND:
+        return _FOUND[key]
+    try:
         path = file_store.path_of(dict(row))
         verts, tris = _part_mesh(path)
         res = concept.analyze(verts, tris, part_type, rev["geometry"]["projected_area_mm2"])
@@ -3991,6 +3999,13 @@ def tool_design_now(part_id: int, fresh: bool = False, again: bool = False) -> d
 
 
 def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
+    """The tool designs, each checked against what the part needs (stage 78d design self-checks)."""
+    from . import design_check
+    d, rev, designs = _tool_designs_make(part_id, key)
+    return d, rev, design_check.apply(part_id, rev, designs)
+
+
+def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
     """(part, revision, [(stage no, design)]) - every die stage of a sheet-metal part or the mould of a moulded part,
     designed in 3D from the current revision and the stored (else live) tool cost."""
     from . import die_cost, die_support, mould_design, tool_design

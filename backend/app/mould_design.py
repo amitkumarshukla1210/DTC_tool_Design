@@ -107,8 +107,8 @@ class _Slicer:
         if not polys:
             return Polygon()
         area = Polygon()
-        for q in sorted(polys, key=lambda x: -x.area):       # even-odd: a loop inside another is a hole
-            area = area.symmetric_difference(q)
+        for q in polys:                                      # even-odd over the loops: a loop inside another is a hole
+            area = area.symmetric_difference(Polygon(q.exterior))
         return area.buffer(0)
 
 
@@ -133,6 +133,19 @@ def _prism(poly, lo: float, hi: float):
     except Exception:  # noqa: BLE001 - an outline OpenCascade cannot take: its bounding box instead
         x0, y0, x1, y1 = q.bounds
         return cq.Solid.makeBox(x1 - x0, y1 - y0, hi - lo, cq.Vector(x0, y0, lo))
+
+
+def _has_inside(s, bb, pl: float) -> bool:
+    """The part has an inside open at its open side: the cross-section just above the parting plane is a ring whose hole is
+    at least 5 % of the part's footprint (a tub, a cover)."""
+    try:
+        S = _Slicer(s).at(pl + max(0.5, 0.02 * (bb.zmax - pl)))
+    except Exception:  # noqa: BLE001
+        return False
+    geoms = list(S.geoms) if S.geom_type == "MultiPolygon" else [S]
+    from shapely.geometry import Polygon
+    holes = sum(Polygon(r).area for g in geoms if g.geom_type == "Polygon" for r in g.interiors)
+    return holes > 0.05 * bb.xlen * bb.ylen
 
 
 def side_holes(s, bb, pl: float, close_mm: float, step_mm: float, margin: float = 0.5) -> list:
@@ -305,11 +318,51 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
         enclosed = pieces[1] if len(pieces) == 2 else cq.Compound.makeCompound(pieces[1:])
         core = core.fuse(*pieces[1:]).clean()
         notes.append("Core formed by the region the part encloses (inside of the part).")
-    elif not middle and lo < 0.6 * _section_area(s, H * 0.5):
+    elif not middle and (lo < 0.6 * _section_area(s, H * 0.5) or _has_inside(s, bb, pl)):
+        # stage 78d: also a part whose opening shows at its open side (a tub) but whose inside stayed joined to the outside
+        # (an opening in a side wall wider than side_hole_close_mm): before, that passed with no note at all
         notes.append("Core and cavity could not be separated cleanly (holes through the part link inside and outside): "
                      "the designer splits the shut-offs.")
     return {"part": s, "bb": bb, "H": H, "pl": pl, "cavity": cavity, "core": core, "enclosed": enclosed, "ha": ha, "hb": hb,
-            "notes": notes, "ops": ops, "side_holes": side}
+            "notes": notes, "ops": ops, "side_holes": side,
+            # blow moulds: the inside of the part is blown air, not steel, so the halves are checked by their outside only
+            "release": {} if middle else release_check(s, pl, cavity, core)}
+
+
+def release_check(s, pl: float, cavity, core, cos_min: float = 0.2, offset: float = 0.3, max_places: int = 200,
+                  min_area: float = 1.0) -> dict:
+    """Stage 78e design self-check: can each half come off the part along the opening direction?
+    The cavity moves up (+Z), the core down (-Z). A face of the part that faces down with cavity steel under it (or faces up
+    with core steel over it) locks that half: it needs a side action or a stepped parting line. Found by the user's question
+    on new STEP files: a snap bump on the OUTSIDE wall of a tub is visible from below, so the mould concept saw no undercut,
+    but the flat parting plane puts cavity steel under it - the mould could not open and nothing said so.
+    A place = connected faces of the part that face the wrong way (largest first); each is tested at its 3 largest faces.
+    Returns {"cavity": places locked, "core": places locked, "where": [[x, y, z], ...] cavity places first, design mm}."""
+    import numpy as np
+    from .concept import _regions
+    out = {"cavity": 0, "core": 0, "where": []}
+    try:
+        sl = _Slicer(s, 0.2)
+        tri = sl.v[sl.t]
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        area = np.linalg.norm(n, axis=1)
+        ok = area > 1e-9
+        n[ok] /= area[ok, None]
+        area = area / 2
+        c = tri.mean(axis=1)
+        for name, solid, sign in (("cavity", cavity, -1.0), ("core", core, 1.0)):
+            cand = np.where(ok & (sign * n[:, 2] > cos_min) & (np.abs(c[:, 2] - pl) > 0.5))[0]
+            places = [g for g in (_regions(tri, cand) if len(cand) else []) if area[g].sum() >= min_area]
+            places.sort(key=lambda g: -area[g].sum())
+            for g in places[:max_places]:
+                top = g[np.argsort(-area[g])][:3]
+                inside = sum(bool(solid.isInside(cq.Vector(*(c[i] + n[i] * offset)), 0.01)) for i in top)
+                if 2 * inside > len(top):
+                    out[name] += 1
+                    out["where"].append([round(float(v), 1) for v in c[top[0]]])          # a point on the face itself
+    except Exception:  # noqa: BLE001 - a check that cannot run says nothing here; the design self-check reports it
+        out["error"] = True
+    return out
 
 
 def _rot(p, axis: str, deg: float):
@@ -609,6 +662,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     des["gates"] = ctx.get("gates") or []
     des["cooling"] = [{k: v for k, v in c.items() if k != "xs"} for c in cooling]
     des["ops"] = sp["ops"]
+    des["release"] = sp.get("release") or {}
     if ejection and tsp:
         # stage 78c: the room under the support plate between the spacer blocks, for support pillars (FEA correction of
         # the B plate): mould coordinates; keep_out = (x, y, r) of what passes through the ejector plates
