@@ -21,6 +21,8 @@ layout for a mould) is listed as "not applicable" with the reason.
 
 from __future__ import annotations
 
+from . import timing  # noqa: E402 - speed work: seconds per step (no result changes)
+
 import io
 import json
 import os
@@ -629,6 +631,8 @@ def _run(pack_id: int) -> None:
         if it.get("status") != "failed" and str(it.get("reason", "")).startswith("trying again"):
             it.pop("reason")
         it["seconds"] = round(time.time() - t0, 1)
+        timing.record(f"Output: {it.get('group', '')}", time.time() - t0, label=it.get("label"), part_id=part_id,
+                      status=it.get("status"), reused=bool(it.get("reused")))
         done_w += w
         progress()
 

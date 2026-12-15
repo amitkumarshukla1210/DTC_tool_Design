@@ -24,6 +24,8 @@ result is scaled to its own force (a linear elastic check: deflection and stress
 
 from __future__ import annotations
 
+from . import timing  # noqa: E402 - speed work: seconds per step (no result changes)
+
 import io
 import math
 import os
@@ -830,6 +832,7 @@ def _solver_env() -> dict:
                 CCX_NPROC_RESULTS=share)
 
 
+@timing.timed("FEA (all tool parts)", lambda a, k: {"part_id": a[0] if a else k.get("part_id")})
 def run(part_id: int, progress=None) -> dict:
     """FEA of every load-carrying part of every tool of the part; each result stored with its picture.
     progress(pct, text) when it runs as a background job. Stage 77n: a part that cannot be checked is stored with its reason

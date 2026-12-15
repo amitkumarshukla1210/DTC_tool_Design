@@ -37,6 +37,8 @@ result: for the tool release of a critical part attach the report of such a prog
 
 from __future__ import annotations
 
+from . import timing  # noqa: E402 - speed work: seconds per step (no result changes)
+
 import heapq
 import math
 
@@ -435,6 +437,7 @@ def _clusters(flag: np.ndarray, a: np.ndarray, b: np.ndarray, cen: np.ndarray, a
 
 # ---------- the solver ----------
 
+@timing.timed("Flow simulation", lambda a, k: {"part_type": a[2] if len(a) > 2 else k.get("part_type")})
 def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dict, opening_axis: str, gates: int = 1,
         gate_point: list | None = None, progress=None, gate_design: dict | None = None) -> dict:
     """Flow simulation of one part (see the module text). facts: wall_mm, part_l / part_w / part_h, volume_cm3, part_weight_g,

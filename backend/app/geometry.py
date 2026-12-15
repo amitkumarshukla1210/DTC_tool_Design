@@ -7,6 +7,8 @@ that is the usual costing unit.
 
 from __future__ import annotations
 
+from . import timing  # noqa: E402 - speed work: seconds per step (no result changes)
+
 import collections
 import os
 import threading
@@ -80,6 +82,7 @@ _STEP_CACHE_LOCK = threading.Lock()
 _STEP_CACHE_SIZE = 4
 
 
+@timing.timed("STEP import", lambda a, k: {"file": os.path.basename(str(a[0] if a else k.get("path")))})
 def load_step(path: str) -> cq.Shape:
     """Read a STEP file and return a single shape holding all its solids. The last few files are kept in memory (keyed by
     path, size and time of change), so one page that asks for the part several times reads its 3D file once. Shapes are
