@@ -16,6 +16,7 @@ from . import formula, mould_db
 
 AXES = ("x", "y", "z")
 PARAMS = ("undercut_vertical_cos", "undercut_offset_mm", "undercut_min_area_mm2", "undercut_max_faces")
+OPTIONAL = ("undercut_merge_mm",)          # stage 78d; a database without the row uses 120 mm
 TOPICS = mould_db.TOPICS
 CONCEPT_VARS = {
     "part_weight_g": "Net weight of one part (g)", "wall_mm": "Most common wall (mm), 0 if unknown",
@@ -32,7 +33,8 @@ def _rules(part_type: str) -> dict:
     missing = [k for k in PARAMS if k not in rules]
     if missing:
         raise ValueError(f"Mould & die database → Sizing rules has no {', '.join(missing)} for '{part_type}'.")
-    return {k: rules[k]["value"] for k in PARAMS} | {"is_example": any(rules[k]["is_example"] for k in PARAMS)}
+    extra = {k: rules[k]["value"] for k in OPTIONAL if k in rules}
+    return {k: rules[k]["value"] for k in PARAMS} | extra | {"is_example": any(rules[k]["is_example"] for k in PARAMS)}
 
 
 def _projected_grid(tri: np.ndarray, u: int, v: int) -> dict:
@@ -164,12 +166,32 @@ def analyze(vertices, triangles, part_type: str, projected_area_mm2: dict) -> di
                                    "faces inward (inside the part) and is shadowed: lifter" if kind == "lifter" else
                                    "inward undercut in a die: a core slide is needed (no lifters in dies)")})
     regions.sort(key=lambda r: -r["area_mm2"])
+    slides, lifters = _groups(regions, "slide", ax, p), _groups(regions, "lifter", ax, p)
     return {"part_type": part_type, "opening_axis": best["axis"],
             "ranking": [{k: r[k] for k in ("axis", "undercut_area_mm2", "projected_area_mm2")} for r in ranking],
-            "regions": regions, "slides": sum(r["kind"] == "slide" for r in regions),
-            "lifters": sum(r["kind"] == "lifter" for r in regions),
+            "regions": regions, "slides": slides, "lifters": lifters,
             "undercut_area_cm2": best["undercut_area_mm2"] / 100, "rules": p, "triangles": len(tri),
             "sampled": best["step"] > 1, "_mask": best["hit"]}
+
+
+def _groups(regions: list, kind: str, ax: int, p: dict) -> int:
+    """Slides (or lifters) needed: undercut regions of one kind on the same side of the part (the lateral axis and sign of
+    their centre) and within undercut_merge_mm of each other are one side action. Stage 78d: a hole through a side wall
+    shows as two regions (its top and its bottom face) and was counted as two slides; a slide forms the whole hole."""
+    import math
+    lat = [i for i in range(3) if i != ax]
+    merge = float(p.get("undercut_merge_mm") or 120.0)
+    groups: list = []
+    for r in (x for x in regions if x["kind"] == kind):
+        c = r["centre_mm"]
+        side = max(lat, key=lambda i: abs(c[i]))
+        key = (side, c[side] >= 0)
+        g = next((g for g in groups if g["key"] == key and any(math.dist(c, q) <= merge for q in g["pts"])), None)
+        if g is None:
+            groups.append({"key": key, "pts": [c]})
+        else:
+            g["pts"].append(c)
+    return len(groups)
 
 
 def proposals(part_type: str, facts: dict) -> list[dict]:

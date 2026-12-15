@@ -71,6 +71,142 @@ def _ray_top(shape, x: float, y: float, z0: float):
     return min(zs) if zs else None
 
 
+class _Slicer:
+    """Cross-sections of a shape at any height, cut from its triangle mesh (numpy + shapely; stage 78d: OpenCascade sections
+    crashed on the edges at the top and bottom of a round side hole)."""
+
+    def __init__(self, shape, tol: float = 0.05):
+        import numpy as np
+        verts, tris = shape.tessellate(tol, 0.2)
+        self.v = np.array([(p.x, p.y, p.z) for p in verts], dtype=float)
+        self.t = np.array(tris, dtype=np.int64)
+
+    def at(self, z: float):
+        import numpy as np
+        from shapely.geometry import LineString, Polygon
+        from shapely.ops import polygonize, unary_union
+        v, t = self.v, self.t
+        zz = v[:, 2] - z
+        zz[np.abs(zz) < 1e-7] = 1e-7                     # no vertex exactly on the plane
+        s = np.sign(zz[t])
+        cross = t[(s.min(axis=1) < 0) & (s.max(axis=1) > 0)]
+        if not len(cross):
+            return Polygon()
+        segs = []
+        for tri in cross:
+            pts = []
+            for a, b in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
+                if (zz[a] < 0) != (zz[b] < 0):
+                    lo, hi = (a, b) if a < b else (b, a)            # the same edge gives the same point in both triangles
+                    f = zz[lo] / (zz[lo] - zz[hi])
+                    q = v[lo] + f * (v[hi] - v[lo])
+                    pts.append((round(float(q[0]), 6), round(float(q[1]), 6)))
+            if len(pts) == 2 and pts[0] != pts[1]:
+                segs.append(LineString(pts))
+        polys = list(polygonize(unary_union(segs)))
+        if not polys:
+            return Polygon()
+        area = Polygon()
+        for q in sorted(polys, key=lambda x: -x.area):       # even-odd: a loop inside another is a hole
+            area = area.symmetric_difference(q)
+        return area.buffer(0)
+
+
+def _section_polys(shape, z: float):
+    """The cross-section of the shape at height z as one shapely (Multi)Polygon (empty if none)."""
+    return _Slicer(shape).at(z)
+
+
+def _prism(poly, lo: float, hi: float):
+    """A vertical prism of a shapely polygon outline (its points cleaned: no repeats, no straight-line middles)."""
+    q = poly.simplify(0.02, preserve_topology=True)
+    pts = []
+    for x, y in list(q.exterior.coords)[:-1]:
+        if not pts or abs(x - pts[-1][0]) > 1e-4 or abs(y - pts[-1][1]) > 1e-4:
+            pts.append((x, y))
+    if len(pts) > 2 and abs(pts[0][0] - pts[-1][0]) < 1e-4 and abs(pts[0][1] - pts[-1][1]) < 1e-4:
+        pts.pop()
+    if len(pts) < 3:
+        return None
+    try:
+        return cq.Workplane("XY").workplane(offset=lo).polyline(pts).close().extrude(hi - lo).val()
+    except Exception:  # noqa: BLE001 - an outline OpenCascade cannot take: its bounding box instead
+        x0, y0, x1, y1 = q.bounds
+        return cq.Solid.makeBox(x1 - x0, y1 - y0, hi - lo, cq.Vector(x0, y0, lo))
+
+
+def side_holes(s, bb, pl: float, close_mm: float, step_mm: float, margin: float = 0.5) -> list:
+    """Stage 78d: the holes through the side walls of a part (open side down at pl), found slice by slice: at each height the
+    wall outline is closed over gaps up to 2 × close_mm wide; a gap that joins the inside of the part to the outside, and is
+    a slot open to the parting plane is a shut-off of the core (open = True), any other is a side hole for a slide.
+    Returns [{"solid": prism of the hole (a little larger), "dir": (ux, uy) the side it opens to, "z": (z0, z1),
+    "centre": (x, y), "open": bool}] - one per hole.""" 
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    H = bb.zmax - pl
+    if H <= 2 * step_mm:
+        return []
+    cut = _Slicer(s)
+
+    def gaps(z):
+        S = cut.at(z)
+        if S.is_empty:
+            return [], Polygon()
+        C = S.buffer(close_mm, join_style=2, mitre_limit=5).buffer(-close_mm, join_style=2, mitre_limit=5)
+        geoms = list(C.geoms) if C.geom_type == "MultiPolygon" else [C]
+        inside = unary_union([Polygon(r) for g in geoms for r in g.interiors]) if geoms else Polygon()
+        if inside.is_empty:
+            return [], inside
+        outer = unary_union([Polygon(g.exterior) for g in geoms]).boundary
+        D = C.difference(S)
+        parts = list(D.geoms) if D.geom_type in ("MultiPolygon", "GeometryCollection") else [D]
+        keep = [d for d in parts if d.geom_type == "Polygon" and d.area > 1e-3 and d.distance(inside) < 0.05
+                and d.distance(outer) < 0.05]
+        return keep, inside
+    rim, _ = gaps(pl + min(1.0, 0.01 * H))
+    holes: list = []
+    z = pl + step_mm
+    while z < bb.zmax - 0.5 * step_mm:
+        found, inside = gaps(z)
+        for d in found:
+            open_pl = any(d.intersects(r) for r in rim)        # a slot open to the parting plane: a shut-off of the core
+            ctr = d.centroid
+            ic = inside.centroid
+            vx, vy = ctr.x - ic.x, ctr.y - ic.y
+            dirn = (1 if vx > 0 else -1, 0) if abs(vx) >= abs(vy) else (0, 1 if vy > 0 else -1)
+            g0 = d
+            g = d.buffer(margin, join_style=2, mitre_limit=5)
+            h = next((h for h in holes if h["dir"] == dirn and h["z"][1] >= z - step_mm - 1e-6 and h["poly"].buffer(1.0).intersects(g)), None)
+            if h is None:
+                h = {"dir": dirn, "z": [z - step_mm / 2, z + step_mm / 2], "poly": g, "open": open_pl, "poly0": g0}
+                holes.append(h)
+            h["z"][1] = z + step_mm / 2
+            h["poly"] = h["poly"].union(g)
+            h["poly0"] = h["poly0"].union(g0)
+        z += step_mm
+    out = []
+    for h in holes:
+        # one prism per hole: the footprint of every slice of the hole, from one step below it to one step above it; the
+        # part's own wall takes back what lies in the wall, so what is left of it in the steel is the exact hole shape
+        # (slices fused one by one crashed OpenCascade on a round hole)
+        g = h["poly"].buffer(0)
+        polys = [q for q in (list(g.geoms) if g.geom_type == "MultiPolygon" else [g]) if q.area > 1e-3]
+        if not polys:
+            continue
+        lo, hi = (pl if h["open"] else h["z"][0] - step_mm), h["z"][1] + step_mm
+        prisms = [p_ for p_ in (_prism(q, lo, hi) for q in polys) if p_ is not None]
+        if not prisms:
+            continue
+        solid = prisms[0].fuse(*prisms[1:]).clean() if len(prisms) > 1 else prisms[0]
+        g0 = h["poly0"].buffer(0)
+        exact = [p_ for p_ in (_prism(q, lo, hi) for q in (list(g0.geoms) if g0.geom_type == "MultiPolygon" else [g0])
+                               if q.area > 1e-3) if p_ is not None]
+        c = g.centroid
+        out.append({"solid": solid, "exact": (exact[0].fuse(*exact[1:]).clean() if len(exact) > 1 else exact[0]) if exact else solid,
+                    "dir": h["dir"], "z": (h["z"][0], h["z"][1]), "centre": (c.x, c.y), "open": h["open"]})
+    return out
+
+
 def _cavity_first(solids, il: float, iw: float) -> list:
     """The pieces of the upper block, the cavity first: the piece that reaches the sides of the insert (il × iw), then by
     volume."""
@@ -80,7 +216,8 @@ def _cavity_first(solids, il: float, iw: float) -> list:
     return sorted(solids, key=lambda x: (not outer(x), -x.Volume()))
 
 
-def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, backing: float, middle: bool = False) -> dict:
+def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, backing: float, middle: bool = False,
+                      close_mm: float = 0.0, step_mm: float = 1.0) -> dict:
     """Core and cavity of one cavity (also the punch and die of a drawing die).
 
     The part (× 1 + shrink) is turned so its opening direction is +Z and its open side is down; the parting plane is the
@@ -122,6 +259,45 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
         if len(fp) > 1:
             s, pieces, bb = f, fp, f.BoundingBox()
             ops.append(("flip", H))
+    side = []
+    if not middle and len(pieces) == 1 and close_mm > 0:
+        # stage 78d: holes through the side walls join the inside of the part to the outside, so the block was one piece and
+        # the inside of the part went to the cavity. The holes are closed for the split; the steel in each hole is a side
+        # core on its own slide.
+        side = side_holes(s, bb, pl, close_mm, step_mm)
+        if side:
+            plug = side[0]["solid"].fuse(*[h["solid"] for h in side[1:]]).clean() if len(side) > 1 else side[0]["solid"]
+            closed = s.fuse(plug).clean()
+            pc = _cavity_first(upper.cut(closed).Solids(), il, iw)
+            if len(pc) > 1:
+                pieces = pc
+                for h in side:
+                    # the side core: the steel in the hole itself (the prism of the gap between the wall faces, less the
+                    # wall); the 0.5 mm the closing reached past it stays with the core / cavity it belongs to
+                    h["core"] = h["exact"].cut(s).intersect(upper)
+                    margin_ = h["solid"].cut(s).intersect(upper).cut(h["core"])
+                    h["_margin"] = margin_
+                outer_, inner_ = [], []
+                for h in side:
+                    hc = (h["centre"][0] ** 2 + h["centre"][1] ** 2) ** 0.5
+                    for m_ in (h.pop("_margin").Solids() if h.get("_margin") is not None else []):
+                        mc = m_.Center()
+                        (inner_ if (mc.x ** 2 + mc.y ** 2) ** 0.5 < hc else outer_).append(m_)
+                if outer_:
+                    pieces[0] = pieces[0].fuse(*outer_).clean()
+                if inner_ and len(pieces) > 1:
+                    pieces[1] = pieces[1].fuse(*inner_).clean()
+                shut = [h for h in side if h["open"]]
+                side = [h for h in side if not h["open"]]
+                if shut:                      # slots open to the parting plane: the core forms them (shut-off), no slide
+                    pieces = [pieces[0]] + [pieces[1].fuse(*[h["core"] for h in shut]).clean()] + pieces[2:] \
+                        if len(pieces) > 1 else pieces
+                    notes.append(f"{len(shut)} slot(s) open to the parting plane formed by the core (shut-off).")
+                if side:
+                    notes.append(f"{len(side)} hole(s) through the side walls: closed for the core / cavity split; the "
+                                 "steel in each is a side core on a slide.")
+            else:
+                side = []
     cavity = pieces[0]
     core = lower.cut(s) if middle or pl > bb.zmin + 1e-6 else lower
     enclosed = None
@@ -133,7 +309,7 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
         notes.append("Core and cavity could not be separated cleanly (holes through the part link inside and outside): "
                      "the designer splits the shut-offs.")
     return {"part": s, "bb": bb, "H": H, "pl": pl, "cavity": cavity, "core": core, "enclosed": enclosed, "ha": ha, "hb": hb,
-            "notes": notes, "ops": ops}
+            "notes": notes, "ops": ops, "side_holes": side}
 
 
 def _rot(p, axis: str, deg: float):
@@ -189,7 +365,8 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     il, iw = val("v:insert_each_l", bb0.xlen + 50), val("v:insert_each_w", bb0.ylen + 50)
     gapc = val("v:insert_gap_mm", 10)
     backing = val("v:insert_backing_mm", rules("cavity_wall_mm"))
-    sp = split_core_cavity(shape, axis, shrink, il, iw, backing, middle=part_type == "blow")
+    sp = split_core_cavity(shape, axis, shrink, il, iw, backing, middle=part_type == "blow",
+                           close_mm=rules("side_hole_close_mm", 0.0), step_mm=rules("side_hole_step_mm", 1.0))
     s, bb, H, pl, cavity, core, ha, hb = (sp[k] for k in ("part", "bb", "H", "pl", "cavity", "core", "ha", "hb"))
     notes = [f"Cavity and core = part × {1 + shrink:g} (shrinkage {rules('shrinkage_pct'):g} %)."] + sp["notes"] + \
         ["Vents at the parting line, polish and texture as the part drawing: by the mould designer."]
@@ -418,7 +595,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
            "pl": pl, "ha": ha, "hb": hb, "cells": cells, "il": il, "iw": iw, "L": L, "W": W, "ta": ta, "tb": tb, "tc": tc,
            "z_tc": z_tc, "z_ret": z_ret, "ej_ret_h": ej_ret_h, "ejection": ejection, "pocket_w": pocket_w, "base_mat": base_mat,
            "base_make": base_make, "core_mat": km, "stack": z_tc + (tc or 0) - z_bc if tc else (pl + ta) - (pl - tb),
-           "systems": systems, "cooling": cooling, "pocket_l": pocket_l}
+           "systems": systems, "cooling": cooling, "pocket_l": pocket_l, "side_holes": sp.get("side_holes") or []}
     mould_features.apply(ctx)
     # the moulded part (reference)
     comps.append(Comp("Moulded part (reference)", s, [(x, y, 0.0) for x, y in cells], kind="ref", size=(bb.xlen, bb.ylen, bb.zlen),
@@ -569,7 +746,27 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     # core box: the region the casting encloses (open side down), when there is one
     core_line = _line(lines, "Core box")
     if (core_line.get("quantity") or 0) > 0:
-        sp = split_core_cavity(shape, axis, shrink, bb.xlen + 60, bb.ylen + 60, 30)
+        sp = split_core_cavity(shape, axis, shrink, bb.xlen + 60, bb.ylen + 60, 30,
+                               close_mm=rules("side_hole_close_mm", 0.0), step_mm=rules("side_hole_step_mm", 1.0))
+        for k, h in enumerate(sp.get("side_holes") or [], start=1):
+            # stage 78d: a hole through a side wall of the casting: a small sand core of its own (core prints both ends)
+            hb_ = h["core"].BoundingBox()
+            prn = 15.0
+            ux, uy = h["dir"]
+            box = cq.Solid.makeBox(hb_.xlen + 2 * prn + (2 * prn if ux else 0), hb_.ylen + 2 * prn + (2 * prn if uy else 0),
+                                   hb_.zlen + 2 * prn, cq.Vector(hb_.xmin - 2 * prn, hb_.ymin - 2 * prn, hb_.zmin - prn))
+            shape_ = h["core"].fuse(cq.Solid.makeBox(hb_.xlen + (2 * prn if ux else 0), hb_.ylen + (2 * prn if uy else 0),
+                                                     hb_.zlen, cq.Vector(hb_.xmin - (prn if ux else 0), hb_.ymin - (prn if uy else 0),
+                                                                         hb_.zmin))).clean()
+            sbox = box.cut(shape_)
+            kb = sbox.BoundingBox()
+            comps.append(Comp(f"Side core box {k}", sbox.translate(cq.Vector(-kb.xmin, -kb.ymin, -kb.zmin)),
+                              [(L / 2 + 80, -W / 2 + 80 * k, pl - hd)], material=core_line.get("grade") or pm, color="hard",
+                              size=(kb.xlen, kb.ylen, kb.zlen), drawing="solid",
+                              notes=[f"Sand core of the hole through the side wall ({'X' if ux else 'Y'} side), core prints "
+                                     f"{prn:g} mm both ends (stage 78d)", "Shown beside the flasks"]))
+        if sp.get("side_holes"):
+            notes.append(f"{len(sp['side_holes'])} hole(s) through the side walls: a sand core and core box each.")
         if sp["enclosed"] is not None:
             enc = sp["enclosed"]
             eb = enc.BoundingBox()
