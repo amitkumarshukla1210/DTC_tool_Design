@@ -247,14 +247,28 @@ def fea(f, P, pt, pid):
             return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d}"
                       + (f" after {attempt} correction(s)" if attempt else ""), revisions=revs)
         if not s.get("fix_offered"):
-            names = ", ".join(f"{tn} / {pn}" for tn, pn, _ in bad)
+            names = ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad)
             return _v("Fail", f"over the limit, no correction offered: {names}", revisions=revs)
         st, prop = f.get(f"{P}/fea/fix")
         keys = [d["key"] for d in prop.get("dies", [])] if st == 200 else []
         st, done = f.post(f"{P}/fea/fix", {"dies": keys, "note": f"flow check correction {attempt + 1}"})
         if st != 200:
             return _v("Fail", "correction could not be applied: " + _detail(done), revisions=revs)
-    return _v("Fail", f"still over the limit after {MAX_FIX} corrections", revisions=revs)
+    return _v("Fail", f"still over the limit after {MAX_FIX} corrections: "
+              + ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad), revisions=revs)
+
+
+def _why(r: dict) -> str:
+    """Why one FEA run is not OK: the error, or the bend / stress against its limit."""
+    if r.get("failed"):
+        return "run failed: " + str(r.get("error") or "")[:120]
+    out = []
+    if not r.get("ok_deflection", True):
+        out.append(f"bend {r.get('max_deflection_mm')} > {r.get('limit_deflection_mm')} mm")
+    if not r.get("ok_stress", True):
+        out.append(f"stress {r.get('max_von_mises_mpa')} > {r.get('limit_stress_mpa')} MPa")
+    return "; ".join(out) or "not OK"
+
 
 
 def tool_bom(f, P, pt):
@@ -280,7 +294,12 @@ def tool_cost(f, P, pt):
         s2, b = f.get(f"{P}/tool-cost/export.{k}")
         if s2 != 200 or A._check_file(k, b.content):
             return _v("Fail", f"tool cost {k} does not open")
-    return _v("Pass", f"tool ₹{t:,.0f}, part ₹{(part.get('piece_cost_inr') or 0):,.2f}", tool_inr=t, piece_inr=part.get("piece_cost_inr"))
+    s3, pc = f.get(f"{P}/piece-cost")
+    pc = pc if s3 == 200 else {}
+    piece = (pc.get("latest") or {}).get("piece_cost_inr")
+    if not piece or piece <= 0:
+        return _v("Fail", f"tool ₹{t:,.0f}, but no part cost: {pc.get('problem') or 'not stored'}", tool_inr=t)
+    return _v("Pass", f"tool ₹{t:,.0f}, part ₹{piece:,.2f}", tool_inr=t, piece_inr=piece)
 
 
 def output_pack(f, P, pt, pid):
