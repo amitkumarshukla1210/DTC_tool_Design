@@ -25,7 +25,7 @@ async function init() {
     $("newGroups").innerHTML = groupBoxes([], "groups");
   }
   const tabOk = { users: isAdmin, account: true, activity: info.mine.view_activity,
-    backups: info.mine.backups || info.mine.update_app, drawings: true, bot: isAdmin, autorates: isAdmin };
+    backups: info.mine.backups || info.mine.update_app, drawings: true, bot: isAdmin, autorates: isAdmin, gpu: isAdmin };
   document.querySelectorAll("#tabs [data-tab]").forEach((b) => (b.hidden = !tabOk[b.dataset.tab]));
   $("updateArea").hidden = !info.mine.update_app;
   $("updateManual").hidden = !info.mine.update_app;
@@ -39,7 +39,7 @@ function show(tab) {
   history.replaceState(null, "", `?tab=${tab}`);
   status($("status"), "");
   ({ users: loadUsers, activity: () => loadActivity(false), backups: loadBackups, drawings: loadDrawing, bot: loadBot,
-     autorates: loadAutoRates })[tab]?.();
+     autorates: loadAutoRates, gpu: loadGpu })[tab]?.();
 }
 $("tabs").addEventListener("click", (e) => {
   const b = e.target.closest("[data-tab]");
@@ -358,3 +358,80 @@ $("autoRun").addEventListener("click", async () => {
     setTimeout(loadAutoRates, 1500);
   } catch (e) { status($("status"), e.message, "error"); }
 });
+
+
+// ---------- GPU Settings (optional remote GPU engine; Off = this laptop, as before) ----------
+const GPU_COLOR = { off: "#9ca3af", starting: "#f59e0b", ready: "#16a34a", busy: "#2563eb", error: "#dc2626" };
+const GPU_WORD = { off: "Off", starting: "Starting", ready: "Ready", busy: "Busy", error: "Not reachable" };
+let gpuTimer = null;
+function gpuShowMode() {
+  const m = $("gpuMode").value;
+  $("gpuCloud").hidden = m !== "gcloud";
+  $("gpuColab").hidden = m !== "colab";
+  ["gpuTest", "gpuStart", "gpuStop"].forEach((id) => ($(id).disabled = m === "off"));
+}
+function gpuShow(s) {
+  $("gpuMode").value = s.mode;
+  $("gpuUrl").value = s.url || "";
+  $("gpuUser").value = s.user_id || "";
+  $("gpuProject").value = s.gcp_project || "";
+  $("gpuZone").value = s.gcp_zone || "";
+  $("gpuInstance").value = s.gcp_instance || "";
+  $("gpuFolder").value = s.drive_folder || "";
+  $("gpuKey").value = "";
+  $("gpuPass").value = "";
+  $("gpuKeyNote").textContent = s.has_api_key ? `Saved key: ${s.api_key_masked}` : "No key saved yet.";
+  $("gpuSaNote").textContent = s.service_account.saved ? `Service account saved: ${s.service_account.email}` : "No service account saved (Start / Stop then only from the Google Cloud console).";
+  $("gpuFile").textContent = `Settings file on this laptop: ${s.config_file}`;
+  gpuShowMode();
+}
+async function gpuLight() {
+  clearTimeout(gpuTimer);
+  if ($("tab-gpu").hidden) return;
+  try {
+    const st = await api("/api/gpu/status");
+    $("gpuLight").style.color = GPU_COLOR[st.state] || "#9ca3af";
+    $("gpuState").textContent = GPU_WORD[st.state] || st.state;
+    $("gpuText").textContent = st.text || "";
+  } catch (err) { $("gpuText").textContent = err.message; }
+  gpuTimer = setTimeout(gpuLight, 15000);
+}
+async function loadGpu() {
+  gpuShow(await api("/api/admin/gpu"));
+  gpuLight();
+}
+$("gpuMode").addEventListener("change", gpuShowMode);
+$("gpuForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = new FormData($("gpuForm"));
+  const body = Object.fromEntries([...f.entries()].filter(([k]) => k !== "file"));
+  try {
+    gpuShow(await api("/api/admin/gpu", { method: "PUT", body: JSON.stringify(body) }));
+    status($("status"), "GPU settings saved on this laptop.", "ok");
+    gpuLight();
+  } catch (err) { status($("status"), err.message, "error"); }
+});
+$("gpuSa").addEventListener("change", async () => {
+  const file = $("gpuSa").files[0];
+  if (!file) return;
+  const fd = new FormData();
+  fd.append("file", file);
+  try {
+    const r = await fetch("/api/admin/gpu/service-account", { method: "POST", body: fd });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    gpuShow(j);
+    status($("status"), "Service account saved on this laptop.", "ok");
+  } catch (err) { status($("status"), err.message, "error"); }
+  $("gpuSa").value = "";
+});
+for (const [id, act, word] of [["gpuTest", "test", "Testing"], ["gpuStart", "start", "Starting"], ["gpuStop", "stop", "Stopping"]]) {
+  $(id).addEventListener("click", async () => {
+    status($("status"), `${word}…`);
+    try {
+      const r = await api(`/api/admin/gpu/${act}`, { method: "POST" });
+      status($("status"), r.text || "Done.", r.ok === false ? "error" : "ok");
+    } catch (err) { status($("status"), err.message, "error"); }
+    gpuLight();
+  });
+}

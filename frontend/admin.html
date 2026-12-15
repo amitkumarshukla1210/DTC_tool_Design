@@ -47,6 +47,7 @@
             <button role="tab" class="btn btn-outline" data-tab="drawings" aria-selected="false">Drawings (logo)</button>
             <button role="tab" class="btn btn-outline" data-tab="bot" aria-selected="false">AI assistant</button>
             <button role="tab" class="btn btn-outline" data-tab="autorates" aria-selected="false">Monthly rates</button>
+            <button role="tab" class="btn btn-outline" data-tab="gpu" aria-selected="false">GPU Settings</button>
           </div>
           <span class="spacer"></span>
           <span class="note" id="whoami"></span>
@@ -171,6 +172,43 @@
         <p class="note">Get a key on <b>console.anthropic.com</b> → API keys (your company's Anthropic account; usage is billed there).
           The key is kept in this installation's project database (never in GitHub) and is never shown again, only its last 4
           characters. Backups contain it, so keep backup files safe.</p>
+      </div>
+      <div id="tab-gpu" class="tab-pane" hidden>
+        <p class="note">Optional: let a remote GPU engine make the Tool / Mould packs. <b>Off</b> = every job runs on this laptop,
+          exactly as before. When the engine is not ready or a job fails there, the laptop makes the pack itself. Step-by-step
+          set-up: GPU_SETUP_GUIDE.md in the app folder.</p>
+        <p><span class="gpu-light" id="gpuLight" aria-live="polite">●</span> <b id="gpuState">Off</b> <span class="note" id="gpuText"></span></p>
+        <form id="gpuForm" class="card grid2" autocomplete="off">
+          <label class="span2">Mode <select name="mode" id="gpuMode">
+            <option value="off">Off (this laptop)</option><option value="colab">Free Colab</option><option value="gcloud">Google Cloud</option></select></label>
+          <fieldset class="span2 grid2 gpu-g" id="gpuCloud"><legend>Google Cloud</legend>
+            <label>GPU server URL <input name="url" id="gpuUrl" placeholder="https://34-12-56-78.sslip.io" /></label>
+            <label>API key <input type="password" name="api_key" id="gpuKey" placeholder="(leave empty to keep the saved key)" /></label>
+            <p class="note span2" id="gpuKeyNote"></p>
+            <label>ID (optional) <input name="user_id" id="gpuUser" /></label>
+            <label>Password (optional) <input type="password" name="password" id="gpuPass" placeholder="(leave empty to keep)" /></label>
+            <label>Project ID <input name="gcp_project" id="gpuProject" placeholder="my-dtc-project" /></label>
+            <label>Zone <input name="gcp_zone" id="gpuZone" placeholder="asia-south1-a" /></label>
+            <label>Server (instance) name <input name="gcp_instance" id="gpuInstance" placeholder="dtc-gpu" /></label>
+            <label>Service-account JSON (for Start / Stop) <input type="file" id="gpuSa" accept=".json,application/json" /></label>
+            <p class="note span2" id="gpuSaNote"></p>
+          </fieldset>
+          <fieldset class="span2 gpu-g" id="gpuColab"><legend>Free Colab</legend>
+            <label>Google Drive job folder (on this laptop) <input name="drive_folder" id="gpuFolder" placeholder="G:\My Drive\DTC_GPU_jobs" /></label>
+            <p class="note">Google Drive for desktop must be running. In Colab open DTC_GPU_Worker.ipynb and press Run all.</p>
+          </fieldset>
+          <div class="span2 dialog-actions">
+            <button class="btn btn-outline" type="button" id="gpuTest">Test connection</button>
+            <button class="btn btn-outline" type="button" id="gpuStart">Start GPU</button>
+            <button class="btn btn-outline" type="button" id="gpuStop">Stop GPU</button>
+            <button class="btn btn-primary" type="submit">Save</button>
+          </div>
+        </form>
+        <p class="note" id="gpuFile"></p>
+        <p class="note">The key, password and service-account file are kept only in the config folder of this laptop
+          (in .gitignore: never in GitHub, not in backups of the project database). Only the last 4 characters of the key are shown.
+          The engine stops itself 10 minutes after this page (any page of the app) was last open, or after 30 minutes without
+          a job - never during a job.</p>
       </div>
       <div id="tab-autorates" class="tab-pane" hidden>
         <p class="note">Every month the app downloads the free official sources and writes <b>new approved rates</b> for each country
