@@ -78,6 +78,7 @@ def test_the_cpu_is_used_without_a_gpu_and_can_be_forced(monkeypatch):
 def test_each_step_writes_its_seconds(tmp_path, monkeypatch, cover):
     log = tmp_path / "timing.jsonl"
     monkeypatch.setenv("DTC_TIMING_LOG", str(log))
+    monkeypatch.setenv("DTC_TIMING", "1")
     tri, n = cover
     simulation.thickness_hits(tri, n, np.arange(50), 0.0)
     with timing.step("FEA (all tool parts)", part_id=7):

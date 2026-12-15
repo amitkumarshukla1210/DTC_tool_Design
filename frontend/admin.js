@@ -361,7 +361,7 @@ $("autoRun").addEventListener("click", async () => {
 
 
 // ---------- GPU Settings (optional remote GPU engine; Off = this laptop, as before) ----------
-const GPU_COLOR = { off: "#9ca3af", starting: "#f59e0b", ready: "#16a34a", busy: "#2563eb", error: "#dc2626" };
+const GPU_COLOR = { off: "#9ca3af", starting: "#f59e0b", ready: "#16a34a", busy: "#2563eb", error: "#7c3aed" };
 const GPU_WORD = { off: "Off", starting: "Starting", ready: "Ready", busy: "Busy", error: "Not reachable" };
 let gpuTimer = null;
 function gpuShowMode() {

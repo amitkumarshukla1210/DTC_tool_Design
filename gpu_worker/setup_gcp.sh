@@ -54,7 +54,7 @@ chown -R "$APP_USER" "$APP_DIR"
 sudo -u "$APP_USER" python3 -m venv "$APP_DIR/.venv"
 sudo -u "$APP_USER" "$APP_DIR/.venv/bin/pip" install -q --upgrade pip
 sudo -u "$APP_USER" "$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements.txt"
-sudo -u "$APP_USER" "$APP_DIR/.venv/bin/pip" install -q cupy-cuda12x || echo "CuPy not installed: the ray casting runs on the CPU"
+sudo -u "$APP_USER" "$APP_DIR/.venv/bin/pip" install -q -r "$APP_DIR/requirements-gpu.txt" || echo "CuPy not installed: the ray casting runs on the CPU"
 
 echo "== 3. start at every boot (pull the latest code first)"
 cat > /usr/local/bin/dtc-gpu-start <<START

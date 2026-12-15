@@ -14,3 +14,4 @@ matplotlib>=3.7
 imageio-ffmpeg>=0.4
 anthropic>=2.3
 scipy>=1.11
+cryptography>=41
