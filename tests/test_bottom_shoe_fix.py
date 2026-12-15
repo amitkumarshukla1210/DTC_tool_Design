@@ -211,3 +211,54 @@ function runJob() {} function toolReviewLoad() {} function feaFixShow() {}
     assert "choose the next step" not in done
     assert "Tool design revisions" in done and "Rev01" in done and "2 parallels" in done
     assert "feaFixShow" in src and "/fea/fix" in src
+
+
+# ---------- stage 78c: a correction that would change nothing is not offered ----------
+
+def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeypatch):
+    """Real part SMBPT090 (stage dies): Die 2's bottom shoe reached shoe_max_mm (120 mm) at Rev02 and was still over the limit;
+    corrections Rev03, Rev04 and Rev05 were offered and applied but changed nothing (same shoe, same 2 parallels, same result).
+    Root cause: propose() only made the shoe thicker. Now: at shoe_max_mm it adds parallels (any shorter span); when no further
+    parallel fits, the die is listed as stopped with the reason, and applying says so instead of storing an empty revision."""
+    pid = _sheet_part("SH9")
+    _, _, designs = register.tool_designs(pid)
+    des = designs[0][1]
+    c = die_support.shoe_of(des)
+    R = die_support.rules()
+    axis, length, across, block = die_support.blocked(c, R["shoe_support_gap_mm"])
+    load = die_support._load_band(des, c, axis)
+    two, span2 = die_support.place(across, block, load, R)
+    full, span_f = die_support.place(across, block, load, R, more=True)
+    assert full == two                    # the sample bracket's shoe has room for 2 parallels only (slug escape in the middle)
+    # where there is room, at the largest shoe the parallels are placed again as a set: 2 → 3 on a 450 mm shoe
+    b2, s2 = die_support.place(450.0, [], (40.0, 410.0), R)
+    b3, s3 = die_support.place(450.0, [], (40.0, 410.0), R, more=True)
+    assert len(b2) == 2 and len(b3) == 3 and s3 < s2
+
+    def store(bands, span):
+        sup = {"bands": [list(b) for b in bands], "axis": axis, "shoe_mm": R["shoe_max_mm"], "shoe_base_mm": float(c.size[2]),
+               "parallel_h_mm": R["shoe_support_parallel_h_mm"], "length_mm": length, "span_mm": span, "rev": 1}
+        si = dict(register.part_detail(pid, with_rm=False).get("sheet_inputs") or {})
+        si["die_support"] = {"rev": 1, "dies": {des["key"]: sup}, "history": []}
+        register.update_part(pid, {"sheet_inputs": si}, refresh=False)
+        register.compute_tool(pid, "test: shoe at its largest")
+
+    def check(shape, size, force_n, patch, strip, Rr, title=""):          # the shoe of the first die stays over the limit
+        bad = title.endswith(c.name)
+        return {"max_deflection_mm": 0.0558 if bad else 0.01, "max_von_mises_mpa": 250.0 if bad else 50.0,
+                "limit_deflection_mm": 0.05, "limit_stress_mpa": 300.0, "ok_deflection": not bad, "ok_stress": True, "ok": not bad,
+                "force_n": force_n, "pressure_mpa": 1.0, "loaded_area_mm": [1, 1], "support": "2 parallels under the shoe (tool design correction)",
+                "strip_mm": strip, "nodes": 10, "elements": 10, "mesh_mm": 10.0, "mesh_note": "", "is_example": True, "png": b"png",
+                "_raw": (0.01, 50.0, 1.0, {1: (0, 0, 0)}, {1: (0, 0, 0.01)}, [1])}
+    monkeypatch.setattr(fea, "check_part", check)
+
+    # every parallel that fits is there: nothing is offered for this die, and applying says why
+    store(full, span_f)
+    fea.run(pid)
+    p = client.get(f"/api/parts/{pid}/fea/fix").json()
+    assert des["key"] not in [x["key"] for x in p["dies"]]
+    st = next(x for x in p["stopped"] if x["key"] == des["key"])
+    assert "no further parallel fits" in st["why"] and "Go with risk" in st["why"]
+    r = client.post(f"/api/parts/{pid}/fea/fix", json={"dies": [des["key"]], "note": "again"})
+    assert r.status_code == 400 and "No further correction within the design rules" in r.text
+    assert die_support.current(register.part_detail(pid, with_rm=False)["sheet_inputs"])["rev"] == 1   # no empty revision stored

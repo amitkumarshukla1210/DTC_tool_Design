@@ -2357,7 +2357,9 @@ async function feaFixShow(pid) {
   let r;
   try { r = await api(`/api/parts/${pid}/fea/fix`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
   if (part?.id !== pid || !$("feFixOut")) return;
-  if (!r.dies.length) { out.innerHTML = '<p class="note">Nothing to correct on the current tool design: run the strength check first.</p>'; return; }
+  // stage 78c: a die whose correction has run out of design rules is listed, not offered again
+  const stopped = (r.stopped || []).length ? `<p class="status error">No further correction within the design rules: ${(r.stopped || []).map((x) => `${esc(x.name)}: ${esc(x.why)}`).join("; ")}.</p>` : "";
+  if (!r.dies.length) { out.innerHTML = stopped || '<p class="note">Nothing to correct on the current tool design: run the strength check first.</p>'; return; }
   const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
   const mould = r.kind === "mould";      // stage 78c: support pillars under the B plate of a mould
   out.innerHTML = `<p>Tool design <b>${rev(r.design_rev)} → ${rev(r.next_rev)}</b>${r.rules_are_examples ? ' <span class="badge example">EXAMPLE rules</span>' : ""}
@@ -2375,7 +2377,7 @@ async function feaFixShow(pid) {
     <label>Note (optional) <input id="feFixNote" maxlength="200" /></label>
     <p><button type="button" class="btn btn-primary small" id="feFixApply">Apply → tool design ${rev(r.next_rev)}</button>
       <span class="note">${mould ? "The support pillars go" : "The parallels and the extra shoe steel go"} into the tool BOM and tool cost; then run the strength check again.</span></p>
-    <p class="status" id="feFixStatus"></p>`;
+    <p class="status" id="feFixStatus"></p>${stopped}`;
   $("feFixApply").addEventListener("click", async () => {
     const dies = [...document.querySelectorAll(".feFixDie:checked")].map((c) => c.value);
     if (!dies.length) { $("feFixStatus").textContent = "Tick at least one die."; return; }

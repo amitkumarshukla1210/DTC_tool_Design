@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from sqlalchemy import select
@@ -617,6 +618,81 @@ def targets(des: dict, part_type: str) -> list:
     return [c for c in des["components"] if c.kind == "made" and any(c.name.lower().startswith(x) for x in R["parts"])]
 
 
+LAYERS = 8       # flat layers of the safe-side shape when the part as designed cannot be meshed
+
+
+def _solve_one(job) -> dict:
+    """Mesh and solve one part of a run (job as built in run()); a part Gmsh cannot mesh is checked on its layered shape."""
+    des, c, force, source, strip, patch, R, title, shape, note, key, err = job
+    t0 = time.time()
+    try:
+        res = check_part(shape, c.size, force, patch, strip, R, title)
+    except FeaError as exc:
+        if not str(exc).startswith("Gmsh could not mesh"):
+            raise
+        # stage 78c (real PP tub cover, cavity insert): cutting the moulded part out of the block left faces Gmsh cannot
+        # mesh ("Impossible to mesh periodic surface"); the check runs on the insert built from flat layers instead
+        with _OCC_LOCK:
+            layered, lnote = _layered(shape, LAYERS)
+        if layered is None:
+            raise
+        res = check_part(layered, c.size, force, patch, strip, R, title)
+        res["mesh_note"] = (lnote + " " + (res.get("mesh_note") or "")).strip()
+    if note:
+        res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
+    res["seconds"] = round(time.time() - t0, 1)
+    return res
+
+
+def _layered(shape, n: int = LAYERS) -> tuple:
+    """(shape, note), or (None, why): the part built from n flat layers, each holding only the steel found at both its
+    bottom and its top (sections through the part). Steel is only taken away, never added, so the check is on the safe side
+    (real PP tub cover cavity insert: 76 % of the steel kept, 83,000 elements). Used only when Gmsh cannot mesh the part as
+    designed (stage 78c)."""
+    import cadquery as cq
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    try:
+        bb = shape.BoundingBox()
+        if bb.zlen <= 0:
+            return None, "flat part"
+
+        def ring(w):
+            m = max(16, int(w.Length() / 2))
+            return [(p.x, p.y) for p in (w.positionAt(i / m) for i in range(m))]
+
+        def section(z):
+            sl = cq.Workplane("XY").box(bb.xlen + 20, bb.ylen + 20, 1e-3, centered=(True, True, False)) \
+                .translate((bb.center.x, bb.center.y, z)).val()
+            polys = [Polygon(ring(f.outerWire()), [ring(w) for w in f.innerWires()]).buffer(0)
+                     for f in shape.intersect(sl).Faces() if abs(f.normalAt().z) > 0.9]
+            return unary_union(polys)
+
+        zs = [bb.zmin + bb.zlen * k / n for k in range(n + 1)]
+        secs = [section(min(max(z, bb.zmin + 0.01), bb.zmax - 0.01)) for z in zs]
+        solids = []
+        for k in range(n):
+            reg = secs[k].intersection(secs[k + 1]).buffer(-0.05).buffer(0)
+            for g in (reg.geoms if reg.geom_type == "MultiPolygon" else [reg]):
+                if g.area < 1:
+                    continue
+                g = g.simplify(0.2, preserve_topology=True)
+                wp = cq.Workplane("XY").workplane(offset=zs[k]).polyline(list(g.exterior.coords)[:-1]).close().extrude(zs[k + 1] - zs[k])
+                for h in g.interiors:
+                    wp = wp.cut(cq.Workplane("XY").workplane(offset=zs[k] - 1).polyline(list(h.coords)[:-1]).close()
+                                .extrude(zs[k + 1] - zs[k] + 2))
+                solids.append(wp.val())
+        if not solids:
+            return None, "no section"
+        out = solids[0].fuse(*solids[1:]).clean() if len(solids) > 1 else solids[0]
+        kept = out.Volume() / shape.Volume() * 100 if shape.Volume() else 0
+        return out, (f"Gmsh could not mesh this part as designed, so it was checked built from {n} flat layers, each with only "
+                     f"the steel found at both its top and bottom ({kept:.0f} % of the steel): weaker than the real part, so the "
+                     "result is on the safe side.")
+    except Exception as exc:  # noqa: BLE001 - the original meshing error is reported
+        return None, str(exc)
+
+
 def _fea_shape(c, min_web: float) -> tuple:
     """(shape, note) for the check (stage 77n): through openings of a plate closer to each other than min_web are taken as one
     opening - the thin webs between them (e.g. slug escapes of a slotted part) would need tiny elements everywhere and made
@@ -798,13 +874,7 @@ def run(part_id: int, progress=None) -> dict:
     first = {}                     # key -> index of the job that solves it
 
     def solve(i):
-        des, c, force, source, strip, patch, R, title, shape, note, key, err = jobs[i]
-        t0 = time.time()
-        res = check_part(shape, c.size, force, patch, strip, R, title)
-        if note:
-            res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
-        res["seconds"] = round(time.time() - t0, 1)
-        return res
+        return _solve_one(jobs[i])
 
     at_once = f" ({n_side} parts at a time)" if n_side > 1 else ""
     say(5, f"{jobs[0][0]['name']}: {jobs[0][1].name} - meshing (Gmsh) and solving (CalculiX), part 1 of {todo}{at_once}"

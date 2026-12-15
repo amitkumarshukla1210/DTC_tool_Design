@@ -37,7 +37,7 @@ STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)
          "Process parameters", "FEA", "Tool BOM", "Tool cost", "Output (Tool / Mould pack)"]
 FLOW_CASES = ["plastic_low", "plastic_large", "insert_moulding", "diecast_low", "foundry", "eps", "blow",
               "sheet_multistage", "sheet_progressive_high", "sheet_drawn_large", "sheet_channel_large", "forging_hot_flange"]
-FEA_TYPES = ("plastic", "die_casting", "sheet_metal", "forging")     # tool types the FEA checks
+FEA_TYPES = ("plastic", "die_casting", "sheet_metal", "forging", "eps")     # tool types the FEA checks (EPS: steam chest mould)
 MAX_FIX = 4                                                          # FEA corrections tried before the line is a Fail
 
 
@@ -233,6 +233,8 @@ def fea(f, P, pt, pid):
     revs = []
     for attempt in range(MAX_FIX + 1):
         st, j = f.post(f"{P}/fea")
+        if st == 400 and "not applicable" in _detail(j):
+            return _v("N/A", _detail(j)[:200])
         if st != 200:
             return _v("Fail", _detail(j))
         j = sim_jobs.wait(j["id"], 1800) or {}

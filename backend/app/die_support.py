@@ -139,9 +139,10 @@ def _score(bands: list, load: tuple) -> float:
     return worst
 
 
-def place(across: float, block: list, load: tuple, R: dict) -> tuple[list, float]:
+def place(across: float, block: list, load: tuple, R: dict, more: bool = False) -> tuple[list, float]:
     """([(lo, hi)] of the parallels across the shoe, largest unsupported span) - the fewest parallels (at least 2) that give
-    the shortest span; a further parallel is added only when it shortens the span by a fifth or more."""
+    the shortest span; a further parallel is added only when it shortens the span by a fifth or more (more=True: whenever it
+    shortens the span at all - used once the shoe is at shoe_max_mm)."""
     w, edge = R["shoe_support_parallel_w_mm"], R["shoe_support_edge_mm"]
     free = _free(across, block, edge, w)
     cands = []
@@ -169,9 +170,36 @@ def place(across: float, block: list, load: tuple, R: dict) -> tuple[list, float
             s = _score(bands + [c], load)
             if s < nxt_s - 1e-6:
                 nxt, nxt_s = c, s
-        if nxt is None or nxt_s > best_s * 0.8:
+        if nxt is None or nxt_s > best_s * (1.0 - 1e-6 if more else 0.8):
             break
         bands, best_s = sorted(bands + [nxt]), nxt_s
+    if more:
+        # one at a time a further parallel often cannot help (the worst span is on both sides), so the sets of 3 and 4 are
+        # searched as a whole: every 3, then the best 3 plus one and the best 2 plus a pair
+        free_of = lambda bs: all(x[1] <= y[0] + 1e-6 for x, y in zip(bs, bs[1:]))          # noqa: E731
+        n_max = int(R["shoe_support_max_parallels"])
+        def triples():
+            for i, a in enumerate(cands):
+                for j in range(i + 1, len(cands)):
+                    b = cands[j]
+                    if b[0] >= a[1]:
+                        for c in cands[j + 1:]:
+                            if c[0] >= b[1]:
+                                yield [a, b, c]
+        best3 = min(triples(), key=lambda bs: _score(bs, load), default=None) if n_max >= 3 else None
+        sets = [best3] if best3 else []
+        if sets and _score(sets[0], load) < best_s - 1e-6:
+            bands, best_s = sets[0], _score(sets[0], load)
+        if n_max >= 4 and sets:
+            tries = [sorted(sets[0] + [c]) for c in cands]
+            two = sorted(min(([a, b] for i, a in enumerate(cands) for b in cands[i + 1:] if b[0] >= a[1]),
+                             key=lambda bs: _score(bs, load)))
+            tries += [sorted(two + [a, b]) for i, a in enumerate(cands) for b in cands[i + 1:]]
+            tries = [t for t in tries if free_of(t)]
+            if tries:
+                t = min(tries, key=lambda bs: _score(bs, load))
+                if _score(t, load) < best_s - 1e-6:
+                    bands, best_s = t, _score(t, load)
     return sorted(bands), best_s
 
 
@@ -322,7 +350,7 @@ def propose(part_id: int) -> dict:
     R = rules()
     cur = current(d.get("sheet_inputs"))
     runs = fea.latest(part_id, rev["rev"])
-    out = []
+    out, stopped = [], []
     for _, des in designs:
         if des.get("part_type") != "sheet_metal":
             continue
@@ -358,6 +386,20 @@ def propose(part_id: int) -> dict:
         if old.get("bands") and h1 <= H:          # same span and the estimate says enough, yet it failed: one step more
             h1 = min(R["shoe_max_mm"], H + R["shoe_step_mm"])
             how_h += f"; the check still failed on this span, so one step more ({h1:g} mm)"
+        if old.get("bands") and h1 <= H:
+            # stage 78c (real part SMBPT090, stage die 2 piercing): the shoe was at shoe_max_mm and corrections Rev03-Rev05
+            # changed nothing, yet were offered. Next lever: more parallels (any shorter span); if none fits, nothing is offered.
+            more, span_m = place(across, block, load, R, more=True)
+            if len(more) <= len(bands) or span_m >= span1 - 1e-6:
+                stopped.append({"key": des["key"], "name": des["name"], "item": c.no,
+                                "why": f"the bottom shoe is at shoe_max_mm {R['shoe_max_mm']:g} mm and no further parallel fits "
+                                       f"clear of its {len(block)} opening(s) (span {span1:.0f} mm): a larger die set, a design rule "
+                                       "change or Go with risk is needed"})
+                continue
+            how_b = (f"{len(bands)} → {len(more)} parallels (the shoe is at shoe_max_mm {R['shoe_max_mm']:g} mm): largest span "
+                     f"{span1:.0f} → {span_m:.0f} mm")
+            h1, how_h = thickness(H, span1, span_m, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), R, lim)
+            bands, span0, span1 = more, span1, span_m
         base_h = float(old.get("shoe_base_mm") or H)
         out.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
                     "before": {"shoe_mm": H, "support": run.get("support"), "span_mm": round(span0, 1),
@@ -370,7 +412,7 @@ def propose(part_id: int) -> dict:
                     "why": f"{how_b}; {how_h}.",
                     "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}})
     return {"part_id": part_id, "rev": rev["rev"], "design_rev": cur["rev"], "next_rev": cur["rev"] + 1, "dies": out,
-            "rules_are_examples": R["is_example"]}
+            "stopped": stopped, "rules_are_examples": R["is_example"]}
 
 
 def apply(part_id: int, keys: list | None = None, note: str = "") -> dict:
@@ -380,6 +422,9 @@ def apply(part_id: int, keys: list | None = None, note: str = "") -> dict:
     p = propose(part_id)
     chosen = [x for x in p["dies"] if not keys or x["key"] in keys]
     if not chosen:
+        if p.get("stopped"):
+            raise SupportError("No further correction within the design rules: "
+                               + "; ".join(f"{x['name']}: {x['why']}" for x in p["stopped"]) + ".")
         raise SupportError("Nothing to correct: no bottom shoe over a limit in the latest strength check of the current tool design.")
     d = register.part_detail(part_id, with_rm=False)
     si = dict(d.get("sheet_inputs") or {})
