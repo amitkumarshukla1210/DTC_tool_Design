@@ -75,3 +75,22 @@ def test_a_part_gmsh_cannot_mesh_is_checked_on_the_layered_shape(monkeypatch):
     res = fea._solve_one(job)
     assert not res.get("failed") and res["max_von_mises_mpa"] > 0
     assert "flat layers" in res["mesh_note"]
+
+
+@needs_solver
+def test_a_too_slow_mesher_first_keeps_the_fine_size_at_the_holes(monkeypatch):
+    """Sample plastic_large, B plate: Gmsh took more than 5 minutes and the check went coarser with the fine size of the holes
+    still carried across the faces, until it gave up ("run failed"). Now the first retry is the same size with the fine size
+    kept at the holes; coarser only after that."""
+    real, calls = fea._mesh, []
+
+    def mesh(shape, size, start=0, used=None, most=250000, curv=12, coarsen=0, spread=1):
+        calls.append((size, spread))
+        if spread:
+            raise fea.TooSlow("Gmsh took more than 5 minutes to mesh the part at 10 mm.", 0)
+        return real(shape, size, start, used, most, curv, coarsen, spread)
+    monkeypatch.setattr(fea, "_mesh", mesh)
+    R = fea.rules("plastic")
+    res = fea.check_part(_plate(), (300, 300, 40), 200000.0, (300, 300), 20.0, R, "B plate")
+    assert calls[0] == (R["fea_mesh_mm"], 1) and calls[1] == (R["fea_mesh_mm"], 0)
+    assert res["max_deflection_mm"] > 0 and res["mesh_mm"] == R["fea_mesh_mm"]

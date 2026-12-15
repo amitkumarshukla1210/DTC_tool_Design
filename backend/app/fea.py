@@ -456,12 +456,16 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
             # stage 77l: CalculiX was stopped from outside (memory) - mesh coarser by itself, at most twice, instead of failing;
             # stage 77n: the same when Gmsh / CalculiX took too long (TooSlow)
             smaller = int(exc.elements * 0.5)
-            if len(stops) >= 2 or (exc.elements and smaller < MIN_RETRY_ELEMENTS):
+            if len(stops) >= (2 if R.get("_spread", 1) else 3) or (exc.elements and smaller < MIN_RETRY_ELEMENTS):
                 raise FeaError(f"{exc}" + (f" Tried again with coarser meshes ({', '.join(f'{n:,}' for n, _ in stops if n)} elements "
                                            "before)." if stops else "")) from None
             stops.append((exc.elements, exc.why))
             if exc.elements:
                 R, start = dict(R, fea_max_elements=float(smaller)), 0
+            elif R.get("_spread", 1):
+                # stage 78c (sample plastic_large, B plate): Gmsh was too slow for the same reason a mesh gets too big -
+                # the fine size of small holes carried across the faces: first the same size with it kept at the holes
+                R, start = dict(R, _spread=0), 0
             else:              # the mesher itself was too slow: larger elements, fewer around holes
                 R, start = dict(R, fea_mesh_mm=R["fea_mesh_mm"] * 1.6,
                                 fea_mesh_per_circle=max(4.0, R["fea_mesh_per_circle"] / 2) if R["fea_mesh_per_circle"] else 0.0), 0
@@ -500,7 +504,8 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     av = available()
     if not av["available"]:
         raise FeaError(av["message"])
-    nodes, elems, mesh_mm = _mesh(shape, R["fea_mesh_mm"], start, used, R["fea_max_elements"], R["fea_mesh_per_circle"])
+    nodes, elems, mesh_mm = _mesh(shape, R["fea_mesh_mm"], start, used, R["fea_max_elements"], R["fea_mesh_per_circle"],
+                                  spread=int(R.get("_spread", 1)))
     zmin = min(p[2] for p in nodes.values())
     zmax = max(p[2] for p in nodes.values())
     xmin, xmax = min(p[0] for p in nodes.values()), max(p[0] for p in nodes.values())
