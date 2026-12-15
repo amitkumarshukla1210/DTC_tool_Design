@@ -39,7 +39,7 @@ RULES = (
     ("shoe_support_edge_mm", 10.0, "mm", "Bottom-shoe support (stage 78a): a parallel stays this far in from the edge of the shoe"),
     ("shoe_support_max_parallels", 4.0, "pcs", "Bottom-shoe support (stage 78a): most parallels under one shoe"),
     ("shoe_step_mm", 5.0, "mm", "Bottom-shoe support (stage 78a): the shoe is made thicker in steps of this"),
-    ("shoe_max_mm", 120.0, "mm", "Bottom-shoe support (stage 78a): thickest bottom shoe the correction may give"),
+    ("shoe_max_mm", 160.0, "mm", "Bottom-shoe support (stage 78a): thickest bottom shoe the correction may give"),
     ("shoe_fix_target", 1.0, "-", "Bottom-shoe support (stage 78a): the correction aims at this share of the FEA limits (1 = the limits themselves)"),
 )
 BOM = [
