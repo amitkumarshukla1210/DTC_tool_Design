@@ -83,18 +83,19 @@ def test_a_slow_solve_is_solved_again_on_a_coarser_mesh(monkeypatch):
     out = fea.check_part(None, (1, 1, 1), 1.0, (1, 1), None, dict(fea.rules("sheet_metal")), "x")
     assert calls[1] == 90000                                # half the elements of the slow try
     assert out["mesh_note"].startswith("CalculiX took longer than 5 minutes on the finer mesh (180,000 elements): solved again")
-    # Gmsh too slow (no element count): larger elements, fewer round a hole
+    # Gmsh too slow (no element count): first the same size with the fine size of small holes kept at the holes (stage 78c),
+    # then larger elements, fewer round a hole
     calls.clear()
     seen = []
 
     def slow_mesher(shape, size, force_n, patch, strip, R, title="", start=0, used=None):
-        seen.append((R["fea_mesh_mm"], R["fea_mesh_per_circle"]))
-        if len(seen) == 1:
+        seen.append((R["fea_mesh_mm"], R["fea_mesh_per_circle"], R.get("_spread", 1)))
+        if len(seen) <= 2:
             raise fea.TooSlow("Gmsh took more than 5 minutes to mesh the part at 10 mm.", 0)
         return {"elements": 1000, "mesh_note": "", "ok": True}
     monkeypatch.setattr(fea, "_check_part", slow_mesher)
     out = fea.check_part(None, (1, 1, 1), 1.0, (1, 1), None, dict(fea.rules("sheet_metal"), fea_mesh_mm=10.0), "x")
-    assert seen == [(10.0, 12.0), (16.0, 6.0)] and out["mesh_note"].startswith("Gmsh took longer than 5 minutes")
+    assert seen == [(10.0, 12.0, 1), (10.0, 12.0, 0), (16.0, 6.0, 0)] and out["mesh_note"].startswith("Gmsh took longer than 5 minutes")
     # always too slow: stops after two coarser tries, with the reason
     monkeypatch.setattr(fea, "_check_part", lambda *a, **k: (_ for _ in ()).throw(fea.TooSlow("CalculiX took more than 5 minutes.", 100000)))
     with pytest.raises(fea.FeaError, match="Tried again with coarser meshes"):
