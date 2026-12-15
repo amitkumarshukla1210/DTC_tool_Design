@@ -32,9 +32,12 @@ FEATURES = {
     "draw_depth": ("Draw depth", "mm"), "draw_dia": ("Equivalent draw punch diameter", "mm"),
     "ribs": ("Pressed ribs / beads / embosses", "pcs"), "rib_len": ("Total rib outline length", "mm"),
     "rib_area": ("Total rib area on the sheet", "mm²"), "rib_h": ("Highest rib above the sheet", "mm"),
+    "cam_hole_count": ("Holes pierced by a cam after the draw", "pcs"),
+    "cam_hole_perimeter": ("Total cam-pierced hole perimeter", "mm"),
 }
 # Which sheet features each cutting operation cuts (perimeter) and how many punches it needs.
-CUTS = {"blank": ("blank_perimeter", "1"), "pierce": ("hole_perimeter", "hole_count"), "trim": ("blank_perimeter", "1")}
+CUTS = {"blank": ("blank_perimeter", "1"), "pierce": ("hole_perimeter", "hole_count"), "trim": ("blank_perimeter", "1"),
+        "cam_pierce": ("cam_hole_perimeter", "cam_hole_count")}
 
 
 def plan(sheet: dict, layout: dict | None) -> list[dict]:

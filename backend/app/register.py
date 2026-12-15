@@ -4022,6 +4022,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                 if "draw" in die["ops"]:
                     try:
                         des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines)
+                        if info.get("progressive") and "cam_pierce" in die["ops"]:     # stage 78d: the cam station
+                            des = tool_design.add_cams(des, shape, res["features"]["t"], lines, ("Draw punch",), rename=False)
                         if des.pop("open_corners", False):        # formed in an open-corner die: no trim post either
                             open_part = tool_design.DesignError("The part is open at its corners (no closed punch region).")
                     except tool_design.DesignError as exc:
@@ -4051,6 +4053,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                             raise exc from None
                         des["notes"] = [f"Trim die: {exc} The part is open, so the trim die is designed as a cutting die "
                                         "from the flat pattern."] + list(des.get("notes") or [])
+                elif die["ops"] == ["cam_pierce"]:            # stage 78d: holes in the drawn wall, after the draw
+                    des = tool_design.cam_pierce_die_design(d, shape, res["features"]["t"], info, lines)
                 elif die["ops"] == ["bend"] and tool_design.u_shape(fp):
                     des = tool_design.u_die_design(d, fp, res["features"]["t"], info, lines)
                 else:

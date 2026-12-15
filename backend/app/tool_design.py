@@ -1279,7 +1279,7 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
                          "die = outside of the part.")
     if closed and sp["enclosed"] is not None:
         notes.append(f"Perforated part: {closed} pierced holes are closed in the punch and die (they link inside and outside); "
-                     "they are made by the piercing die.")
+                     "they are made by the piercing die (holes in the flat) or the cam piercing die after the draw (holes in a drawn wall).")
     if sp["enclosed"] is None:
         raise DesignError("The drawn shape encloses no punch region (is the part open on one side?).")
     outline = _outline_at(sp["enclosed"], pl)
@@ -1377,6 +1377,104 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
             **({"open_corners": True} if any(n.startswith("Open corners") for n in notes) else {}),
             "die_set": f"{base.get('series', '')} {base.get('size_code', '')} {SL:.0f} × {SW:.0f}",
             "rules_are_examples": rules.is_example, "punch_len": bb.zlen + hb}
+
+
+# ---------- cam piercing die (stage 78d: holes in the wall of a drawn part, after the draw) ----------
+
+def _wall_holes_in(shape, ref, t: float) -> list:
+    """The holes across the press direction of the part model, in the coordinates of the die's reference part `ref` (the
+    part turned to its press direction, centred, maybe turned over, with its pierced holes closed)."""
+    from .geometry import sheet_features
+    from .mould_design import _orient
+    ax = draw_axis(shape)
+    k = "xyz".index(ax)
+    holes = [h for h in sheet_features(shape, t)["holes"] if abs(h["normal"][k]) < 0.5]
+    if not holes:
+        return []
+    o = _orient(shape, ax)
+    bb, rb = o.BoundingBox(), ref.BoundingBox()
+
+    def place(p, flip):
+        v = cq.Vertex.makeVertex(*p)
+        v = _orient(v, ax)
+        q = v.Center()
+        x, y, z = q.x - bb.center.x, q.y - bb.center.y, q.z - bb.zmin
+        if flip:
+            y, z = -y, bb.zlen - z
+        return cq.Vector(x + rb.center.x, y + rb.center.y, z + rb.zmin)
+
+    def turn(nv, flip):
+        q = _orient(cq.Vertex.makeVertex(*nv), ax).Center()
+        return (q.x, -q.y if flip else q.y, -q.z if flip else q.z)
+    best = None
+    for flip in (False, True):
+        pts = [place(h["at"], flip) for h in holes]
+        err = sum(ref.distance(cq.Vertex.makeVertex(p.x, p.y, p.z)) for p in pts)
+        if best is None or err < best[0]:
+            best = (err, flip, pts)
+    _, flip, pts = best
+    return [h | {"at": (p.x, p.y, p.z), "normal": turn(h["normal"], flip)} for h, p in zip(holes, pts)]
+
+
+def add_cams(des: dict, shape, t: float, lines: list, nest_names=("Trim post", "Draw punch"), rename: bool = True) -> dict:
+    """Cam units and cam piercing punches for the holes in the drawn wall (stage 78d), added to a die design whose reference
+    part is the drawn part: each cam on the bottom shoe pushes a punch along the hole's own axis into a die button in the
+    nest (the part's inside: trim post or draw punch)."""
+    rules = Rules("sheet_metal")
+    comps = des["components"]
+    ref = next(c for c in comps if c.kind == "ref")
+    holes = _wall_holes_in(shape, ref.shape, t)
+    nest = next((c for c in comps if c.name in nest_names), None)
+    if rename:
+        upper = next((c for c in comps if c.name.startswith("Trim steel")), None)
+        if nest is not None and nest.name == "Trim post":
+            nest.name = "Nest (part locator)"
+            nest.notes = ["Holds the drawn part on its inside (trim post shape)", "Die buttons for the cam punches in its wall"]
+        if upper is not None:
+            upper.name = "Pressure pad (upper)"
+            upper.notes = ["Holds the part down on the nest while the cams pierce"]
+    cam_l, cam_w, cam_h = rules("cam_unit_l_mm", 120), rules("cam_unit_w_mm", 80), rules("cam_unit_h_mm", 70)
+    added = []
+    for i, h in enumerate(holes, start=1):
+        d = (4 * h["area_mm2"] / 3.14159265) ** 0.5
+        c = cq.Vector(*h["at"])
+        flat = cq.Vector(*h["normal"]).normalized()
+        outward = flat if (c.x * flat.x + c.y * flat.y) >= 0 else flat * -1      # from the part's centre outwards
+        plen = cam_l * 0.6
+        punch = cq.Solid.makeCylinder(d / 2, plen + 2 * t, c + outward * (plen + t), outward * -1)
+        if nest is not None:              # die button bore in the nest wall behind the hole
+            lx, ly, lz = nest.locs[0]
+            bore = cq.Solid.makeCylinder(d / 2 + max(0.05 * t, 0.02), 4 * t + 10, c + outward * (2 * t) - cq.Vector(lx, ly, lz),
+                                         outward * -1)
+            nest.shape = nest.shape.cut(bore)
+        cam = cq.Solid.makeBox(cam_l, cam_w, cam_h, cq.Vector(-cam_l / 2, -cam_w / 2, -cam_h / 2))
+        if abs(outward.y) > abs(outward.x):
+            cam = cam.rotate(cq.Vector(0, 0, 0), cq.Vector(0, 0, 1), 90)
+        cam = cam.translate(c + outward * (plen + t + cam_l / 2))
+        pb, cb = punch.BoundingBox(), cam.BoundingBox()
+        added += [Comp(f"Cam piercing punch Ø{d:.2f}", punch.translate(cq.Vector(-pb.xmin, -pb.ymin, -pb.zmin)), [(pb.xmin, pb.ymin, pb.zmin)],
+                       kind="std", std=f"Piercing punch Ø{d:.2f} (cam)", size=(pb.xlen, pb.ylen, pb.zlen), color="std", drawing="none",
+                       notes=[f"Moves along the hole axis ({outward.x:+.2f}, {outward.y:+.2f}, {outward.z:+.2f})"]),
+                  Comp(f"Cam unit {i}", cam.translate(cq.Vector(-cb.xmin, -cb.ymin, -cb.zmin)), [(cb.xmin, cb.ymin, cb.zmin)],
+                       kind="std", std=f"Die-mount cam unit for Ø{d:.1f} pierce", size=(cb.xlen, cb.ylen, cb.zlen), color="std",
+                       drawing="none", notes=["Driver on the top shoe turns the press stroke sideways; return spring"])]
+    comps = [x for x in comps if x.kind == "made"] + [x for x in comps if x.kind == "std"] + added + [x for x in comps if x.kind == "ref"]
+    for i, x in enumerate(comps, start=1):
+        x.no = f"{i:02d}" if x.kind != "ref" else "REF"
+    notes = [n for n in des["notes"] if not (rename and n.startswith("Perforated part"))] + [
+        f"Cam piercing: {len(holes)} hole(s) in the drawn wall pierced after the draw, each by a cam unit pushing a punch along "
+        "the hole's own axis into a die button in the nest (stage 78d)."]
+    if not holes:
+        notes.append("Designer review needed: no hole across the press direction found in the drawn wall for the cam piercing.")
+    return des | {"components": comps, "notes": notes, "cam_holes": len(holes)}
+
+
+def cam_pierce_die_design(part: dict, shape, t: float, die: dict, lines: list) -> dict:
+    """Cam piercing die of a drawn part (stage 78d): the drawn part on a nest (trim post shape), a cam unit per hole in the
+    wall, a pressure pad. Before, the wall holes were 'pierced' in the flat blank before the draw (stretched out of shape)
+    and the piercing die had no punch for them."""
+    des = draw_die_design(part, shape, t, die, lines, trim=True)
+    return add_cams(des, shape, t, lines) | {"name": die["name"]}
 
 
 # ---------- U-bending die (channels: two parallel bends the same way, one hit) ----------

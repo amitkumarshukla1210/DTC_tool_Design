@@ -483,10 +483,12 @@ def sheet_features(shape: cq.Shape, thickness: float) -> dict:
     for face in shape.Faces():
         if face.geomType() != "PLANE" or face.Area() < thickness * thickness or face.hashCode() not in sheet:
             continue                     # only the faces of the sheet itself (not the rim / edge faces of a tray)
+        nrm = face.normalAt()
         for w in face.innerWires():
             area = cq.Face.makeFromWires(w).Area()
-            holes.append((w.Length(), area))
-    holes = sorted(holes, key=lambda h: h[1])
+            c = w.Center()
+            holes.append((w.Length(), area, (nrm.x, nrm.y, nrm.z), (c.x, c.y, c.z)))
+    holes = sorted(holes, key=lambda h: (round(h[1], 3), round(abs(h[2][0]), 3), round(abs(h[2][1]), 3)))
     holes = holes[::2] if len(holes) % 2 == 0 else holes   # both sides of a through hole
     cyl = []
     for face in shape.Faces():
@@ -505,7 +507,7 @@ def sheet_features(shape: cq.Shape, thickness: float) -> dict:
             along = sum(a * b for a, b in zip(off, d1))
             if sum((a - along * b) ** 2 for a, b in zip(off, d1)) ** 0.5 < 1e-3:
                 bends.append({"inner_radius_mm": min(r1, r2), "length_mm": min(e1, e2)})
-    return {"holes": [{"perimeter_mm": p, "area_mm2": a} for p, a in holes], "bends": bends}
+    return {"holes": [{"perimeter_mm": p, "area_mm2": a, "normal": n, "at": c} for p, a, n, c in holes], "bends": bends}
 
 
 def machining_features(shape: cq.Shape, hole_max_dia_mm: float = 20.0) -> dict:
