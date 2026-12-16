@@ -662,8 +662,32 @@ def _support_text(strip, back_top: bool = False) -> str:
 
 # ---------- a tool design ----------
 
-def _force_n(tr: dict, des: dict) -> tuple[float, str]:
-    """Force on one cavity / die (N) from the tool cost's try-out machine force, and where it comes from."""
+def _basis(part_id: int, tr: dict, rev: dict) -> dict:
+    """The machine the tool runs on (stage 78b, process_basis): chosen, else from Simulation 2, else none (tool cost force)."""
+    from . import process_basis
+    try:
+        return process_basis.basis(part_id, tr.get("part_type") or "", rev["rev"])
+    except Exception:  # noqa: BLE001 - no simulation possible: the chosen machine only
+        try:
+            ch = process_basis._chosen(part_id)
+        except Exception:  # noqa: BLE001
+            ch = None
+        return {"machine": {"tonnage_t": float(ch["tonnage_t"]), "why": f"production machine you chose ({float(ch['tonnage_t']):g} t)"}
+                if ch else None}
+
+
+def _force_n(tr: dict, des: dict, basis: dict | None = None) -> tuple[float, str]:
+    """Force on one cavity / die (N) and where it comes from. Stage 78b (owner's decision): the full force of the machine the
+    tool runs on - the production machine you chose, else the next machine above the Simulation 2 clamp force; without
+    either (provisional): the tool cost's try-out machine force, as before."""
+    m = (basis or {}).get("machine") or {}
+    mt = float(m.get("tonnage_t") or 0)
+    if mt > 0 and tr.get("part_type") != "forging":
+        src = f"full force of the machine {mt:g} t ({m.get('why') or ''})"
+        if tr.get("dies"):
+            return mt * 9806.65, f"press force: {src}"
+        cav = max(1, int(tr.get("cavities") or 1))
+        return mt * 9806.65 / cav, f"clamp force: {src} ÷ {cav} cavit{'y' if cav == 1 else 'ies'}"
     if tr.get("dies"):
         die = next((d for d in tr["dies"] if d["key"] == des["key"]), None)
         t = float((die or {}).get("force_t") or 0)
@@ -903,11 +927,12 @@ def run(part_id: int, progress=None) -> dict:
     say(2, "Designing the tool(s)")
     d, rev, designs = register.tool_designs(part_id)
     tr = register.tool_trace(part_id)
+    basis = _basis(part_id, tr, rev)
     jobs = []                       # (des, part, force, source, strip, patch, R, title, shape, note, key, error) in page order
     for _, des in designs:
         pt = des.get("part_type", "")
         R = rules(pt)
-        force, source = _force_n(tr, des)
+        force, source = _force_n(tr, des, basis)
         if force <= 0:
             raise FeaError(f"{des['name']}: the tool cost has no clamp / press force to load the parts with.")
         ref = next((c for c in des["components"] if c.kind == "ref"), None)
@@ -1018,6 +1043,11 @@ def summary(part_id: int) -> dict:
     d, rev, designs = register.tool_designs(part_id)
     runs = latest(part_id, rev["rev"])
     design_rev = max((int(des.get("design_rev") or 0) for _, des in designs), default=0)
+    try:                                    # stage 78b: a run made with another load (machine changed) is out of date
+        tr, basis = register.tool_trace(part_id), None
+        basis = _basis(part_id, tr, rev)
+    except Exception:  # noqa: BLE001
+        tr = None
     tools = []
     fix = False
     for _, des in designs:
@@ -1028,6 +1058,11 @@ def summary(part_id: int) -> dict:
             run = runs.get((des["key"], c.no))
             # stage 78a: a run made on an older tool design revision (before a correction) is out of date
             old = bool(run) and int(run.get("design_rev") or 0) != design_rev
+            if run and not old and tr is not None and run.get("load_source"):
+                try:
+                    old = _force_n(tr, des, basis)[1] != run["load_source"]
+                except Exception:  # noqa: BLE001
+                    pass
             parts.append({"item": c.no, "name": c.name, "run": run, "out_of_date": old})
             if run and not old and not run.get("failed") and not run.get("ok") and (
                     (c.name.lower().startswith("bottom shoe") and pt == "sheet_metal")

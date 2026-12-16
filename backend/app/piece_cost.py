@@ -80,10 +80,15 @@ def calculated_cycle(part_id: int, part_type: str) -> tuple[float | None, str, b
             return strokes * 60 / (spm * factor), (
                 f"Press speed rule: {strokes} stroke(s) per part ({'progressive die' if prog else 'one stroke per operation'}) at "
                 f"{spm * factor:g} strokes/min{' (drawn part)' if drawn else ''}: Master data → Design rules press_spm*"), ex1 or ex2
-        _, _, res = register._simulate(part_id)
+        _, rev, res = register._simulate(part_id)
+        from . import process_basis                    # stage 78b: Simulation 2 (mould design's gates) when it was run
+        b = process_basis.basis(part_id, part_type, rev["rev"], res["results"])
+        if b["cycle_s"]:
+            return b["cycle_s"], f"{b['label']}: {b['cycle_note']}", False
         cyc = res["results"].get("cycle_s")
         if cyc and cyc > 0:
-            return float(cyc), "Cycle time of the part's simulation (fill + cooling + open / eject, insert loading), not the target", False
+            return float(cyc), ("Cycle time of the part's simulation (fill + cooling + open / eject, insert loading), not the target"
+                                + (f". {process_basis.PROVISIONAL}" if b["provisional"] else "")), False
         return None, "the simulation gave no cycle time", False
     except (register.RegisterError, register.ToolNotApplicable, ValueError, KeyError, ZeroDivisionError) as exc:
         return None, str(exc), False
@@ -231,6 +236,11 @@ def run(part_id: int, country: str | None = None) -> dict:
     machine = (tool_tr.get("trial") or {}).get("machine")
     if fam and fam["same_shot"]:                  # all parts every shot: the family's moulding / press machine
         machine = (fam["trace"].get("trial") or {}).get("machine") or machine
+    from . import process_basis                    # stage 78b: the chosen production machine, else the one Simulation 2 needs
+    basis = process_basis.basis(part_id, part_type, d["rev"]) if not (tool_tr.get("cycle_node") or (fam and fam["same_shot"])) else None
+    if basis and (basis["machine"] or {}).get("machine_id"):
+        machine = {"machine_id": basis["machine"]["machine_id"], "name": basis["machine"]["name"],
+                   "tonnage_t": basis["machine"]["tonnage_t"], "why": basis["machine"]["why"]}
     if not machine:
         raise PieceError("The tool cost has no moulding / casting machine (clamp force). Check Master data → Machines.")
     grade = params.get("operator_grade")
@@ -392,6 +402,10 @@ def run(part_id: int, country: str | None = None) -> dict:
                   "cycle_s": t.value(names["cycle_s"]) if "cycle_s" in names else None,
                   "overrides": (d.get("trace_overrides") or {}).get("piece") or {},
                   "rates": sorted(x["id"] for x in out["rates_used"]), "as_of": as_of, "master": master_hash(part_type),
-                  **({"post": _post_hash(typed)} if typed.get("post_processes") else {})}
+                  **({"post": _post_hash(typed)} if typed.get("post_processes") else {}),
+                  **({"basis": process_basis.key(basis)} if basis else {})}
+    if basis:
+        out["process_basis"] = {k: basis[k] for k in ("source", "provisional", "label", "run_id", "cycle_s", "clamp_t", "cycle_note",
+                                                      "machine", "machine_chosen")}
     out["is_example"] = any(x.get("is_example") for x in out["rates_used"]) or cycle_example
     return out

@@ -80,6 +80,7 @@ CATALOGUE = {
               _get("2d", "tool-drawing.pdf", "Tool drawing (PDF)"), _get("2d", "tool-drawing.dxf", "Tool drawing (DXF)"), *PART_2D,
               _get("3d", "tool-design.step", "3D tool (STEP)", 2), _get("3d", "tool-design.stl", "3D tool (STL)", 2),
               _get("3d", "tool-design.html", "3D viewer (HTML)", 2),
+              _get("3d", "shot.step", "Shot 3D: parts of every cavity + sprue, runner, gates, overflows / risers (STEP)", 2),
               _get("sim", "simulation/report.pdf", "Simulation report (PDF)", 2), _get("sim", "simulation/video", "Simulation video", 2),
               _get("sim", "process-parameters.pdf", "Process parameters, first trial (PDF)"),
               _get("sim", "process-parameters.xlsx", "Process parameters, first trial (Excel)"),

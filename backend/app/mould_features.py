@@ -275,7 +275,14 @@ def _gating(ctx):
     gw, gh = sv("gate_width", R("gate_w_mm", 3)), sv("gate_thk", R("gate_h_mm", 1.2))
     ngate = max(1, int(round(sv("gates", 1))))
     if pt == "die_casting":
-        ssd = R("shot_sleeve_d_mm", 80)
+        # stage 78b: the sleeve sized by the shot, as the gross weight's feed_sleeve_d formula does (before: always the largest,
+        # shot_sleeve_d_mm, so the biscuit of a small part was 4 × too big): sleeve filled sleeve_fill_pct % at length / Ø
+        # sleeve_len_d_ratio; shot = parts + overflows + runners (runner_min_len_mm each)
+        n_ov = max(1, int(round(sv("overflows", R("overflows", 3)))))
+        ov_cm3 = sv("overflow_vol", R("overflow_w_mm", 12) * R("overflow_h_mm", 6) * R("overflow_l_mm", 20) / 1000)
+        shot_cm3 = len(cells) * (s.Volume() / 1000 + n_ov * ov_cm3 + math.pi / 4 * rd ** 2 * R("runner_min_len_mm", 40) / 1000)
+        need = (4000 * shot_cm3 / (math.pi * R("sleeve_fill_pct", 50) / 100 * R("sleeve_len_d_ratio", 6))) ** (1 / 3)
+        ssd = round(max(R("sleeve_d_min_mm", 40), min(R("shot_sleeve_d_mm", 80), need)), 1)
         hx, hy = 0.0, -(ctx["pocket_w"] / 2 + ssd * 0.75)
         if abs(hy) + ssd / 2 > ctx["W"] / 2 - 20:
             hy = -(ctx["W"] / 2 - ssd / 2 - 25)
@@ -283,6 +290,7 @@ def _gating(ctx):
         cut(comps, ("A plate", "Top clamp plate", "Cavity insert"), sleeve, "Shot sleeve bore")
         biscuit = _bar((hx, hy, pl - R("biscuit_mm", 25)), (hx, hy, pl + 0.01), ssd)
         cut(comps, ("B plate", "Core insert"), biscuit, "Biscuit pocket")
+        ctx.setdefault("feed", []).append(("Biscuit", biscuit))
         ss_line = _line(ctx["lines"], "Shot sleeve")
         sl = ctx["z_tc"] + ctx["tc"] + R("shot_sleeve_out_mm", 60) - pl
         comps.append(Comp(f"Shot sleeve Ø{ssd:g}", cq.Solid.makeCylinder(ssd / 2 + 15, sl).cut(cq.Solid.makeCylinder(ssd / 2, sl)),
@@ -294,7 +302,9 @@ def _gating(ctx):
             zs = _hits(s, 0, 0)
             if zs:
                 gd = R("sprue_bush_d_mm") * 0.375
-                cut(comps, ("Cavity insert",), _bar((0, 0, max(zs) - 0.01), (0, 0, pl + ctx["ha"] + 1), gd), "Direct sprue gate")
+                sprue_gate = _bar((0, 0, max(zs) - 0.01), (0, 0, pl + ctx["ha"] + 1), gd)
+                cut(comps, ("Cavity insert",), sprue_gate, "Direct sprue gate")
+                ctx.setdefault("feed", []).append(("Direct sprue gate", sprue_gate))
                 notes.append(f"Gate: direct sprue gate Ø{gd:g} on the top of the part.")
                 ctx["gates"] = [{"cell": cells[0], "x": 0.0, "y": 0.0, "z": max(zs), "kind": "direct sprue"}]
                 return
@@ -310,6 +320,7 @@ def _gating(ctx):
             out = (gx_ + ux * 3, gy_ + uy * 3)
             runner = _bar((hx, hy, pl), (out[0], out[1], pl), rd)
             cut(comps, ("A plate", "B plate", "Cavity insert", "Core insert"), runner, f"Runner Ø{rd:.1f} on the parting plane")
+            ctx.setdefault("feed", []).append((f"Runner Ø{rd:.1f}", runner))
             gx0, gx1 = sorted((gx_ - ux * 0.5, out[0]))
             gy0, gy1 = sorted((gy_ - uy * 0.5, out[1]))
             if ux:
@@ -317,6 +328,7 @@ def _gating(ctx):
             else:
                 gate = _box(gx_ - gw / 2, gy0, pl, gx_ + gw / 2, gy1, pl + gh)
             cut(comps, ("Cavity insert", "Core insert"), gate, f"Edge gate {gw:.1f} × {gh:.1f}")
+            ctx.setdefault("feed", []).append((f"Edge gate {gw:.1f} × {gh:.1f}", gate))
             gates.append({"cell": (cx, cy), "x": gx_ - cx, "y": gy_ - cy, "z": pl + gh / 2, "kind": "edge"})
         if pt == "die_casting":
             n = max(1, int(round(sv("overflows", R("overflows", 3)))))
@@ -339,9 +351,15 @@ def _gating(ctx):
                                 max(py + uy * olen / 2, cy - uy * bb.ylen / 2), pl + 0.01)
                     vent = _box(px - 4, min(py, cy - uy * ctx["iw"] / 2), pl - 0.3, px + 4, max(py, cy - uy * ctx["iw"] / 2), pl + 0.01)
                 cut(comps, ("Core insert",), ov.fuse(link).fuse(vent), "Overflows with vacuum vents")
+                ctx.setdefault("feed", []).append(("Overflow", ov.fuse(link)))
     ctx["gates"] = gates
+    if pt == "plastic" and ctx.get("tc"):              # stage 78b: the sprue (cone from the nozzle to the runner) in the shot
+        top = ctx["z_tc"] + ctx["tc"]
+        d_top = R("sprue_top_d_mm", 4)
+        sprue = cq.Solid.makeCone(rd / 2, d_top / 2, top - pl, cq.Vector(hx, hy, pl), cq.Vector(0, 0, 1))
+        ctx.setdefault("feed", []).append((f"Sprue Ø{d_top:g} - Ø{rd:.1f}", sprue))
     if pt == "die_casting":
-        notes.append(f"Shot sleeve Ø{R('shot_sleeve_d_mm', 80):g} with biscuit beside the cavities, runner Ø{rd:.1f} and gate "
+        notes.append(f"Shot sleeve Ø{ssd:g} (sized by the shot) with biscuit beside the cavities, runner Ø{rd:.1f} and gate "
                      f"{gw:.1f} × {gh:.1f} to each cavity, {n} overflow(s) {ow:g} × {olen:.0f} × {oh:g} with vacuum vents per cavity.")
     else:
         notes.append(f"Cold runner Ø{rd:.1f} on the parting plane from the sprue, {ngate} edge gate(s) {gw:.1f} × {gh:.1f} to each cavity.")

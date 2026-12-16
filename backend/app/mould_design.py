@@ -657,6 +657,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
                       color="ref", drawing="none"))
     des = _finish(comps, notes, chans, cd, depth, ctx["stack"], cells, H, b, L, W, rules, part_type,
                   mould_systems.value(systems, "opening_stroke", 2 * H + 20))
+    des["feed"] = list(ctx.get("feed") or [])          # stage 78b: the feed system solids (world), for the shot 3D
     # stage 45: what the rules wanted and what fitted (per cavity): ejector pin grid points vs pins under the part,
     # cooling lines tried (2 per insert half) vs lines placed clear of the part
     des["internals"] = {"pins_wanted": (nx * ny) if ejection else 0, "pins_placed": len(pins), "cool_wanted": tried, "cool_placed": len(chans)}
@@ -851,6 +852,9 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
         c.no = f"{i:02d}" if c.kind != "ref" else "REF"
     notes.append(f"Flasks {L:.0f} × {W:.0f} mm, cope {hc:g} / drag {hd:g} mm, {len(cells)} pattern(s) on the match plate.")
     notes += mould_systems.notes(systems)
-    return {"systems": systems, "name": f"Pattern equipment · {len(cells)} pattern{'s' if len(cells) > 1 else ''}", "key": "pattern", "components": order,
+    # stage 78b: the poured metal of the feed system (sprue, runner, ingate, riser) for the shot 3D: the patterns stand on the
+    # match plate (tp / 2 above the parting plane), the metal meets the casting at the parting plane
+    feed = [("Sprue, runner, ingate and riser", g.translate(cq.Vector(0, 0, -tp / 2))) for g in gating]
+    return {"feed": feed, "systems": systems, "name": f"Pattern equipment · {len(cells)} pattern{'s' if len(cells) > 1 else ''}", "key": "pattern", "components": order,
             "notes": notes, "shut_height": round(hc + hd + tp, 1), "die_set": f"{b.get('series', '')} {b.get('size_code', '')} {L:.0f} × {W:.0f}",
             "rules_are_examples": rules.is_example, "part_type": "foundry"}

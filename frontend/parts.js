@@ -1233,7 +1233,10 @@ ROOT.addEventListener("click", async (e) => {
       const r = await api(`/api/parts/${part.id}/process-parameters`);
       status($("ppStatus"), "");
       $("ppOut").innerHTML = `${r.is_example ? '<p class="note"><b>Uses EXAMPLE process windows / rules.</b></p>' : ""}
+        ${r.basis && r.basis.provisional ? `<p class="status warn"><b>Provisional</b> – ${esc(r.basis.label)}.</p>` : ""}
         <p class="note">From ${esc(r.source)}.</p>
+        ${r.basis && r.basis.machine ? `<p class="note"><b>Machine</b> ${esc(r.basis.machine.machine_id || "")} ${fmt(r.basis.machine.tonnage_t, 0)} t – ${esc(r.basis.machine.why)}.
+          The strength check (FEA) loads the tool with this machine's full force.</p>` : ""}
         ${r.risks.length ? `<h4>Quality warnings</h4><ul>${r.risks.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : "<p>No quality warning.</p>"}
         <div class="table-wrap"><table class="cost-table"><thead><tr><th>Setting</th><th class="num">Value</th><th>Range</th><th>Unit</th><th>Why</th></tr></thead><tbody>
         ${r.parameters.map((x) => `<tr><td>${esc(x.label)}</td><td class="num"><b>${fmt(x.value, 2)}</b></td><td>${x.min == null ? "" : `${fmt(x.min, 2)} – ${fmt(x.max, 2)}`}</td>
@@ -2659,6 +2662,10 @@ function flowBox(p) {
       <button type="submit" class="btn btn-primary small">Run flow simulation</button>
     </form>
     <div id="flowJob"></div><div id="flowOut"></div>
+    <h4>Shot 3D (Simulation 2)</h4>
+    <p class="downloads"><a class="btn btn-primary small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${part.id}/shot.step`)}&type=step&name=${encodeURIComponent(`${part.part_code} shot (parts + feed system)`)}">🧊 View shot 3D</a>
+      <a class="link" href="/api/parts/${part.id}/shot.step">⬇ Shot 3D (STEP)</a></p>
+    <div id="shotInfo"><p class="note">Loading…</p></div>
     <h4>Saved simulation runs</h4><div id="simRuns"><p class="note">Loading…</p></div>
     <form id="simAttach" class="toolbar">
       <label>Attach a report of another program <input type="file" name="file" accept=".pdf,.mp4" required /></label>
@@ -2697,7 +2704,23 @@ async function runJob(url, box, onDone, body) {
 }
 
 const kindName = { flow: "Flow simulation", analysis_video: "Analysis video", external: "Attached report", fea: "Strength check (FEA)" };
+async function loadShot() {
+  const el = $("shotInfo");
+  if (!el || !part) return;
+  try {
+    const s = (await api(`/api/parts/${part.id}/shot`)).shot;
+    el.innerHTML = s ? `<p class="note">The parts of all ${s.cavities} cavit${s.cavities === 1 ? "y" : "ies"} with the feed system of the tool design:
+      shot ${fmt(s.shot_cm3, 2)} cm³ = ${s.cavities} × part ${fmt(s.part_cm3, 2)} cm³ + feed ${fmt(s.feed_cm3, 2)} cm³
+      (${s.items.map((i) => `${esc(i.name)} ${fmt(i.cm3, 2)}`).join(", ") || "no feed system"}). The gross weight of the RM cost uses
+      feed ${fmt(s.feed_cm3 / s.cavities, 2)} cm³ per part. <span class="muted">${esc(s.method)}</span></p>`
+      : '<p class="note">Made with the tool design (Tool design tab); until then the gross weight uses the feed-system formulas.</p>';
+  } catch (err) {
+    el.innerHTML = `<p class="status error">${esc(err.message)}</p>`;
+  }
+}
+
 async function loadRuns() {
+  loadShot();
   const el = $("simRuns");
   if (!el || !part) return;
   try {

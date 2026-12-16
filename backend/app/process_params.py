@@ -213,6 +213,15 @@ def _env(part_id: int) -> tuple[str, dict, str, dict]:
             "part_modulus_mm": float(g.get("volume_cm3") or 0) * 1000 / max(float(g.get("surface_area_mm2") or 0), 1.0)}
     env |= win                                   # the material window wins over the simulation's generic temperatures
     src = "simulation of the part (wall thickness, flow, cooling, clamp force), its quality maps and the material window"
+    from . import process_basis                  # stage 78b: cycle time and clamp force of Simulation 2, the machine it runs on
+    b = process_basis.basis(part_id, pt, rev["rev"], res["results"])
+    if b["cycle_s"]:
+        env |= {"cycle_s": b["cycle_s"], "clamp_t": b["clamp_t"]}
+        src = f"{b['label']}: cycle {b['cycle_s']:.1f} s ({b['cycle_note']}), clamp force {b['clamp_t']:.1f} t; " + src
+    m = b.get("machine") or {}
+    if m.get("tonnage_t"):
+        env["machine_t"] = float(m["tonnage_t"])
+    d = dict(d, _basis=b)
     return pt, env, src + ("" if win else " (no Process windows row for this material: the simulation's temperatures are used)"), d
 
 
@@ -243,7 +252,13 @@ def compute(part_id: int) -> dict:
             continue                       # helper values that only feed other rows
         params.append({"name": r["name"], "label": r["label"], "value": round(v, 3), "min": None if lo is None else round(lo, 3),
                        "max": None if hi is None else round(hi, 3), "unit": r["unit"], "why": r["why"], "is_example": bool(r["is_example"])})
+    b = d.get("_basis") or {}
+    m = b.get("machine") or {}
     return {"part_id": part_id, "part_code": d["part_code"], "part_type": pt, "material": d["material"], "process": d["process"], "source": source,
+            "basis": {"source": b.get("source", "sim1"), "provisional": bool(b.get("provisional")), "label": b.get("label", ""),
+                      "run_id": b.get("run_id"), "cycle_s": b.get("cycle_s"), "clamp_t": b.get("clamp_t"),
+                      "machine": {"machine_id": m.get("machine_id"), "name": m.get("name", ""), "tonnage_t": m.get("tonnage_t"),
+                                  "why": m.get("why", "")} if m else None},
             "parameters": params, "risks": risks, "window": window(d["material"]), "is_example": any(p["is_example"] for p in params),
             "note": "Starting values for the first trial, worked out from the simulation of the part. Confirm them in the try-out and keep "
                     "what works in Mould & die database → Process parameters / Process windows."}
@@ -258,9 +273,14 @@ def xlsx(part_id: int) -> tuple[bytes, str]:
     wb = Workbook()
     ws = wb.active
     ws.title = "Process parameters"
+    if res["basis"]["provisional"]:
+        ws.append([f"PROVISIONAL: {res['basis']['label']}"])
     if res["is_example"]:
         ws.append(["Uses EXAMPLE process windows / rules - confirm in the try-out"])
     ws.append([f"{res['part_code']} · {res['material']} · {res['process']}"])
+    if res["basis"]["machine"]:
+        m = res["basis"]["machine"]
+        ws.append([f"Machine: {m['machine_id'] or ''} {m['tonnage_t'] or 0:g} t ({m['why']})"])
     ws.append([f"Worked out from {res['source']}."])
     ws.append([])
     ws.append(["Setting", "Value", "Min", "Max", "Unit", "Why"])
@@ -295,7 +315,11 @@ def pdf(part_id: int) -> tuple[bytes, str]:
     doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=12 * mm, rightMargin=12 * mm, topMargin=10 * mm, bottomMargin=10 * mm,
                             title=f"Design to Cost - process parameters {res['part_code']}")
     story = [drawing_style.pdf_header(st, "PROCESS PARAMETERS", f"{res['part_code']} · {res['material']} · {res['process']}"),
-             Paragraph(f"Worked out from {res['source']}." + (" <b>EXAMPLE process windows / rules: confirm in the try-out.</b>" if res["is_example"] else ""), ss["Normal"]),
+             Paragraph((f"<b>PROVISIONAL: {res['basis']['label']}.</b> " if res["basis"]["provisional"] else "")
+                       + f"Worked out from {res['source']}."
+                       + (f" Machine {res['basis']['machine']['machine_id'] or ''} {res['basis']['machine']['tonnage_t'] or 0:g} t "
+                          f"({res['basis']['machine']['why']})." if res["basis"]["machine"] else "")
+                       + (" <b>EXAMPLE process windows / rules: confirm in the try-out.</b>" if res["is_example"] else ""), ss["Normal"]),
              Spacer(1, 3 * mm),
              _table([["Setting", "Value", "Range", "Unit", "Why"]] + [[p["label"], f"{p['value']:g}",
                      "" if p["min"] is None else f"{p['min']:g} – {p['max']:g}", p["unit"], Paragraph(p["why"], ss["Normal"])] for p in res["parameters"]],
