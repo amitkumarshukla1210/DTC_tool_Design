@@ -559,6 +559,25 @@ sim_runs = Table(
     Index("ix_sim_runs_part", "part_id"),
 )
 
+# Shot of a mould / casting tool (stage 78b): the parts of every cavity with the feed system (sprue, runner, gates, biscuit,
+# overflows, risers) of the tool design, measured in 3D. The gross weight of the RM cost uses the feed per part of the latest
+# row of the current revision (the tool design writes a row when the shot changed); no row: the feed-system formulas (stage 69).
+shot_weights = Table(
+    "shot_weights", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False),
+    Column("revision_id", Integer, nullable=False),
+    Column("tool_key", String(80), default=""),
+    Column("cavities", Integer, default=1),
+    Column("part_cm3", Float, default=0.0),            # one part
+    Column("feed_cm3", Float, default=0.0),            # the whole feed system of one shot (outside the parts)
+    Column("shot_cm3", Float, default=0.0),            # parts × cavities + feed
+    Column("items", JSON),                             # [{name, cm3}] each feed piece (before the overlaps are taken out)
+    Column("method", String(200), default=""),
+    Column("created_at", DateTime, default=now),
+    Index("ix_shot_weights_part", "part_id"),
+)
+
 # Output packs (stage 66): every output of a part in one ZIP, made in the background, one row per revision (Rev.00, Rev.01 …)
 output_packs = Table(
     "output_packs", meta,

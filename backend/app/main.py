@@ -1712,6 +1712,26 @@ def parts_tool_design_file(part_id: int, kind: str, die: Optional[str] = None):
     return Response(data, media_type=media, headers={"Content-Disposition": f'{disp}; filename="{name}"'})
 
 
+@app.get("/api/parts/{part_id}/shot.step")
+def parts_shot_step(part_id: int):
+    """Stage 78b: the shot in 3D - the part of every cavity with the feed system of the tool design (sprue, runner, gates,
+    biscuit, overflows, risers)."""
+    from . import shot
+    data, name = _design_error(lambda: shot.step(part_id))
+    return Response(data, media_type="model/step", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/parts/{part_id}/shot")
+def parts_shot(part_id: int):
+    """Stage 78b: the measured shot of the current revision (volumes, feed pieces), or {"shot": null} before the tool design."""
+    from . import shot
+    d = _design_error(lambda: register.part_detail(part_id, with_rm=False))
+    row = shot.latest(part_id, d["current_revision_id"]) if d.get("current_revision_id") else None
+    if row and row.get("created_at"):
+        row["created_at"] = row["created_at"].isoformat()
+    return {"part_id": part_id, "shot": row}
+
+
 # ---------- forged parts: forging drawing, sequence drawing, fill check (roadmap stage 71b) ----------
 
 def _forging(fn):

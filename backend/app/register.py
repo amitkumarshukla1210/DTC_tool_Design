@@ -1296,6 +1296,22 @@ def _rm_feed(part_id: int, d: dict, rev: dict, g: dict, t, family: str, part: di
         rows = [k for k in t.nodes if k.startswith("feed:feed_")]
         out["values"] = feed_weight.per_part_values(t, {k[5:]: k for k in rows})
         out["cavities"] = int(tool.get("cavities") or 1)
+        # stage 78b: the shot measured in 3D by the tool design (parts + feed system) replaces the feed formulas when it was made
+        # for this revision with the same cavities; the formulas stay in the trace for comparison
+        from . import shot
+        row = shot.latest(part_id, rev["id"])
+        if row and int(row["cavities"] or 0) == out["cavities"]:
+            per_cm3 = float(row["feed_cm3"]) / max(1, int(row["cavities"]))
+            t.add_input("feed:shot_feed_cm3", "Feed system per part, measured on the shot 3D of the tool design", per_cm3, "cm³",
+                        {"type": "design", "note": f"Shot 3D #{row['id']}: {row['cavities']} cavit{'y' if row['cavities'] == 1 else 'ies'}, "
+                         f"feed {float(row['feed_cm3']):.3f} cm³ per shot ({', '.join(i['name'] for i in row['items'] or []) or 'none'}); "
+                         f"{row['method']}"})
+            t.compute("feed:shot_feed_g", "Feed system per part (shot 3D)", "feed_cm3 * density", "g",
+                      names={"feed_cm3": "feed:shot_feed_cm3", "density": "density"})
+            out["formula_feed_g"] = t.value(part["feed_g"]) if isinstance(part.get("feed_g"), str) else None
+            part["feed_g"] = "feed:shot_feed_g"
+            out["shot"] = {"id": row["id"], "feed_cm3_per_part": per_cm3, "feed_g_per_part": t.value("feed:shot_feed_g")}
+            out["values"] = dict(out["values"], shot_id=row["id"], shot_feed_cm3=round(per_cm3, 6))
         out["hot_runner"] = bool(getattr(inp, "hot_runner", False))
         out["base"] = f"{(tool.get('base') or {}).get('series', '')} {(tool.get('base') or {}).get('size_code', '')}".strip()
         return out
@@ -1401,6 +1417,14 @@ def compute_rm(part_id: int, reason: str = "calculated") -> dict:
         if last and _same_key(last["key"], r["key"]):
             return {"stored": False, "version": last["version"], "message": f"Already up to date (version {last['version']})."}
         version = (last["version"] if last else 0) + 1
+        shot_now = (r.get("feed") or {}).get("shot")       # stage 78b: say why the gross weight changed
+        shot_was = ((last["key"] or {}).get("feed") or {}).get("shot_id") if last else None
+        if shot_now and shot_now["id"] != shot_was:
+            was = last["gross_weight_g"] if last else None
+            reason = (f"{reason}; " if reason != "calculated" else "") + (
+                f"gross weight from the shot 3D #{shot_now['id']} of the tool design: feed {shot_now['feed_g_per_part']:.2f} g per part"
+                + (f" (formula {r['feed']['formula_feed_g']:.2f} g)" if r["feed"].get("formula_feed_g") is not None else "")
+                + (f", gross {n.get('gross_g') or 0:.2f} g (was {was:.2f} g)" if was is not None else ""))
         rid = conn.execute(db.rm_costs.insert().values(
             part_id=part_id, version=version, revision_id=r["revision"]["id"], rev=r["revision"]["rev"],
             family=r["family"], process=r["process"], material=r["material"], country=r["country"],
@@ -2040,6 +2064,11 @@ def compute_piece(part_id: int, reason: str = "calculated") -> dict:
         if last and _same_key(last["key"], r["key"]):
             return {"stored": False, "version": last["version"], "message": f"Part cost already up to date (version {last['version']})."}
         version = (last["version"] if last else 0) + 1
+        from . import process_basis                      # stage 78b: say why the cycle time / machine changed
+        why = process_basis.change_text((last["key"] or {}).get("basis") if last else None, r["key"].get("basis"))
+        if why and last:
+            reason = (f"{reason}; " if reason != "calculated" else "") + why + (
+                f"; part cost {r['value_inr']:.4f} INR (was {last['piece_cost_inr']:.4f} INR)" if last["piece_cost_inr"] is not None else "")
         conn.execute(db.piece_costs.insert().values(
             part_id=part_id, version=version, revision_id=r["revision"]["id"], rev=r["revision"]["rev"], country=r["country"],
             currency=r["currency"], as_of=r["as_of"], key=r["key"], piece_cost=r["value"], piece_cost_inr=r["value_inr"],
@@ -4002,7 +4031,11 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
     """The tool designs, each checked against what the part needs (stage 78d design self-checks)."""
     from . import design_check
     d, rev, designs = _tool_designs_make(part_id, key)
-    return d, rev, design_check.apply(part_id, rev, designs)
+    designs = design_check.apply(part_id, rev, designs)
+    if key in (None, "mould", "pattern"):          # stage 78b: the shot (parts + feed system) measured for the gross weight
+        from . import shot
+        shot.store(part_id, rev, designs)
+    return d, rev, designs
 
 
 def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
@@ -4539,6 +4572,9 @@ def flow_simulation_run(part_id: int, gates: int = 1, gate_point: list | None = 
             res["corrections"].append(f"The production machine (stage 33, {spec['tonnage_t']:g} t) is smaller than the {need:.0f} t "
                                       "needed: a bigger machine, fewer cavities, or the remedies above.")
     res["settings"] = {"gates": gates, "gate_point": gate_point, "gate_from": "design" if gd else ("typed" if gate_point else "found by the solver")}
+    if gd:                                            # stage 78b: Simulation 2 - which tool design (gates, design revision) it ran on
+        from . import process_basis
+        res["settings"]["design_sig"] = process_basis.design_sig(part_id, part_type)
     say(81, "Writing the PDF report")
     pub = flow_sim.public(res)
     pdf = flow_pdf(pub, flow_sim.pictures(res), d, rev["rev"])
