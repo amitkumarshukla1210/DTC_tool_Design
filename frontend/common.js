@@ -33,5 +33,20 @@ window.DTC = (function () {
   const thumb = (fileId, cls = "thumb") =>
     fileId ? `<img class="${cls}" src="/api/files/${fileId}" alt="" loading="lazy" />` : `<span class="${cls} none">no 3D</span>`;
 
-  return { $, esc, fmt, inr, api, registerMeta, options, status, thumb };
+  // Optional GPU engine: while any page of the app is open it tells the engine every minute (the engine stops itself 10 min
+  // after the last one). With the engine Off the app answers at once and nothing else happens.
+  let gpuMode = "";
+  async function gpuBeat() {
+    try {
+      const r = await fetch("/api/gpu/heartbeat", { method: "POST" });
+      if (r.ok) gpuMode = (await r.json()).mode || "";
+    } catch (_) { /* offline: try next minute */ }
+  }
+  if (!window.DTC_NO_GPU_BEAT) {
+    setTimeout(gpuBeat, 5000);
+    setInterval(gpuBeat, 60000);
+  }
+  const gpuOn = () => gpuMode && gpuMode !== "off";
+
+  return { $, esc, fmt, inr, api, registerMeta, options, status, thumb, gpuOn };
 })();

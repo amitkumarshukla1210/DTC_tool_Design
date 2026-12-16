@@ -10,3 +10,9 @@ storage/
 
 # Backups made by backup.py / update.py
 backups/
+
+# GPU engine (Admin → GPU Settings): API key, password, service account - only on this laptop, never in GitHub
+config/gpu_settings.json
+config/gpu_settings.tmp
+config/gpu_service_account.json
+*.service-account.json

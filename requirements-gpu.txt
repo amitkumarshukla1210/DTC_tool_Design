@@ -1,0 +1,2 @@
+# Optional: only on a computer with an NVIDIA GPU (CUDA 12). Not needed on the laptop.
+cupy-cuda12x>=13

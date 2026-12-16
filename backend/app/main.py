@@ -2544,6 +2544,81 @@ def _pack(fn):
         raise HTTPException(404, str(exc)) from None
 
 
+# ---------- optional remote GPU engine (Admin → GPU Settings); with the mode Off nothing changes ----------
+
+def _gpu(fn):
+    from . import gpu_engine
+    try:
+        return fn(gpu_engine)
+    except gpu_engine.GpuError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/admin/gpu")
+def admin_gpu_settings():
+    auth.require("admin")
+    return _gpu(lambda g: g.settings())
+
+
+@app.put("/api/admin/gpu")
+def admin_gpu_save(data: dict):
+    auth.require("admin")
+    return _gpu(lambda g: g.save(data))
+
+
+@app.post("/api/admin/gpu/service-account")
+async def admin_gpu_service_account(file: UploadFile = File(...)):
+    auth.require("admin")
+    text = (await file.read()).decode("utf-8", errors="replace")
+    return _gpu(lambda g: g.save_service_account(text))
+
+
+@app.post("/api/admin/gpu/{action}")
+def admin_gpu_action(action: str):
+    auth.require("admin")
+    acts = {"test": "test_connection", "start": "start", "stop": "stop"}
+    if action not in acts:
+        raise HTTPException(404, "Unknown action.")
+    return _gpu(lambda g: getattr(g, acts[action])())
+
+
+@app.get("/api/gpu/status")
+def gpu_status():
+    return _gpu(lambda g: g.status())
+
+
+@app.post("/api/gpu/heartbeat")
+def gpu_heartbeat():
+    return _gpu(lambda g: g.heartbeat())
+
+
+@app.post("/api/parts/{part_id}/run-job")
+def part_run_job(part_id: int):
+    """The Run button with the GPU engine on: the GPU engine when Ready, else this laptop; the ZIP is saved as the next version
+    in the Results folder. Progress on GET .../sim-jobs/{id}."""
+    from . import gpu_engine, sim_jobs
+    register.part_detail(part_id, with_rm=False)
+    user = auth.current() or {"username": register.user()}
+    return sim_jobs.start(part_id, "run", lambda progress: gpu_engine.run_job(part_id, progress, user), register.user())
+
+
+@app.get("/api/parts/{part_id}/results")
+def part_results(part_id: int):
+    from . import gpu_engine
+    code = register.part_detail(part_id, with_rm=False).get("part_code") or f"part{part_id}"
+    return {"folder": str(gpu_engine.results_folder(code)), "versions": gpu_engine.versions(code)}
+
+
+@app.get("/api/parts/{part_id}/results/{name}")
+def part_result_file(part_id: int, name: str):
+    from . import gpu_engine
+    code = register.part_detail(part_id, with_rm=False).get("part_code") or f"part{part_id}"
+    p = gpu_engine.results_folder(code) / Path(name).name
+    if p.suffix != ".zip" or not p.exists():
+        raise HTTPException(404, "No such result.")
+    return FileResponse(p, media_type="application/zip", filename=p.name)
+
+
 @app.get("/api/output-packs")
 def output_packs_list(project_id: Optional[int] = None, part_type: str = ""):
     """Output packs page: every part of your tool groups with its newest pack and all revisions."""

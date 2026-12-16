@@ -13,8 +13,11 @@ ones before), Parameters, Insert moulding rules and the 3D file. Analytical esti
 
 from __future__ import annotations
 
+from . import timing  # noqa: E402 - speed work: seconds per step (no result changes)
+
 import io
 import math
+import os
 
 import numpy as np
 
@@ -205,11 +208,9 @@ def thick_width_ratio(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, th: np.nd
     return r if math.isfinite(r) else 99.0
 
 
-def thickness_hits(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, offset: float,
+def _thickness_hits_loop(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, offset: float,
                    dirs: np.ndarray | None = None, origins: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """thickness() and the face each ray hits (-1 = none): the opposite skin of the wall. dirs: other ray directions
-    (one per face of idx) instead of the inward normal; origins: other start points (one per face; the length is then measured
-    from there)."""
+    """The ray casting as it was up to the speed work: one ray at a time in Python (kept to check thickness_hits against)."""
     if not len(idx):
         return np.empty(0), np.empty(0, int)
     grid = _triangle_grid(tri)
@@ -262,6 +263,182 @@ def thickness_hits(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, offset: floa
     return out, opp
 
 
+@timing.timed("Wall thickness (ray casting)", lambda a, k: {"rays": len(a[2]), "triangles": len(a[0]), "engine": engine()})
+def thickness_hits(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, offset: float,
+                   dirs: np.ndarray | None = None, origins: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """thickness() and the face each ray hits (-1 = none): the opposite skin of the wall. dirs: other ray directions
+    (one per face of idx) instead of the inward normal; origins: other start points (one per face; the length is then measured
+    from there).
+
+    Speed work: the same grid walk and the same ray / triangle test as _thickness_hits_loop, done for all rays together
+    (numpy arrays; CuPy on an NVIDIA GPU when there is one, see engine()). Same numbers, same faces hit (tests compare the
+    two on the sample parts)."""
+    if not len(idx):
+        return np.empty(0), np.empty(0, int)
+    xp = _xp()
+    grid = _triangle_grid(tri)
+    out, opp = np.full(len(idx), np.nan), np.full(len(idx), -1)
+    for a in range(0, len(idx), RAY_CHUNK):
+        sl = slice(a, a + RAY_CHUNK)
+        o, f = _batch(xp, tri, n, np.asarray(idx)[sl], offset, None if dirs is None else np.asarray(dirs)[sl],
+                      None if origins is None else np.asarray(origins)[sl], grid)
+        out[sl], opp[sl] = o, f
+    return out, opp
+
+
+RAY_CHUNK = 20000          # rays walked together (memory: a few hundred bytes per ray and per triangle tested)
+
+
+def engine() -> str:
+    """'gpu' (CuPy finds an NVIDIA GPU) or 'cpu'. DTC_GPU=0 keeps the CPU."""
+    return "gpu" if _xp() is not np else "cpu"
+
+
+_XP = []
+
+
+def _xp():
+    if not _XP:
+        mod = np
+        if os.environ.get("DTC_GPU", "1") != "0":
+            try:
+                import cupy                                     # optional: only on a PC / server with an NVIDIA GPU
+                if cupy.cuda.runtime.getDeviceCount() > 0:
+                    mod = cupy
+            except Exception:  # noqa: BLE001 - no CuPy or no GPU: the CPU
+                mod = np
+        _XP.append(mod)
+    return _XP[0]
+
+
+def _first_min(xp, ray: "np.ndarray", dist: "np.ndarray", n_rays: int):
+    """Per ray: the smallest distance and the position of its first pair (as np.argmin in _ray_triangles), else inf / -1."""
+    best = xp.full(n_rays, xp.inf)
+    pos = xp.full(n_rays, -1, dtype=xp.int64)
+    if not len(ray):
+        return best, pos
+    order = xp.lexsort(xp.stack([xp.arange(len(ray)), dist, ray]))
+    r_sorted = ray[order]
+    first = xp.concatenate([xp.ones(1, dtype=bool), r_sorted[1:] != r_sorted[:-1]])
+    rs, ps = r_sorted[first], order[first]
+    best[rs] = dist[ps]
+    pos[rs] = xp.where(xp.isfinite(dist[ps]), ps, -1)
+    return best, pos
+
+
+def _pair_test(xp, O, D, p0, e1, e2):
+    """_ray_triangles for many (ray, triangle) pairs at once: the same arithmetic, row by row."""
+    h = xp.cross(D, e2)
+    det = xp.einsum("ij,ij->i", e1, h)
+    valid = xp.abs(det) > 1e-12
+    inv_det = 1 / xp.where(valid, det, 1)
+    s = O - p0
+    u = inv_det * xp.einsum("ij,ij->i", s, h)
+    q = xp.cross(s, e1)
+    v = inv_det * xp.einsum("ij,ij->i", D, q)
+    distance = inv_det * xp.einsum("ij,ij->i", e2, q)
+    hit = valid & (u >= 0) & (v >= 0) & (u + v <= 1) & (distance > 1e-6)
+    return xp.where(hit, distance, xp.inf)
+
+
+def _batch(xp, tri, n, idx, offset, dirs, origins, grid):
+    lo_np, hi_np, cell, dims_np = grid["lo"], grid["hi"], grid["cell"], grid["dims"]
+    R = len(idx)
+    if origins is None:
+        O = np.stack([tri[i].mean(axis=0) - n[i] * offset for i in idx]) if R else np.empty((0, 3))
+    else:
+        O = np.asarray(origins, float)
+    D = -n[idx] if dirs is None else np.asarray(dirs, float)
+    T = xp.asarray(tri)
+    P0 = T[:, 0]
+    E1, E2 = T[:, 1] - P0, T[:, 2] - P0
+    O, D = xp.asarray(O), xp.asarray(D)
+    lo, hi, dims = xp.asarray(lo_np), xp.asarray(hi_np), xp.asarray(dims_np)
+    # the ray / bounding box interval (_ray_box)
+    par = xp.abs(D) < 1e-15
+    Ds = xp.where(par, 1.0, D)
+    A, B = (lo - O) / Ds, (hi - O) / Ds
+    near, far = xp.zeros(R), xp.full(R, xp.inf)
+    ok = xp.ones(R, dtype=bool)
+    for ax in range(3):
+        outside = par[:, ax] & ((O[:, ax] < lo[ax]) | (O[:, ax] > hi[ax]))
+        np_ = ~par[:, ax]
+        near = xp.where(np_, xp.maximum(near, xp.minimum(A[:, ax], B[:, ax])), near)
+        far = xp.where(np_, xp.minimum(far, xp.maximum(A[:, ax], B[:, ax])), far)
+        ok &= ~outside & ~(far < near)
+    current = near + max(cell * 1e-10, 1e-12)
+    exit_t = far
+    pos = O + D * current[:, None]
+    cp = xp.floor((pos - lo) / cell).astype(xp.int64)
+    cp = xp.minimum(xp.maximum(cp, 0), dims - 1)
+    step = xp.sign(D).astype(xp.int64)
+    nb = lo + (cp + (step > 0)) * cell
+    t_max = xp.where(xp.abs(D) > 1e-15, (nb - O) / Ds, xp.inf)
+    t_delta = xp.where(xp.abs(D) > 1e-15, cell / xp.abs(Ds), xp.inf)
+    best = xp.full(R, xp.inf)
+    best_face = xp.full(R, -1, dtype=xp.int64)
+    ov = xp.asarray(grid["oversized"]).astype(xp.int64)
+    if len(ov) and R:
+        ray = xp.repeat(xp.arange(R), len(ov))
+        fc = xp.tile(ov, R)
+        d = _pair_test(xp, O[ray], D[ray], P0[fc], E1[fc], E2[fc])
+        b, p = _first_min(xp, ray, d, R)
+        hit = ok & (p >= 0)
+        best = xp.where(hit, b, best)
+        best_face = xp.where(hit, fc[xp.maximum(p, 0)], best_face)
+    # the buckets as sorted keys + one flat list (CSR)
+    keys = sorted(grid["buckets"])
+    bkeys = xp.asarray(np.asarray(keys, dtype=np.int64))
+    lens = np.asarray([len(grid["buckets"][k]) for k in keys], dtype=np.int64)
+    starts = xp.asarray(np.r_[0, np.cumsum(lens)[:-1]] if len(lens) else np.empty(0, np.int64))
+    flat = xp.asarray(np.concatenate([grid["buckets"][k] for k in keys]).astype(np.int64) if keys else np.empty(0, np.int64))
+    blen = xp.asarray(lens)
+    active = ok.copy()
+    while True:
+        inside = xp.all((cp >= 0) & (cp < dims), axis=1)
+        active &= inside & (current <= exit_t) & (current < best)
+        rays = xp.nonzero(active)[0]
+        if not len(rays):
+            break
+        c = cp[rays]
+        key = (c[:, 0] * dims[1] + c[:, 1]) * dims[2] + c[:, 2]
+        if len(bkeys):
+            j = xp.minimum(xp.searchsorted(bkeys, key), len(bkeys) - 1)
+            has = bkeys[j] == key
+            cnt = xp.where(has, blen[j], 0)
+            total = int(cnt.sum())
+            if total:
+                csum = xp.cumsum(cnt)
+                k = xp.arange(total)
+                owner = xp.searchsorted(csum, k, side="right")        # which of `rays` each pair belongs to
+                within = k - (csum[owner] - cnt[owner])
+                fc = flat[starts[j[owner]] + within]
+                r = rays[owner]
+                d = _pair_test(xp, O[r], D[r], P0[fc], E1[fc], E2[fc])
+                b, p = _first_min(xp, owner, d, len(rays))
+                better = (p >= 0) & (b < best[rays])
+                upd = rays[better]
+                best[upd] = b[better]
+                best_face[upd] = fc[p[better]]
+        # next cell (the axis whose boundary comes first; ties: the lowest axis, as np.argmin)
+        tm = t_max[rays]
+        ax = xp.argmin(tm, axis=1)
+        current[rays] = tm[xp.arange(len(rays)), ax]
+        go = current[rays] < best[rays]
+        active[rays[~go]] = False
+        g = rays[go]
+        ag = ax[go]
+        cp[g, ag] += step[g, ag]
+        t_max[g, ag] += t_delta[g, ag]
+    hit = xp.isfinite(best)
+    add = offset if origins is None else 0.0
+    out = xp.where(hit, best + add, xp.nan)
+    face = xp.where(hit, best_face, -1)
+    if xp is not np:
+        out, face = xp.asnumpy(out), xp.asnumpy(face)
+    return np.asarray(out, float), np.asarray(face, int)
+
+
 def _machine(part_type: str, force_t: float) -> dict:
     process = master_data.parameters(part_type).get("trial_machine_process")
     ms = [m for m in costing_setup.tables()["machines"] if m["process"] == process]
@@ -273,6 +450,7 @@ def _machine(part_type: str, force_t: float) -> dict:
             "biggest_t": max((m["tonnage_t"] or 0 for m in ms), default=0)}
 
 
+@timing.timed("Simulation 1 (part)", lambda a, k: {"part_type": a[2] if len(a) > 2 else k.get("part_type")})
 def run(vertices, triangles, part_type: str, facts: dict, projected_area_mm2: dict,
         concept_result: dict | None = None) -> dict:
     rules = _rules(part_type)

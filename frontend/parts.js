@@ -729,7 +729,7 @@ function renderPart() {
     <div data-tab="input">${insertsBlock(p)}</div>
     <div data-tab="input">${mouldedIntoBlock(p)}</div>
 
-    <div class="card" id="packBox" data-tab="pack"><h3 class="block-title" style="margin-top:0">Output packs · all outputs in one ZIP</h3><div id="packOut"><p class="note">Loading…</p></div></div>
+    <div class="card" id="packBox" data-tab="pack"><h3 class="block-title" style="margin-top:0">Output packs · all outputs in one ZIP</h3><div id="packOut"><p class="note">Loading…</p></div><p class="status" id="runOut"></p><div id="resultsOut"></div></div>
 
     <details class="card" id="sfBox" data-tab="pack"><summary><b>Saved files</b> · every file made for this part, kept with its revisions
       (opens at once, also after a restart; made again only when its data changed)</summary><div id="sfOut"></div></details>
@@ -848,13 +848,49 @@ async function packLoad(p = part) {
     const o = await api(`/api/parts/${p.id}/output-packs`);
     if (part !== p || !$("packOut")) return;
     window.OutputPacks.swap($("packOut"), LIST ? window.OutputPacks.panelHtml(o) : window.OutputPacks.itemsHtml(o));      // keeps your scroll while the pack runs
+    resultsLoad(p);
     if (window.OutputPacks.busy(o.packs) || o.auto_in_s != null) packTimer = setTimeout(() => packLoad(p), 3000);
   } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; }
+}
+// GPU engine (Admin → GPU Settings): the same progress bar; the result ZIP is saved as the next version in the Results folder
+async function runJob(p, gpu) {
+  const st = $("runOut");
+  st.innerHTML = `<progress max="100" value="0" style="width:220px"></progress> <span></span>`;
+  const job = await api(`/api/parts/${p.id}/run-job`, { method: "POST" });
+  for (;;) {
+    const j = await api(`/api/parts/${p.id}/sim-jobs/${job.id}`);
+    if (st.querySelector("progress")) { st.querySelector("progress").value = j.pct || 0; st.querySelector("span").textContent = j.text || ""; }
+    if (j.status === "done") break;
+    if (j.status === "failed") throw new Error(j.error || "The job failed.");
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  await resultsLoad(p);
+  status(st, gpu.state === "ready" || gpu.state === "busy" ? "Made on the GPU engine (or on this laptop if it was not available): saved in the Results folder." : "Made on this laptop: saved in the Results folder.", "ok");
+}
+async function resultsLoad(p = part) {
+  const el = $("resultsOut");
+  if (!el || !p) return;
+  try {
+    const r = await api(`/api/parts/${p.id}/results`);
+    el.innerHTML = r.versions.length ? `<p class="note">Results folder: ${esc(r.folder)}</p><div class="table-wrap"><table class="cost-table">
+      <thead><tr><th>Version</th><th>Made on</th><th>When</th><th>Seconds</th><th>ZIP</th></tr></thead><tbody>
+      ${r.versions.slice().reverse().map((v) => `<tr><td>v${v.version}</td><td>${esc(v.where)}</td><td>${esc(v.at)}</td><td>${v.seconds ?? ""}</td>
+        <td><a class="btn btn-outline small" href="/api/parts/${p.id}/results/${encodeURIComponent(v.file)}">⬇ ${esc(v.file)}</a></td></tr>`).join("")}
+      </tbody></table></div>` : "";
+  } catch (_) { el.innerHTML = ""; }
 }
 document.addEventListener("click", async (e) => {
   const t = e.target;
   if (t.id === "pkStart" && part) {
     t.disabled = true;
+    let gpu = null;
+    try { gpu = await api("/api/gpu/status"); } catch (_) { gpu = null; }
+    if (gpu && gpu.mode && gpu.mode !== "off") {         // GPU engine on: GPU when ready, else this laptop; ZIP as v1, v2, ...
+      try { await runJob(part, gpu); } catch (err) { status($("runOut"), err.message, "error"); }
+      t.disabled = false;
+      packLoad();
+      return;
+    }
     try { await api(`/api/parts/${part.id}/output-packs`, { method: "POST", body: JSON.stringify({ force: false }) }); }
     catch (err) { status($("pkStatus"), err.message, "error"); }
     packLoad();
