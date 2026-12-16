@@ -480,6 +480,14 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
     return status(part_id, obs, rows)
 
 
+def record_quiet(part_id: int) -> None:
+    """Record what a step just made (after a page / job made it); never raises - recording must not break the page."""
+    try:
+        refresh(part_id)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 # Steps whose own signature does not hold the earlier steps they are made from: out of date when an earlier step it uses moved on
 DERIVED = {"tool_cost": ("tool_design",), "tool_bom": ("tool_design", "tool_cost")}
 

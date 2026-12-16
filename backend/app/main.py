@@ -3262,6 +3262,22 @@ def part_suppliers_remove(part_id: int, link_id: int):
     return suppliers.unlink(part_id, link_id)
 
 
+_STEP_PATH = re.compile(r"^/api/parts/(\d+)/(design-analysis|sheet-layout|crack-check|simulation|tool-design|rm-cost|tool-cost|"
+                        r"fea/fix|correction|forging/fill|cavities|machine|piece-cost)$")
+
+
+@app.middleware("http")
+async def record_step_revisions(request: Request, call_next):
+    """Stage 78b: a step's result is recorded as a step revision the moment it is made (kept for ever), not only when the
+    Revisions tab is opened - e.g. tool design Rev00 → Rev01 → Rev02 of two FEA corrections are all kept."""
+    from starlette.concurrency import run_in_threadpool
+    response = await call_next(request)
+    m = _STEP_PATH.match(request.url.path)
+    if m and 200 <= response.status_code < 300 and request.method in ("GET", "POST", "PUT"):
+        await run_in_threadpool(step_revs.record_quiet, int(m.group(1)))
+    return response
+
+
 @app.middleware("http")
 async def brand_downloads(request: Request, call_next):
     """Logo and company name on every Excel and PDF (and ZIP of them) the software hands out (stage 35; branding.py)."""

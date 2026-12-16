@@ -222,3 +222,26 @@ def test_revisions_tab_is_on_the_part_page():
     assert client.get("/static/revisions-tab.js").status_code == 200
     js = (ROOT / "frontend/part-page.js").read_text()
     assert '["revisions", "Revisions", ["revisions"]]' in js
+
+
+def test_every_tool_design_revision_is_kept_without_opening_the_revisions_tab(monkeypatch):
+    """Root cause found by the flow check: steps were recorded only when the Revisions tab / Tool BOM was opened, so tool
+    design Rev00 and Rev01 of two FEA corrections were never recorded. Now each result is recorded when it is made."""
+    from backend.app import sim_jobs
+    _fake_fea(monkeypatch, {"fail": True})
+    pid = _mould("SR6")
+    for _ in range(2):
+        j = client.post(f"/api/parts/{pid}/fea")                       # the FEA page's button (a job)
+        assert j.status_code == 200, j.text
+        assert sim_jobs.wait(j.json()["id"], 600)["status"] == "done"
+        assert client.post(f"/api/parts/{pid}/fea/fix", json={"note": "pillars"}).status_code == 200
+        assert client.get(f"/api/parts/{pid}/tool-design").status_code == 200       # the Tool design tab
+    with __import__("backend.app.projects_db", fromlist=["x"]).engine().connect() as conn:
+        from sqlalchemy import select
+        from backend.app import projects_db as db
+        rows = conn.execute(select(db.step_revisions.c.step, db.step_revisions.c.rev, db.step_revisions.c.numbers)
+                            .where(db.step_revisions.c.part_id == pid)).mappings().all()
+    td = sorted(r["numbers"]["design_rev"] for r in rows if r["step"] == "tool_design")
+    assert td == [0, 1, 2], td
+    fe = [r for r in rows if r["step"] == "fea"]
+    assert sorted(r["numbers"]["design_rev"] for r in fe) == [0, 1]                 # each FEA on its own design revision
