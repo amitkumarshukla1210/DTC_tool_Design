@@ -215,6 +215,11 @@ def simulation_2(f, P, pt):
             return _v("Fail", "no shot 3D (parts + feed system) for the tool design")
         before = gross_weight(f, P, pt, store=False).get("numbers") or {}   # stage 78b: the gross weight is the output of the
         after = gross_weight(f, P, pt).get("numbers") or {}                 # shot 3D: the RM cost stored again (as the page's button)
+        s3, steps = f.get(f"{P}/steps")                  # stage 78b: the same verdict as the gate (a hard limit = Fail)
+        rec = {s["step"]: s for s in (steps or {}).get("steps") or []}.get("sim2") if s3 == 200 else None
+        if rec and rec.get("state") == "Fail":
+            return _v("Fail", "hard limit: " + ((rec.get("latest") or {}).get("detail") or "")[:300],
+                      shot_cm3=round(sh["shot_cm3"], 3))
         return _v("Watch", f"flow simulation on the mould gates runs; shot 3D {sh['shot_cm3']:.1f} cm³ = {sh['cavities']} × "
                            f"{sh['part_cm3']:.1f} + feed {sh['feed_cm3']:.2f} cm³; gross weight {before.get('gross') or 0:g} g "
                            f"(formula) → {after.get('gross') or 0:g} g (shot 3D), RM ₹{before.get('rm_inr') or 0:,.2f} → "

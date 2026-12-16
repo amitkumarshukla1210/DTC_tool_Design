@@ -245,3 +245,31 @@ def test_every_tool_design_revision_is_kept_without_opening_the_revisions_tab(mo
     assert td == [0, 1, 2], td
     fe = [r for r in rows if r["step"] == "fea"]
     assert sorted(r["numbers"]["design_rev"] for r in fe) == [0, 1]                 # each FEA on its own design revision
+
+
+def test_a_cost_run_does_not_make_the_design_steps_out_of_date():
+    """Root cause found by the flow check (all 13 parts showed 'Design analysis Out of date'): the design fingerprint took
+    the whole part row, and a cost run writes its result there (rm_cost_inr, rm_cost_id, updated_at). So a cost run made the
+    kept design analysis and the kept tool design 'out of date' (and the auto re-run would run them again for nothing).
+    Now the cost results on the part row are left out of the fingerprint; the inputs are kept in it."""
+    from sqlalchemy import select
+    from backend.app import projects_db as db
+    pid = _mould("SR7")
+    assert client.get(f"/api/parts/{pid}/design-analysis").status_code == 200
+    assert client.get(f"/api/parts/{pid}/tool-design").status_code == 200
+    before = _steps(pid)
+    assert before["design_analysis"]["state"] in ("Pass", "Watch")
+    for url in ("rm-cost", "tool-cost"):                                # the cost buttons, again and again
+        assert client.post(f"/api/parts/{pid}/{url}", json={}).status_code == 200
+    client.get(f"/api/parts/{pid}/piece-cost")
+    after = _steps(pid)
+    for k in ("design_analysis", "tool_design"):
+        assert after[k]["state"] == before[k]["state"], (k, after[k]["state"])
+        assert after[k]["latest"]["rev"] == before[k]["latest"]["rev"], k          # no new revision for nothing
+    with db.engine().connect() as conn:
+        n = conn.execute(select(db.step_revisions.c.id).where((db.step_revisions.c.part_id == pid)
+                                                              & (db.step_revisions.c.step == "tool_design"))).fetchall()
+    assert len(n) == 1
+    # an input change still counts: the annual volume is a design input
+    client.put(f"/api/parts/{pid}", json={"annual_volume": 400000})
+    assert _steps(pid)["design_analysis"]["state"] == "Out of date"

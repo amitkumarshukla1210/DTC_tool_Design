@@ -3823,6 +3823,10 @@ RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_
                        "step_revision", "risk_accepted", "fix_chosen")          # stage 78b: records of results / choices
 
 
+PART_RESULT_COLUMNS = ("rm_cost_id", "rm_cost_inr", "tool_cost_id", "tool_cost_inr", "tool_capex_inr", "piece_cost_inr",
+                       "updated_at")
+
+
 def _design_fingerprint(part_id: int, files: bool = True) -> str:
     """Everything a tool design depends on: the part row (status = release), its revisions, stored tool costs, inserts,
     drawing data, the design skills, and the master data files (rates, mould & die database, register setup, master data).
@@ -3836,7 +3840,9 @@ def _design_fingerprint(part_id: int, files: bool = True) -> str:
         if not part:
             raise RegisterError(f"Part {part_id} does not exist.")
         mx = lambda col, *where: conn.execute(select(func.max(col)).where(*where)).scalar() if where else conn.execute(select(func.max(col))).scalar()
-        bits = [dict(part),
+        # stage 78b: the cost RESULTS written on the part row (and its time stamp) are not design inputs; with them a cost
+        # run made the kept tool design and design analysis 'out of date' and gave the tool design a new step revision
+        bits = [{k: v for k, v in dict(part).items() if k not in PART_RESULT_COLUMNS},
                 mx(db.revisions.c.id, db.revisions.c.part_id == part_id),
                 mx(db.tool_costs.c.id, db.tool_costs.c.part_id == part_id),
                 [tuple(r) for r in conn.execute(select(db.part_inserts.c.id, db.part_inserts.c.insert_part_id)
