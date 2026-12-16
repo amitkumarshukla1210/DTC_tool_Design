@@ -199,7 +199,7 @@ def tool_design(f, P, pt):
 def simulation_2(f, P, pt):
     if pt not in A.MOULD_TYPES:
         return _v("N/A", "mould simulation is for moulds and dies that are filled")
-    if pt in ("plastic", "die_casting"):
+    if pt in ("plastic", "die_casting", "eps"):          # stage 78b: EPS fills from the fill guns of its mould design
         st, j = f.post(f"{P}/flow-simulation", {"gate_from": "design", "video": False})
         if st != 200:
             return _v("Fail", _detail(j))
@@ -231,7 +231,7 @@ def process_parameters(f, P, pt):
     risks = d.get("risks") or []
     bs = d.get("basis") or {}
     m = bs.get("machine") or {}
-    basis = (("PROVISIONAL (Simulation 1) " if bs.get("provisional") else f"from {bs.get('label', '')} ")
+    basis = (("PROVISIONAL (Simulation 1) " if bs.get("provisional") else f"from {bs['label']} " if bs.get("label") else "")
              + (f"machine {m.get('machine_id') or ''} {m.get('tonnage_t') or 0:g} t; " if m else ""))
     return _v("Watch" if risks or bs.get("provisional") else "Pass",
               (basis + ("; ".join(risks) if risks else f"{len(d['parameters'])} parameters"))[:400],

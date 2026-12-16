@@ -170,3 +170,24 @@ def test_plastic_runner_formula_matches_the_3d_shot():
         runs = tr["nodes"]["feed:feed_runner_len"]["value"]
         assert runs == pytest.approx(2 * gates * max(tr["nodes"]["feed:runner_len_mm"]["value"],
                                                      tr["nodes"]["feed:runner_min_len_mm"]["value"]))
+
+
+def test_direct_sprue_shot_reaches_the_nozzle():
+    """One cavity gated on its top: the shot has the direct sprue gate and the sprue on through the top clamp plate."""
+    pid = add_part(project("PB9"), "plastic_cover.step", "ABS", "injection_moulding", "PB9-1")
+    client.put(f"/api/parts/{pid}/cavities", json={"cavities": 1})
+    d, rev, designs = register.tool_designs(pid)
+    feed = designs[0][1]["feed"]
+    assert feed[0][0] == "Direct sprue gate" and feed[1][0].startswith("Sprue Ø")
+    gate, sprue = (s.Volume() / 1000 for _, s in feed)
+    assert shot.latest(pid, rev["id"])["feed_cm3"] == pytest.approx(gate + sprue, rel=0.05)   # before: the gate bar only
+
+
+def test_eps_simulation_2_from_the_fill_guns():
+    pid = add_part(project("PB10"), "plastic_cover.step", "EPS bead grade S (20 kg/m3)", "eps_moulding", "PB10-1")
+    assert client.post(f"/api/parts/{pid}/tool-cost", json={}).status_code == 200
+    rev = register.part_detail(pid, with_rm=False)["rev"]
+    assert process_basis.basis(pid, "eps", rev)["provisional"]
+    _sim2(pid)
+    b = process_basis.basis(pid, "eps", rev)
+    assert b["source"] == "sim2" and b["machine"]["machine_id"] and "steam_s" in b["cycle_note"]

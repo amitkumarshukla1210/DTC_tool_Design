@@ -305,6 +305,10 @@ def _gating(ctx):
                 sprue_gate = _bar((0, 0, max(zs) - 0.01), (0, 0, pl + ctx["ha"] + 1), gd)
                 cut(comps, ("Cavity insert",), sprue_gate, "Direct sprue gate")
                 ctx.setdefault("feed", []).append(("Direct sprue gate", sprue_gate))
+                if ctx.get("tc"):        # stage 78b: and the sprue on up through the top clamp plate to the nozzle (shot 3D)
+                    z0, z1 = ctx["z_tc"], ctx["z_tc"] + ctx["tc"]
+                    ctx["feed"].append((f"Sprue Ø{R('sprue_top_d_mm', 4):g} - Ø{gd:g}",
+                                        cq.Solid.makeCone(gd / 2, R("sprue_top_d_mm", 4) / 2, z1 - z0, cq.Vector(0, 0, z0), cq.Vector(0, 0, 1))))
                 notes.append(f"Gate: direct sprue gate Ø{gd:g} on the top of the part.")
                 ctx["gates"] = [{"cell": cells[0], "x": 0.0, "y": 0.0, "z": max(zs), "kind": "direct sprue"}]
                 return
