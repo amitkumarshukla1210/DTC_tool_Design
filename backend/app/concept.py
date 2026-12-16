@@ -16,6 +16,7 @@ from . import formula, mould_db
 
 AXES = ("x", "y", "z")
 PARAMS = ("undercut_vertical_cos", "undercut_offset_mm", "undercut_min_area_mm2", "undercut_max_faces")
+OPTIONAL = ("undercut_merge_mm",)          # stage 78d; a database without the row uses 120 mm
 TOPICS = mould_db.TOPICS
 CONCEPT_VARS = {
     "part_weight_g": "Net weight of one part (g)", "wall_mm": "Most common wall (mm), 0 if unknown",
@@ -32,7 +33,8 @@ def _rules(part_type: str) -> dict:
     missing = [k for k in PARAMS if k not in rules]
     if missing:
         raise ValueError(f"Mould & die database → Sizing rules has no {', '.join(missing)} for '{part_type}'.")
-    return {k: rules[k]["value"] for k in PARAMS} | {"is_example": any(rules[k]["is_example"] for k in PARAMS)}
+    extra = {k: rules[k]["value"] for k in OPTIONAL if k in rules}
+    return {k: rules[k]["value"] for k in PARAMS} | extra | {"is_example": any(rules[k]["is_example"] for k in PARAMS)}
 
 
 def _projected_grid(tri: np.ndarray, u: int, v: int) -> dict:
@@ -156,7 +158,11 @@ def analyze(vertices, triangles, part_type: str, projected_area_mm2: dict) -> di
         nrm = (best["n"][idx] * a[:, None]).sum(axis=0) / a.sum()
         cen = (tri[idx].mean(axis=1) * a[:, None]).sum(axis=0) / a.sum()
         lateral = [i for i in range(3) if i != ax]
-        outward = float(np.dot(nrm[lateral], (cen - centre)[lateral])) >= 0
+        side = float(np.linalg.norm(nrm[lateral]))
+        if side >= AMBIGUOUS_SIDE * max(float(np.linalg.norm(nrm)), 1e-12):
+            outward = float(np.dot(nrm[lateral], (cen - centre)[lateral])) >= 0
+        else:                                        # flat to the opening: the bore of a side hole or a ledge inside
+            outward = _reachable(tri, cen + nrm / max(float(np.linalg.norm(nrm)), 1e-12) * p["undercut_offset_mm"], lateral)
         kind = "slide" if outward or part_type != "plastic" else "lifter"
         regions.append({"kind": kind, "area_mm2": float(a.sum() * 1.0), "centre_mm": [round(float(x), 2) for x in cen],
                         "reason": ("faces outward from the part, shadowed along the opening direction: side action (slide)"
@@ -164,12 +170,59 @@ def analyze(vertices, triangles, part_type: str, projected_area_mm2: dict) -> di
                                    "faces inward (inside the part) and is shadowed: lifter" if kind == "lifter" else
                                    "inward undercut in a die: a core slide is needed (no lifters in dies)")})
     regions.sort(key=lambda r: -r["area_mm2"])
+    slides, lifters = _groups(regions, "slide", ax, p), _groups(regions, "lifter", ax, p)
     return {"part_type": part_type, "opening_axis": best["axis"],
             "ranking": [{k: r[k] for k in ("axis", "undercut_area_mm2", "projected_area_mm2")} for r in ranking],
-            "regions": regions, "slides": sum(r["kind"] == "slide" for r in regions),
-            "lifters": sum(r["kind"] == "lifter" for r in regions),
+            "regions": regions, "slides": slides, "lifters": lifters,
             "undercut_area_cm2": best["undercut_area_mm2"] / 100, "rules": p, "triangles": len(tri),
             "sampled": best["step"] > 1, "_mask": best["hit"]}
+
+
+AMBIGUOUS_SIDE = 0.3
+
+
+def _reachable(tri: np.ndarray, point: np.ndarray, lateral: list) -> bool:
+    """True when a straight side path leaves the part from just off the region (a slide can reach it from outside).
+    Root cause (stage 78e): the top and bottom halves of a round hole through a side wall face up / down; their sideways
+    direction averages to zero and rounding made it 'inward', so a round side hole was costed as a lifter too."""
+    a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
+    e1, e2 = b - a, c - a
+    for i in lateral:
+        for sgn in (1.0, -1.0):
+            d = np.zeros(3)
+            d[i] = sgn
+            h = np.cross(d, e2)
+            det = (e1 * h).sum(axis=1)
+            ok = np.abs(det) > 1e-12
+            inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0)
+            s = point - a
+            u = (s * h).sum(axis=1) * inv
+            q = np.cross(s, e1)
+            v = (q * d).sum(axis=1) * inv
+            t = (e2 * q).sum(axis=1) * inv
+            if not (ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 1e-6)).any():
+                return True
+    return False
+
+
+def _groups(regions: list, kind: str, ax: int, p: dict) -> int:
+    """Slides (or lifters) needed: undercut regions of one kind on the same side of the part (the lateral axis and sign of
+    their centre) and within undercut_merge_mm of each other are one side action. Stage 78d: a hole through a side wall
+    shows as two regions (its top and its bottom face) and was counted as two slides; a slide forms the whole hole."""
+    import math
+    lat = [i for i in range(3) if i != ax]
+    merge = float(p.get("undercut_merge_mm") or 120.0)
+    groups: list = []
+    for r in (x for x in regions if x["kind"] == kind):
+        c = r["centre_mm"]
+        side = max(lat, key=lambda i: abs(c[i]))
+        key = (side, c[side] >= 0)
+        g = next((g for g in groups if g["key"] == key and any(math.dist(c, q) <= merge for q in g["pts"])), None)
+        if g is None:
+            groups.append({"key": key, "pts": [c]})
+        else:
+            g["pts"].append(c)
+    return len(groups)
 
 
 def proposals(part_type: str, facts: dict) -> list[dict]:

@@ -349,8 +349,56 @@ def _gating(ctx):
 
 # ---------- slides and lifters ----------
 
+def _side_slides(ctx) -> tuple:
+    """Stage 78d: one slide per group of side holes (same side, within undercut_merge_mm): the side core is the steel in the
+    holes (their exact shape, from the core / cavity split), carried by a slide block from the part's outside face to
+    slide_depth_mm past the insert, on the parting plane; pockets in the inserts and the A plate."""
+    import math
+    R, comps, pl, cells, part = ctx["rules"], ctx["comps"], ctx["pl"], ctx["cells"], ctx["part"]
+    depth = R("slide_depth_mm", 60)
+    merge = 120.0
+    try:
+        from . import mould_db
+        merge = float((mould_db.sizing_rules(ctx["part_type"]).get("undercut_merge_mm") or {}).get("value") or merge)
+    except Exception:  # noqa: BLE001
+        pass
+    groups: list = []
+    for h in ctx["side_holes"]:
+        g = next((g for g in groups if g["dir"] == h["dir"] and any(math.dist(h["centre"], q["centre"]) <= merge for q in g["holes"])), None)
+        if g is None:
+            groups.append({"dir": h["dir"], "holes": [h]})
+        else:
+            g["holes"].append(h)
+    made = []
+    for cx, cy in cells:
+        for g in groups:
+            ux, uy = g["dir"]
+            cores = [h["core"].translate(cq.Vector(cx, cy, 0)) for h in g["holes"]]
+            core = cores[0].fuse(*cores[1:]).clean() if len(cores) > 1 else cores[0]
+            b = core.BoundingBox()
+            z1 = b.zmax + 10
+            e1 = (ctx["il"] if ux else ctx["iw"]) / 2 + depth
+            if ux:
+                x0 = b.xmax - 0.01 if ux > 0 else b.xmin + 0.01
+                body = _box(x0, b.ymin - 10, pl, cx + ux * e1, b.ymax + 10, z1)
+                span = (b.ymin - 10, b.ymax + 10)
+            else:
+                y0 = b.ymax - 0.01 if uy > 0 else b.ymin + 0.01
+                body = _box(b.xmin - 10, y0, pl, b.xmax + 10, cy + uy * e1, z1)
+                span = (b.xmin - 10, b.xmax + 10)
+            shell = part.translate(cq.Vector(cx, cy, 0))
+            slide = body.cut(shell).fuse(core).clean()
+            pocket = body.fuse(core).clean()
+            cut(comps, ("Cavity insert", "Core insert", "A plate", "B plate"), pocket, "Slide pocket")
+            made.append({"slide": slide, "dir": (ux, uy), "cell": (cx, cy), "span": span, "e1": e1, "z1": z1,
+                         "holes": len(g["holes"])})
+    return made, groups
+
+
 def _slides(ctx):
     n = int(round(ctx["val"]("v:slides_per_cavity", 0)))
+    if ctx.get("side_holes"):
+        return _slides_from_holes(ctx, n)
     if n <= 0:
         return
     R, comps, bb, pl, cells = ctx["rules"], ctx["comps"], ctx["bb"], ctx["pl"], ctx["cells"]
@@ -399,6 +447,53 @@ def _slides(ctx):
                           color="std", drawing="none"))
     ctx["notes"].append(f"Slides: {len(slide_shapes)} slide(s) with heel blocks and {math.degrees(ang):g}° angle pins "
                         "(the undercut shape of each slide face is cut by the designer).")
+
+
+def _slides_from_holes(ctx, n: int):
+    import math
+    R, comps, pl = ctx["rules"], ctx["comps"], ctx["pl"]
+    ang, apd = math.radians(R("slide_angle_deg", 18)), R("angle_pin_d_mm", 16)
+    made, groups = _side_slides(ctx)
+    sm = _line(ctx["lines"], "Slide block")
+    am = _line(ctx["lines"], "Slide mechanism")
+    for k, m in enumerate(made, start=1):
+        ux, uy = m["dir"]
+        cx, cy = m["cell"]
+        sl = m["slide"]
+        b = sl.BoundingBox()
+        comps.append(Comp(f"Slide {k}", sl.translate(cq.Vector(-b.xmin, -b.ymin, -b.zmin)), [(b.xmin, b.ymin, b.zmin)],
+                          material=sm.get("grade") or ctx["core_mat"], hardness="", color="hard", size=(b.xlen, b.ylen, b.zlen),
+                          drawing="solid",
+                          notes=[f"Side core of {m['holes']} hole(s) through the side wall: the exact hole shape, from the part "
+                                 "(stage 78d)", f"Moves {'+' if (ux or uy) > 0 else '-'}{'X' if ux else 'Y'} on "
+                                 f"{math.degrees(ang):g}° angle pin; wear plates and lock as Slide mechanism"]))
+        e1, (s0, s1) = m["e1"], m["span"]
+        ta = ctx["ta"]
+        if ux:
+            wd = _box(cx + ux * (e1 - 18), s0, m["z1"], cx + ux * (e1 + 30), s1, pl + min(ta * 0.9, m["z1"] - pl + 60))
+            px, py = cx + ux * (e1 - 30), (s0 + s1) / 2
+        else:
+            wd = _box(s0, cy + uy * (e1 - 18), m["z1"], s1, cy + uy * (e1 + 30), pl + min(ta * 0.9, m["z1"] - pl + 60))
+            px, py = (s0 + s1) / 2, cy + uy * (e1 - 30)
+        cut(comps, ("A plate",), wd, "Heel block pocket")
+        w = wd.BoundingBox()
+        comps.append(Comp(f"Heel block {k}", wd.translate(cq.Vector(-w.xmin, -w.ymin, -w.zmin)), [(w.xmin, w.ymin, w.zmin)],
+                          material=ctx["core_mat"], color="hard", size=(w.xlen, w.ylen, w.zlen), drawing="solid",
+                          notes=["Locks the slide when the mould is closed"]))
+        h0 = pl + (m["z1"] - pl) * 0.5
+        top = (px - ux * math.tan(ang) * (pl + ta - h0), py - uy * math.tan(ang) * (pl + ta - h0), pl + ta)
+        pin = _bar((px, py, h0), top, apd)
+        cut(comps, ("A plate",), _bar((px, py, h0), top, apd + 1), "Angle pin bore")
+        pb = pin.BoundingBox()
+        comps.append(Comp(f"Angle pin {k}", pin.translate(cq.Vector(-pb.xmin, -pb.ymin, -pb.zmin)), [(pb.xmin, pb.ymin, pb.zmin)],
+                          kind="std", make=am.get("make") or "", std=f"Angle pin Ø{apd:g} at {math.degrees(ang):g}°",
+                          size=(pb.xlen, pb.ylen, pb.zlen), color="std", drawing="none"))
+    per = len(groups)
+    ctx["notes"].append(f"Slides: {per} per cavity for {len(ctx['side_holes'])} hole(s) through the side walls, each with its "
+                        f"side core cut to the hole, a heel block and a {math.degrees(ang):g}° angle pin.")
+    if n != per:
+        ctx["notes"].append(f"Designer review needed: the tool cost has {n} slide(s) per cavity, the 3D model needs {per} "
+                            "(Tool features → slides per cavity).")
 
 
 def _lifters(ctx):

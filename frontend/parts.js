@@ -2177,7 +2177,8 @@ async function toolDesignLoad(mode) {
       return `<div class="card" data-td-tool><h4>Tool ${t.stage}: ${esc(t.name)}</h4>
         <img src="/api/parts/${part.id}/tool-design.png${q}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />
         <p class="note">${esc(t.die_set)} · shut / mould height ${fmt(t.shut_height, 1)} mm${t.rules_are_examples ? " · <b>uses EXAMPLE design rules</b>" : ""}</p>
-        <p class="note">${t.notes.map(esc).join("<br/>")}</p>
+        ${t.notes.some((n) => n.startsWith("Designer review needed")) ? `<div class="status error" data-td-review><b>Designer review needed</b> (design self-check):<br/>${t.notes.filter((n) => n.startsWith("Designer review needed")).map((n) => `<span class="badge missing">REVIEW</span> ${esc(n.replace("Designer review needed: ", ""))}`).join("<br/>")}</div>` : ""}
+        <p class="note">${t.notes.filter((n) => !n.startsWith("Designer review needed")).map(esc).join("<br/>")}</p>
         ${t.internals ? `<p class="note"><b>Internals:</b> ejector pins ${t.internals.pins_placed} placed of ${t.internals.pins_wanted} wanted ·
           cooling lines ${t.internals.cool_placed} of ${t.internals.cool_wanted} · screws ${t.internals.screws} · dowels ${t.internals.dowels}
           ${t.internals.pins_placed < t.internals.pins_wanted || t.internals.cool_placed < t.internals.cool_wanted ? ' <span class="badge missing">check in the review</span>' : ""}</p>` : ""}
@@ -2359,7 +2360,7 @@ async function feaLoad(again) {
           <td colspan="2"><span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span></td>
           <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td><td></td>`
         : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}${x.mesh_note ? `<br/><span class="note">${esc(x.mesh_note)}</span>` : ""}</td>
-          <td class="num">${fmt(x.max_deflection_mm, 4)}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
+          <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the moulding face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
           <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design Rev${String(x.design_rev || 0).padStart(2, "0")}: run the check again</span>` : ""}<br/><span class="note">tool design Rev${String(x.design_rev || 0).padStart(2, "0")} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
           : `<td colspan="6"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}

@@ -105,3 +105,35 @@ def test_b_plate_fea_fail_then_support_pillars_until_the_check_passes():
     assert b["ok"] and b["max_deflection_mm"] <= 0.05 and b["max_von_mises_mpa"] <= 300, (b["max_deflection_mm"], b["max_von_mises_mpa"])
     tab = client.get(f"/api/parts/{pid}/fea").json()
     assert tab["corrections"][0]["note"] == "pillars" and not tab["fix_offered"]
+
+
+def test_pillars_in_and_still_over_then_the_rules_allow_no_more_and_say_so(monkeypatch):
+    """Sample plastic_large (flow check round 4): after Rev01 (36 pillars) the B plate was at 0.058 mm against 0.05 mm and no
+    more rows or larger pillars would do better. The correction then said 'there is no clear place for support pillars
+    between the ejector pins' - wrong, the pillars were in. Now it says the rules allow no further correction, and why."""
+    pid = add_part(project("MS9"), code="MS9-1")
+    client.put(f"/api/parts/{pid}", json={"annual_volume": 20000})
+    register.compute_tool(pid, "test")
+    _, _, designs = register.tool_designs(pid)
+    des = designs[0][1]
+    box = des["ejector_box"]
+    pts, span = mould_support.place(box, 1, mould_support.rules(des["part_type"]), 20.0)
+    assert pts
+    d = register.part_detail(pid, with_rm=False)
+    ti = dict(d.get("tool_inputs") or {})
+    ti["mould_support"] = {"pillars": [list(p) for p in pts], "d_mm": 20.0, "h_mm": box["h"], "span_mm": span, "rows": 1, "rev": 1}
+    register.update_part(pid, {"tool_inputs": ti}, refresh=False)
+    _, _, designs = register.tool_designs(pid)
+    des = designs[0][1]
+    b = mould_support.b_plate_of(des)
+    run = {"id": 1, "ok": False, "failed": False, "design_rev": 1, "max_deflection_mm": 0.05756, "max_von_mises_mpa": 49.7,
+           "support": "two spacer-block strips + pillars"}
+    monkeypatch.setattr(fea, "latest", lambda part_id, rev: {(des["key"], b.no): run})
+    monkeypatch.setattr(mould_support, "place", lambda *a, **k: ([], 0.0))      # nothing better fits between the pins
+    p = client.get(f"/api/parts/{pid}/fea/fix").json()
+    assert p["dies"] == [] and len(p["stopped"]) == 1
+    why = p["stopped"][0]["why"]
+    assert f"already rests on {len(pts)} support pillars" in why and "0.058 mm" in why and "Go with risk" in why
+    r = client.post(f"/api/parts/{pid}/fea/fix", json={"note": "again"})
+    assert r.status_code == 400 and "No further correction within the design rules" in r.text and "no clear place" not in r.text
+    assert mould_support.current(register.part_detail(pid, with_rm=False).get("tool_inputs"))["rev"] == 1   # nothing changed

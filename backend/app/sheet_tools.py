@@ -28,6 +28,8 @@ FEATURES = {
     "annual_volume": "Annual volume (parts/yr)", "programme_years": "Programme years",
     "ribs": "Pressed ribs / beads / embosses (stage 77b)", "rib_len": "Total rib outline length (mm)",
     "rib_area": "Total rib area on the sheet (mm²)", "rib_h": "Highest rib above the sheet (mm)",
+    "cam_hole_count": "Holes in a drawn wall, pierced after the draw by a cam (stage 78d)",
+    "cam_hole_perimeter": "Total perimeter of the cam-pierced holes (mm)",
 }
 MATERIAL_VARS = ("shear_mpa", "tensile_mpa", "yield_mpa", "e_gpa", "min_bend_r_factor", "min_hole_factor", "ldr")
 
@@ -101,6 +103,15 @@ def features(shape, geometry: dict, blank: dict, typed: dict, density: float, an
     if depth and drawn and typed.get("bend_radius_mm") is None:
         n_bends, bend_len = 0, 0.0      # wall / floor radii of a drawn part are formed in the draw, not bent
     foot = b["length"] * b["width"]
+    # stage 78d: a hole in the wall of a DRAWN part (its axis across the press direction) cannot be pierced in the flat
+    # blank - the draw would stretch it out of shape and place - so it is pierced after the draw by a cam (side action).
+    # Holes in the flanges of a bent part are pierced flat before bending, as before.
+    cam = []
+    if depth:
+        from .tool_design import draw_axis
+        k = "xyz".index(draw_axis(flat))
+        cam = [h for h in holes if abs((h.get("normal") or (0, 0, 1))[k]) < 0.5]
+        holes = [h for h in holes if h not in cam]
     hole_area = sum(h["area_mm2"] for h in holes)
     return {
         "t": t, "blank_l": blank["length"], "blank_w": blank["width"], "blank_perimeter": 2 * (blank["length"] + blank["width"]),
@@ -114,6 +125,7 @@ def features(shape, geometry: dict, blank: dict, typed: dict, density: float, an
         "annual_volume": annual_volume or params.get("annual_volume", 0), "programme_years": years or params.get("programme_years", 0),
         "density": density,
         "ribs": rib["ribs"], "rib_len": rib["rib_len"], "rib_area": rib["rib_area"], "rib_h": rib["rib_h"],
+        "cam_hole_count": len(cam), "cam_hole_perimeter": sum(h["perimeter_mm"] for h in cam),
     }
 
 

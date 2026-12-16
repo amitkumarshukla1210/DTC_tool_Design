@@ -474,10 +474,54 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
         except FeaError as exc:
             if "jacobian" not in str(exc).lower() or not used:
                 raise
-            last, start = exc, used[0] + 1
+            # stage 78c (real EPS PKDGR001): a finer attempt too big for fea_max_elements was meshed coarser from the first
+            # attempt again (used[0] = 0), so the next try went back to an attempt already refused - for ever. Always onward.
+            last, start = exc, max(start, used[0]) + 1
     raise FeaError(f"{last} (also with every finer mesh)")
 
 
+BENDING_ONLY = "bending of the moulding face (its even squeeze and tilt taken out)"
+
+
+def _bending(nodes: dict, disp: dict, face: list) -> float:
+    """Largest bending of the loaded (moulding) face: each displacement component minus its best fit a + b·x + c·y + d·z over
+    the face - the even part (uniform squeeze along the height, the bulge that goes with it, a tilt) - then the largest
+    length of what is left."""
+    import numpy as np
+    ids = [i for i in face if i in disp]
+    if len(ids) < 4:
+        return max(math.sqrt(sum(c * c for c in disp[i])) for i in ids) if ids else 0.0
+    X = np.array([[1.0, *nodes[i]] for i in ids])
+    U = np.array([disp[i] for i in ids], dtype=float)
+    coef, *_ = np.linalg.lstsq(X, U, rcond=None)
+    rest = U - X @ coef
+    return float(np.sqrt((rest ** 2).sum(axis=1)).max())
+
+
+def _drop_flat(nodes: dict, elems: list) -> tuple:
+    """(nodes, elements, how many left out): elements without volume left out, and the nodes only they used.
+    Stage 78c (real EPS packaging PKDGR001, cavity insert): Gmsh left 1,862 tetrahedra with all four corners on the flat
+    parting face - no volume, so no steel - and CalculiX refused the whole mesh ("nonpositive jacobian"). They carry nothing,
+    so the result is the same without them."""
+    import numpy as np
+    if not elems:
+        return nodes, elems, 0
+    ids = list(nodes)
+    idx = {t: j for j, t in enumerate(ids)}
+    P = np.array([nodes[t] for t in ids], dtype=float)
+    E = np.array([[idx[n] for n in e[1][:4]] for e in elems])
+    a, b, c, d = (P[E[:, k]] for k in range(4))
+    vol = np.abs(np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a)) / 6
+    keep = vol > FLAT_VOLUME * float(np.median(vol))
+    n = int((~keep).sum())
+    if not n:
+        return nodes, elems, 0
+    elems = [e for e, k in zip(elems, keep) if k]
+    used = {m for e in elems for m in e[1]}
+    return {t: q for t, q in nodes.items() if t in used}, elems, n
+
+
+FLAT_VOLUME = 1e-6                 # an element below this share of the usual (median) element volume has none to speak of
 MIN_RETRY_ELEMENTS = 5000          # below this a coarser mesh would not say much any more
 
 
@@ -508,6 +552,7 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         raise FeaError(av["message"])
     nodes, elems, mesh_mm = _mesh(shape, R["fea_mesh_mm"], start, used, R["fea_max_elements"], R["fea_mesh_per_circle"],
                                   spread=int(R.get("_spread", 1)))
+    nodes, elems, flat = _drop_flat(nodes, elems)
     zmin = min(p[2] for p in nodes.values())
     zmax = max(p[2] for p in nodes.values())
     xmin, xmax = min(p[0] for p in nodes.values()), max(p[0] for p in nodes.values())
@@ -584,16 +629,26 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         disp, vm = _parse_dat(dat.read_text(errors="replace"))
     if not disp:
         raise FeaError("CalculiX gave no displacements.")
-    defl = max(math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2) for u in disp.values())
+    total = max(math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2) for u in disp.values())
+    held = not strip
+    # stage 78c (sample plastic_large, core insert 446 mm tall, solid): an insert held in its pocket gets evenly shorter under
+    # the cavity pressure (46 MPa: 0.109 mm), which is no bending and moves the moulding face as a whole - the 0.05 mm limit
+    # could never be met by a tall insert. The user's decision: count only bending. For an insert the deflection checked is
+    # the moulding face's movement with the even part (uniform squeeze and bulge along the height, tilt) taken out.
+    defl = _bending(nodes, disp, list(loads)) if held and loads else total
     ok_d, ok_s = defl <= R["fea_max_deflection_mm"], vm <= R["fea_allow_stress_mpa"]
     face_nodes = [i for i, q in nodes.items() if abs(q[2] - (zmin if back_top else zmax)) < tol] or list(nodes)
-    return {"max_deflection_mm": round(defl, 5), "max_von_mises_mpa": round(vm, 2), "limit_deflection_mm": R["fea_max_deflection_mm"],
+    return {"max_deflection_mm": round(defl, 5), "total_movement_mm": round(total, 5),
+            "deflection_is": BENDING_ONLY if held and loads else "largest movement", "max_von_mises_mpa": round(vm, 2),
+            "limit_deflection_mm": R["fea_max_deflection_mm"],
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
             "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
             "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
                         else _support_text(strip, back_top)), "strip_mm": None if bands else strip,
-            "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
-                                     f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else ""), "is_example": R["is_example"],
+            "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": ((f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
+                                     f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else "")
+            + (f" {flat:,} flat elements (no volume, on a flat face) left out: they hold no steel." if flat else "")).strip(), "is_example": R["is_example"],
+            "flat_dropped": flat,
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
 
 
@@ -771,6 +826,8 @@ def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
     d, s = defl * f, vm * f
     ok_d, ok_s = d <= R["fea_max_deflection_mm"], s <= R["fea_allow_stress_mpa"]
     out = {k: v for k, v in base.items() if k not in ("_raw", "png", "seconds")}
+    if base.get("total_movement_mm") is not None:
+        out["total_movement_mm"] = round(base["total_movement_mm"] * f, 5)
     out |= {"max_deflection_mm": round(d, 5), "max_von_mises_mpa": round(s, 2), "ok_deflection": ok_d, "ok_stress": ok_s,
             "ok": ok_d and ok_s, "force_n": round(force_n, 1), "pressure_mpa": round(p * f, 3), "seconds": 0.0,
             "same_as": src, "mesh_note": (f"Same part, outline and support as {src}: not solved again, its result is scaled to this "

@@ -94,3 +94,58 @@ def test_a_too_slow_mesher_first_keeps_the_fine_size_at_the_holes(monkeypatch):
     res = fea.check_part(_plate(), (300, 300, 40), 200000.0, (300, 300), 20.0, R, "B plate")
     assert calls[0] == (R["fea_mesh_mm"], 1) and calls[1] == (R["fea_mesh_mm"], 0)
     assert res["max_deflection_mm"] > 0 and res["mesh_mm"] == R["fea_mesh_mm"]
+
+
+# Stage 78c, real EPS packaging part (PKDGR001, steam chest mould): the strength check of the cavity insert never ended
+# (flow check: "FEA job running" after 30 min, the output pack "no answer within 60 min"). Two causes:
+# 1. Gmsh left 1,862 tetrahedra with all four corners on the flat parting face - no volume - and CalculiX refused the mesh
+#    ("nonpositive jacobian"). Fix: flat elements are left out; they hold no steel, so the result is the same.
+# 2. On that refusal the next, finer Gmsh attempt was too big and was meshed coarser starting again from the first attempt, so
+#    the following try went back to an attempt already refused: 1, 2, 1, 2, ... for ever. Fix: always onward to the next one.
+
+def _box_mesh():
+    return fea._mesh(cq.Workplane("XY").box(120, 80, 30, centered=(True, True, False)).val(), 15, most=10 ** 7)
+
+
+@needs_gmsh
+def test_flat_elements_are_left_out_with_the_nodes_only_they_use():
+    nodes, elems, _ = _box_mesh()
+    n0, e0 = len(nodes), len(elems)
+    # a flat element on the bottom face: four corners at z = 0, its six mid-side nodes of its own
+    flat_corners = [i for i, p in nodes.items() if abs(p[2]) < 1e-9][:4]
+    top = max(nodes) + 1
+    extra = {top + k: (nodes[flat_corners[0]][0] + k, nodes[flat_corners[0]][1], 0.0) for k in range(6)}
+    elems2 = elems + [(max(e for e, _ in elems) + 1, flat_corners + list(extra))]
+    nodes2, kept, flat = fea._drop_flat(nodes | extra, elems2)
+    assert flat == 1 and len(kept) == e0 and len(nodes2) == n0         # the element and its own six nodes are gone
+    assert fea._drop_flat(nodes, elems) == (nodes, elems, 0)             # a good mesh is left exactly as it is
+
+
+@needs_solver
+def test_a_mesh_with_flat_elements_is_solved_and_gives_the_same_result(monkeypatch):
+    nodes, elems, size = _box_mesh()
+    flat_corners = [i for i, p in nodes.items() if abs(p[2]) < 1e-9][:4]
+    top = max(nodes) + 1
+    extra = {top + k: (nodes[flat_corners[0]][0] + 0.5 * k, nodes[flat_corners[0]][1], 0.0) for k in range(6)}
+    bad = (nodes | extra, elems + [(max(e for e, _ in elems) + 1, flat_corners + list(extra))], size)
+    R = dict(fea.rules("plastic"), fea_mesh_mm=15.0)
+    shape = cq.Workplane("XY").box(120, 80, 30, centered=(True, True, False)).val()
+    monkeypatch.setattr(fea, "_mesh", lambda *a, **k: (nodes, elems, size))
+    good = fea._check_part(shape, (120, 80, 30), 20000.0, (100, 60), None, R, "good")
+    monkeypatch.setattr(fea, "_mesh", lambda *a, **k: bad)
+    out = fea._check_part(shape, (120, 80, 30), 20000.0, (100, 60), None, R, "with a flat element")
+    assert out["flat_dropped"] == 1 and "flat elements" in out["mesh_note"]
+    assert (out["max_deflection_mm"], out["max_von_mises_mpa"]) == (good["max_deflection_mm"], good["max_von_mises_mpa"])
+
+
+def test_a_refused_mesh_always_goes_on_to_the_next_attempt_and_the_check_ends(monkeypatch):
+    starts = []
+
+    def refused(shape, size, force_n, patch, strip, R, title="", start=0, used=None):
+        starts.append(start)
+        used.append(0 if start >= 2 else start)     # a finer attempt too big: meshed coarser from the first attempt again
+        raise fea.FeaError("CalculiX stopped: *ERROR in e_c3d: nonpositive jacobian")
+    monkeypatch.setattr(fea, "_check_part", refused)
+    with pytest.raises(fea.FeaError, match="also with every finer mesh"):
+        fea.check_part(None, (1, 1, 1), 1.0, (1, 1), None, fea.rules("eps"), "x")
+    assert starts == sorted(set(starts)) and len(starts) <= len(fea.ATTEMPTS)     # never back, never more than the attempts

@@ -32,7 +32,7 @@ RULES = (
     ("mould_support_gap_mm", 8.0, "mm", "B-plate support (stage 78c): clear gap between a support pillar and an ejector pin, return "
                                         "pin or the ejector rod (they pass through the ejector plates)"),
     ("mould_support_pitch_mm", 120.0, "mm", "B-plate support (stage 78c): largest distance between support pillars along a row"),
-    ("mould_support_max_rows", 3.0, "rows", "B-plate support (stage 78c): most rows of support pillars across the ejector box"),
+    ("mould_support_max_rows", 8.0, "rows", "B-plate support (stage 78c): most rows of support pillars across the ejector box"),
     ("mould_support_d_step_mm", 10.0, "mm", "B-plate support (stage 78c): a pillar is made larger in steps of this when no row can be added"),
     ("mould_support_d_max_mm", 70.0, "mm", "B-plate support (stage 78c): largest support pillar the correction may give"),
     ("mould_fix_target", 1.0, "-", "B-plate support (stage 78c): the correction aims at this share of the FEA limits (1 = the limits)"),
@@ -223,7 +223,7 @@ def propose(part_id: int) -> dict:
     d, rev, designs = register.tool_designs(part_id)
     cur = current(d.get("tool_inputs"))
     runs = fea.latest(part_id, rev["rev"])
-    out = []
+    out, stopped = [], []
     for _, des in designs:
         pt = des.get("part_type") or ""
         if pt not in TYPES or not des.get("ejector_box"):
@@ -263,6 +263,16 @@ def propose(part_id: int) -> dict:
             if score <= tgt:
                 best = (score, rows_, dia_, pts_, span_, est)
                 break
+        if best is None and cur["pillars"]:
+            # stage 78c (sample plastic_large): pillars are in and the plate is still over a limit, but no more rows and no
+            # larger pillar would do better - the rules allow no further correction (not "no clear place for pillars")
+            stopped.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
+                            "why": (f"the B plate already rests on {len(cur['pillars'])} support pillars Ø{dia0:g} "
+                                    f"(deflection {d0:.3f} mm, stress {s0:.0f} MPa; limits {lim['fea_max_deflection_mm']:g} mm, "
+                                    f"{lim['fea_allow_stress_mpa']:g} MPa) and no more rows or larger pillars between the "
+                                    "ejector pins would do better within the design rules: a thicker B plate or support plate, "
+                                    "a larger mould base, a design rule change or Go with risk is needed")})
+            continue
         if best is None:
             raise SupportError(f"{des['name']}: there is no clear place for support pillars between the ejector pins: "
                                "move pins or choose a larger mould base.")
@@ -282,12 +292,15 @@ def propose(part_id: int) -> dict:
                                 "span_mm": round(span1, 1), "rows": rows},
                     "why": how + ".", "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}})
     return {"part_id": part_id, "rev": rev["rev"], "design_rev": cur["rev"], "next_rev": cur["rev"] + 1, "dies": out,
-            "kind": "mould"}
+            "kind": "mould", "stopped": stopped}
 
 
 def apply(part_id: int, note: str = "") -> dict:
     from . import register
     p = propose(part_id)
+    if not p["dies"] and p.get("stopped"):
+        raise SupportError("No further correction within the design rules: "
+                           + "; ".join(f"{x['name']}: {x['why']}" for x in p["stopped"]) + ".")
     if not p["dies"]:
         raise SupportError("Nothing to correct: no B plate over a limit in the latest strength check of the current tool design.")
     x = p["dies"][0]

@@ -2297,6 +2297,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     learned = _learned_for(part_id, part_type, d["material"])
     if part_type == "sheet_metal":
         return _die_compute(part_id, d, rev, t, g, cap, volume, volume_note, typed, country, as_of, learned, capture)
+    found = _found_actions(rev, part_type)          # stage 78d: slides / lifters found in the 3D model, unless typed
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
@@ -2305,8 +2306,8 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
         projected_area_cm2=g["projected_area_mm2"][pull] / 100, part_weight_g=t.value("weight"),
         part_volume_cm3=g["volume_cm3"], part_surface_cm2=g["surface_area_mm2"] / 100,
         hot_runner=bool(typed.get("hot_runner")) and part_type == "plastic",
-        slides_per_cavity=typed.get("slides_per_cavity", 0),
-        lifters_per_cavity=typed.get("lifters_per_cavity", 0) if part_type == "plastic" else 0,
+        slides_per_cavity=typed.get("slides_per_cavity", found["slides"]),
+        lifters_per_cavity=typed.get("lifters_per_cavity", found["lifters"]) if part_type == "plastic" else 0,
         inserts_per_cavity=typed.get("inserts_per_cavity", 0), warranty=typed.get("warranty", True),
         tools_count=cap["tool_sets_over_programme"], country=country, as_of=as_of, material=d["material"])
     stage_c = (f"Stage C for {cap['inputs']['annual_volume']:,} parts/yr ({volume_note}), cycle "
@@ -2327,6 +2328,10 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
                                                           f"tools for tool life {cap['tools_for_life']})"}
     for k in ("hot_runner", "slides_per_cavity", "lifters_per_cavity", "inserts_per_cavity"):
         sources[k] = you if k in typed else {"type": "register", "note": "Default (none); set it under Tool features"}
+    for k, n in (("slides_per_cavity", "slides"), ("lifters_per_cavity", "lifters")):
+        if k not in typed and found[n]:
+            sources[k] = cad | {"note": f"Found in the 3D model (mould concept): {found[n]} {n[:-1]}(s) for "
+                                        f"{found['regions']} undercut region(s); type your own under Tool features"}
     sources["warranty_on"] = you if "warranty" in typed else {"type": "register", "note": "Default: included"}
     if capture is not None:
         capture |= {"inp": inp, "sources": sources, "part": d, "rev": rev}
@@ -2640,6 +2645,41 @@ def bom_choices() -> dict:
             "makes": sorted({x for m in mdb["tool_materials"] for x in [m.get("make")] if x}
                             | {x for e in mdb["bom_elements"] for x in [e.get("make")] if x}
                             | {x["make"] for x in mdb["standard_parts"] if x.get("make")})}
+
+
+_FOUND: dict = {}
+
+
+def _found_actions(rev: dict, part_type: str) -> dict:
+    """Stage 78d: slides and lifters per cavity found in the 3D model (mould concept: undercut regions, one side action per
+    side and group). Before, the tool cost and the mould design took only the typed number (default none), so a part with
+    a hole through a side wall had no slide in its cost or design."""
+    none = {"slides": 0, "lifters": 0, "regions": 0}
+    # blow moulding (stage 78e): the inside of a bottle is blown air - its shadowed inside faces are no undercut, and the
+    # halves open across the part; a slide is typed when one is needed (as before stage 78d)
+    if part_type not in ("plastic", "die_casting", "eps", "foundry") or not rev or not rev.get("file_id"):
+        return none
+    rules = {k: (r["value"], r["is_example"]) for k, r in sorted(mould_db.sizing_rules(part_type).items()) if k.startswith("undercut")}
+    try:
+        with db.engine().connect() as conn:
+            row = conn.execute(select(db.files).where(db.files.c.id == rev["file_id"])).mappings().first()
+    except Exception:  # noqa: BLE001
+        return none
+    if row is None:
+        return none
+    # keyed by the file's content, not its id: an id is reused by another file after a database restore or reset (stage 78e)
+    key = (row["sha256"], part_type, repr(rules))
+    if key in _FOUND:
+        return _FOUND[key]
+    try:
+        path = file_store.path_of(dict(row))
+        verts, tris = _part_mesh(path)
+        res = concept.analyze(verts, tris, part_type, rev["geometry"]["projected_area_mm2"])
+        out = {"slides": int(res["slides"]), "lifters": int(res["lifters"]), "regions": len(res["regions"])}
+    except Exception:  # noqa: BLE001 - no model or no concept: none found, as before
+        out = none
+    _FOUND[key] = out
+    return out
 
 
 def _concept_inputs(part_id: int):
@@ -3959,6 +3999,13 @@ def tool_design_now(part_id: int, fresh: bool = False, again: bool = False) -> d
 
 
 def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
+    """The tool designs, each checked against what the part needs (stage 78d design self-checks)."""
+    from . import design_check
+    d, rev, designs = _tool_designs_make(part_id, key)
+    return d, rev, design_check.apply(part_id, rev, designs)
+
+
+def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
     """(part, revision, [(stage no, design)]) - every die stage of a sheet-metal part or the mould of a moulded part,
     designed in 3D from the current revision and the stored (else live) tool cost."""
     from . import die_cost, die_support, mould_design, tool_design
@@ -3990,6 +4037,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                 if "draw" in die["ops"]:
                     try:
                         des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines)
+                        if info.get("progressive") and "cam_pierce" in die["ops"]:     # stage 78d: the cam station
+                            des = tool_design.add_cams(des, shape, res["features"]["t"], lines, ("Draw punch",), rename=False)
                         if des.pop("open_corners", False):        # formed in an open-corner die: no trim post either
                             open_part = tool_design.DesignError("The part is open at its corners (no closed punch region).")
                     except tool_design.DesignError as exc:
@@ -4019,6 +4068,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
                             raise exc from None
                         des["notes"] = [f"Trim die: {exc} The part is open, so the trim die is designed as a cutting die "
                                         "from the flat pattern."] + list(des.get("notes") or [])
+                elif die["ops"] == ["cam_pierce"]:            # stage 78d: holes in the drawn wall, after the draw
+                    des = tool_design.cam_pierce_die_design(d, shape, res["features"]["t"], info, lines)
                 elif die["ops"] == ["bend"] and tool_design.u_shape(fp):
                     des = tool_design.u_die_design(d, fp, res["features"]["t"], info, lines)
                 else:
