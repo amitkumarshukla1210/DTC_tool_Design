@@ -17,7 +17,7 @@ window.RevTab = (function () {
   function banner(g) {
     if (!g) return "";
     const lines = [];
-    if (g.blocked?.length) lines.push(`<b>Blocked:</b> ${esc(g.message)} <button class="btn small" type="button" data-ptab="revisions">Open Revisions</button>`);
+    if (g.blocked?.length) lines.push(`<b>${esc(g.message)}</b> <button class="btn small" type="button" data-ptab="revisions">Open Revisions</button>`);
     for (const w of g.warnings || []) lines.push(`! ${esc(w)}`);
     if (!lines.length) return "";
     return `<div class="rev-banner" style="background:#fee2e2;border:1px solid #b91c1c;color:#7f1d1d;padding:8px 12px;border-radius:6px;margin:6px 0">${lines.join("<br/>")}</div>`;
