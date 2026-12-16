@@ -115,10 +115,11 @@ def strip_layout(f, P, pt):
     return _v("Watch", "; ".join(probs), **num) if probs else _v("Pass", f"blank {fp['length_mm']:.1f} × {fp['width_mm']:.1f} mm", **num)
 
 
-def gross_weight(f, P, pt):
-    st, d = f.post(f"{P}/rm-cost")
-    if st != 200:
-        return _v("Fail", _detail(d))
+def gross_weight(f, P, pt, store=True):
+    if store:
+        st, d = f.post(f"{P}/rm-cost")
+        if st != 200:
+            return _v("Fail", _detail(d))
     part = f.get(P)[1]
     rm = part.get("rm_cost_inr")
     if not rm or rm <= 0:
@@ -212,9 +213,14 @@ def simulation_2(f, P, pt):
         s2, b = f.get(f"{P}/shot.step")
         if not sh or s2 != 200 or not b.content.startswith(b"ISO-10303-21"):
             return _v("Fail", "no shot 3D (parts + feed system) for the tool design")
+        before = gross_weight(f, P, pt, store=False).get("numbers") or {}   # stage 78b: the gross weight is the output of the
+        after = gross_weight(f, P, pt).get("numbers") or {}                 # shot 3D: the RM cost stored again (as the page's button)
         return _v("Watch", f"flow simulation on the mould gates runs; shot 3D {sh['shot_cm3']:.1f} cm³ = {sh['cavities']} × "
-                           f"{sh['part_cm3']:.1f} + feed {sh['feed_cm3']:.2f} cm³; defect verdict (blow hole, porosity) per mould "
-                           "is stage 80", shot_cm3=round(sh["shot_cm3"], 3), feed_cm3=round(sh["feed_cm3"], 3))
+                           f"{sh['part_cm3']:.1f} + feed {sh['feed_cm3']:.2f} cm³; gross weight {before.get('gross') or 0:g} g "
+                           f"(formula) → {after.get('gross') or 0:g} g (shot 3D), RM ₹{before.get('rm_inr') or 0:,.2f} → "
+                           f"₹{after.get('rm_inr') or 0:,.2f}; defect verdict (blow hole, porosity) per mould is stage 80",
+                  shot_cm3=round(sh["shot_cm3"], 3), feed_cm3=round(sh["feed_cm3"], 3), gross_formula=before.get("gross"),
+                  gross_shot=after.get("gross"), rm_formula=before.get("rm_inr"), rm_shot=after.get("rm_inr"))
     return _v("Not built", "simulation of this mould type with its design: stage 80")
 
 
