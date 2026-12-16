@@ -43,7 +43,8 @@ FILE_SUFFIX = re.compile(r"\.(pdf|xlsx|zip|dxf|step|stp|stl|png|html|mp4|gif|csv
 FILE_PATHS = ("simulation/video",)                      # files without a file suffix in the path
 NOT_SAVED = (re.compile(r"^fea/\d+\.png$"), re.compile(r"^sim-runs/"), re.compile(r"^saved-files"), re.compile(r"^output-packs"),
              re.compile(r"^files/"))                    # already saved runs and uploads, and the saved files themselves
-OWN_TABLES_SKIPPED = {"saved_files", "output_packs", "output_pack_auto"}   # the files made, not their inputs
+OWN_TABLES_SKIPPED = {"saved_files", "output_packs", "output_pack_auto",   # the files made, not their inputs
+                      "step_revisions", "risk_acceptances"}                 # stage 78b: records of results, not inputs
 CACHE_BUSTERS = ("t", "_", "fresh")                     # query parameters a page adds only to get a fresh picture / file
 NOT_AUTO = ("software", "master")                       # groups that alone do not make a file again (stage 74c)
 GROUP_LABELS = {"part": "part data", "project": "project", "inserts": "insert parts", "master": "master data / rates",

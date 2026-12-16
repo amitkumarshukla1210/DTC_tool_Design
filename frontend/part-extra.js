@@ -43,7 +43,12 @@ window.PartExtra = (function () {
     if (!box) return;
     let b, ch = { grades: [], makes: [] };
     try { [b, ch] = await Promise.all([api(`/api/parts/${part.id}/tool-bom`), part.is_assembly ? ch : api("/api/tool-bom/choices")]); }
-    catch (err) { box.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+    catch (err) {               // stage 78b: a failed check blocks the Tool BOM until Fix or Go with risk
+      box.innerHTML = err.message.startsWith("Blocked") ? (window.RevTab?.banner({ blocked: [1], message: err.message, warnings: [] }) || "")
+        : `<p class="status error">${esc(err.message)}</p>`;
+      return;
+    }
+    const gateBanner = window.RevTab?.banner(b.gate) || "";
     const dl = `<a class="btn btn-outline small" href="/api/parts/${part.id}/tool-bom.xlsx">⬇ Excel</a>
       <a class="btn btn-outline small" href="/api/parts/${part.id}/tool-bom.pdf">⬇ PDF</a>`;
     if (b.is_assembly) {
@@ -70,7 +75,7 @@ window.PartExtra = (function () {
     }).join("");
     const design = b.design.map((r) => `<tr><td>${esc(r.tool)}</td><td>${esc(r.no)}</td><td>${esc(r.name)}</td><td>${esc(r.grade)}</td>
       <td>${esc(r.size)}</td><td class="num">${num(r.qty)}</td><td>${esc(r.hardness)}</td><td>${esc(r.make)}</td><td>${esc(r.kind)}</td></tr>`).join("");
-    box.innerHTML = `<div class="px-head"><h3 class="block-title" style="margin:0">Tool BOM · ${esc(part.part_code)}</h3><div>${dl}</div></div>
+    box.innerHTML = `<div class="px-head"><h3 class="block-title" style="margin:0">Tool BOM · ${esc(part.part_code)}</h3><div>${dl}</div></div>${gateBanner}
       <datalist id="tbGrades">${ch.grades.map((g) => `<option value="${esc(g.code)}">${esc(g.application)} · ${esc(g.hardness || "")}</option>`).join("")}</datalist>
       <datalist id="tbMakes">${ch.makes.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>
       <h4>Cost BOM <span class="note">· ${esc(b.cost_note)}${b.tool_total != null ? ` Tool total ${esc(cur)} ${num(b.tool_total)}.` : ""}</span></h4>

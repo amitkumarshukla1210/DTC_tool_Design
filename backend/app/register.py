@@ -2828,6 +2828,31 @@ def _simulate(part_id: int):
         return value
 
 
+def simulation_kept(part_id: int):
+    """Stage 78b (step revisions): the kept Simulation 1 result (d, rev, res) of the part's current data, else None - nothing is
+    worked out here."""
+    key = _simulation_key(part_id)
+    if key is None:
+        return None
+    with _SIMULATION_CACHE_LOCK:
+        if key in _SIMULATION_CACHE:
+            return _SIMULATION_CACHE[key]
+    from . import saved_files
+    return saved_files.disk_get("simulation", key, over_updates=True)
+
+
+def peek_live(kind: str, part_id: int, extra: tuple = ()):
+    """Stage 78b (step revisions): the result _kept_live keeps for the part's current state, else None (nothing worked out)."""
+    import copy
+    from . import saved_files
+    key = (kind,) + _live_key(part_id, *extra)
+    with _LIVE_LOCK:
+        hit = _LIVE_CACHE.get(key)
+    if hit is None:
+        hit = saved_files.disk_get("live_" + kind, key)
+    return copy.deepcopy(hit) if hit is not None else None
+
+
 def simulation_result(part_id: int) -> dict:
     """Simulation & analysis v1 of the part's current revision (roadmap stage 6)."""
     from . import simulation
@@ -3794,7 +3819,8 @@ def _file_stamp(path) -> tuple:
 # a tool review) do not change the tool design, so they must not make the kept tool design out of date. Before, every
 # strength check result wrote such a line and threw the kept tool design away, even in the middle of an output pack.
 RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_cost_calculated", "piece_cost_calculated",
-                       "supplier_added", "supplier_changed", "supplier_removed", "tool_review")
+                       "supplier_added", "supplier_changed", "supplier_removed", "tool_review",
+                       "step_revision", "risk_accepted", "fix_chosen")          # stage 78b: records of results / choices
 
 
 def _design_fingerprint(part_id: int, files: bool = True) -> str:

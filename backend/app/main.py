@@ -24,7 +24,7 @@ from .geometry import PART_TYPES, analyze, blank_estimate, load_step, sheet_thic
 from . import bom_extract as bom_extract_mod
 from . import (capacity, costing_setup, country_rates, file_store, gross_weight, master_data, mould, mould_db, rate_engine, rates,
                register, register_setup, rm_cost, tool_cost, example_values)
-from . import family_tool, price_master, projects_db
+from . import family_tool, price_master, projects_db, step_revs
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 THEME_DIR = Path(__file__).resolve().parents[2] / "theme"
@@ -1386,11 +1386,13 @@ def parts_piece_trace(part_id: int, version: Optional[int] = None):
 
 @app.get("/api/parts/{part_id}/piece-cost/export.xlsx")
 def parts_piece_xlsx(part_id: int, version: Optional[int] = None):
+    _gated(part_id)
     return _xlsx(register.piece_excel(part_id, version), f"part_cost_{part_id}.xlsx")
 
 
 @app.get("/api/parts/{part_id}/piece-cost/export.pdf")
 def parts_piece_pdf(part_id: int, version: Optional[int] = None):
+    _gated(part_id)
     return Response(register.piece_pdf(part_id, version), media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="part_cost_{part_id}.pdf"'})
 
@@ -1471,11 +1473,20 @@ def part_design_analysis_pdf(part_id: int):
     return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+def _gated(part_id: int) -> dict:
+    """Stage 78b (owner's decision): the Tool BOM, tool / part cost files and the output pack are blocked while a check
+    (Simulation 1, Simulation 2, FEA) is Fail on its latest revision without Go with risk; raises step_revs.Blocked (409)."""
+    from . import step_revs
+    register.part_detail(part_id, with_rm=False)
+    return step_revs.require(part_id)
+
+
 @app.get("/api/parts/{part_id}/tool-bom")
 def part_tool_bom(part_id: int):
     """Tool parts of the 3D tool design and the tool cost BOM (assemblies: the fixture BOM of each station)."""
     from . import part_pages
-    return _page(lambda: part_pages.tool_bom(part_id))
+    g = _gated(part_id)
+    return _page(lambda: part_pages.tool_bom(part_id)) | {"gate": g}
 
 
 @app.get("/api/parts/{part_id}/tool-bom.{kind}")
@@ -1483,6 +1494,7 @@ def part_tool_bom_file(part_id: int, kind: str):
     from . import part_pages
     if kind not in ("xlsx", "pdf"):
         raise HTTPException(404, "xlsx or pdf")
+    _gated(part_id)
     data, name = _page(lambda: (part_pages.tool_bom_xlsx if kind == "xlsx" else part_pages.tool_bom_pdf)(part_id))
     media = "application/pdf" if kind == "pdf" else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
@@ -2284,6 +2296,7 @@ def parts_tool_trace(part_id: int, version: Optional[int] = None):
 @app.get("/api/parts/{part_id}/tool-cost/export.xlsx")
 def parts_tool_excel(part_id: int, version: Optional[int] = None, die: Optional[str] = None):
     """Tool cost workbook; sheet-metal dies get a sheet per die (stage-wise); `die` = one die only."""
+    _gated(part_id)
     try:
         data = register.export_tool_excel(part_id, version, die)
     except ValueError as exc:
@@ -2294,6 +2307,7 @@ def parts_tool_excel(part_id: int, version: Optional[int] = None, die: Optional[
 @app.get("/api/parts/{part_id}/tool-cost/export.pdf")
 def parts_tool_pdf(part_id: int, version: Optional[int] = None, die: Optional[str] = None):
     """Tool cost sheet; sheet-metal dies: summary + one page per die (stage-wise); `die` = one die only."""
+    _gated(part_id)
     try:
         data = register.export_tool_pdf(part_id, version, die)
     except ValueError as exc:
@@ -2760,6 +2774,57 @@ def auth_error_handler(_, exc: auth.AuthError):
     return JSONResponse({"detail": str(exc)}, status_code=exc.status)
 
 
+@app.exception_handler(step_revs.Blocked)
+async def _blocked(request, exc):
+    """Stage 78b: a failed check blocks the Tool BOM, cost files and output pack until Fix or Go with risk."""
+    return JSONResponse({"detail": str(exc), "blocked": exc.gate}, status_code=409)
+
+
+@app.get("/api/parts/{part_id}/steps")
+def part_steps(part_id: int):
+    """Stage 78b, the Revisions tab: every step of the part's flow with its state now (Pass / Watch / Fail / Risk / Out of date
+    / Not run / N/A), its latest revision and all earlier ones, the set revisions (output packs), the gate, the auto re-run."""
+    register.part_detail(part_id, with_rm=False)
+    return step_revs.status(part_id)
+
+
+@app.get("/api/parts/{part_id}/revisions.pdf")
+def part_revisions_pdf(part_id: int):
+    """The Revisions tab as a PDF: steps, revisions, risks (red), set revisions."""
+    from . import step_report
+    register.part_detail(part_id, with_rm=False)
+    data, name = step_report.pdf(part_id)
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.post("/api/parts/{part_id}/steps/run")
+def part_steps_run(part_id: int):
+    """Run the out-of-date steps now, in the background (also when automatic runs are switched off)."""
+    from . import step_runner
+    register.part_detail(part_id, with_rm=False)
+    return step_runner.start(part_id, "asked for on the Revisions tab", force=True)
+
+
+@app.post("/api/parts/{part_id}/steps/{step}/risk")
+def part_step_risk(part_id: int, step: str, data: dict):
+    """Go with risk on a failed check: a written reason, by any logged-in user; kept for ever."""
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return step_revs.go_with_risk(part_id, step, str((data or {}).get("reason") or ""), auth.current() or {"username": register.user()})
+    except step_revs.StepError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/parts/{part_id}/steps/{step}/fix")
+def part_step_fix(part_id: int, step: str, data: Optional[dict] = None):
+    """Fix a failed check: no output; the part goes back into the loop (the answer says where the fix is made)."""
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return step_revs.fix(part_id, step, str((data or {}).get("note") or ""), auth.current() or {"username": register.user()})
+    except step_revs.StepError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.on_event("startup")
 async def _more_request_threads():
     # stage 77m: one slow page (a big list, a file) must not keep the quick ones waiting
@@ -2784,6 +2849,11 @@ def _server_startup():
     if os.environ.get("DTC_AUTO_RATES", "").strip() == "1":     # Windows kit: monthly rate update once per new month
         from . import auto_rates
         auto_rates.start_in_background()
+    try:                                                         # stage 78b: out-of-date steps run again by themselves
+        from . import step_runner
+        step_runner.ensure_watcher()
+    except Exception:  # noqa: BLE001 - never stops the app
+        pass
     if os.environ.get("DTC_OUTPUT_PACKS", "1").strip() != "0":  # stage 66: packs cut short by a restart run again
         try:
             from . import output_pack

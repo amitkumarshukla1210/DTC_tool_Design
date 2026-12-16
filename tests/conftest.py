@@ -26,6 +26,8 @@ def master_data_copy(tmp_path, monkeypatch):
     # the parts of a strength check are checked one after the other (stage 77o checks them side by side in the app; the
     # test that checks that turns it on itself), so a test sees them in page order
     monkeypatch.setenv("DTC_FEA_PARALLEL", "1")
+    # stage 78b: out-of-date steps are not run again by themselves in the tests (the test of that turns it on)
+    monkeypatch.setenv("DTC_AUTO_RERUN", "0")
     return copy
 
 
