@@ -72,6 +72,9 @@ def test_l_bracket_with_a_small_tab_is_still_a_strip_not_a_tray():
 def test_stage_wise_tool_exports_and_country_selection():
     from tests.test_rm_cost import add_part
     pid = add_part(project("SW"), "sheet_metal_bracket.step", "Mild steel CRCA / HR", "sheet_metal_multistage", "SW-1")
+    # stage 78b: this bracket's crack check is red (Simulation 1 Fail): the tool cost files are blocked until Go with risk
+    assert client.get(f"/api/parts/{pid}/tool-cost/export.pdf").status_code == 409
+    assert client.post(f"/api/parts/{pid}/steps/sim1/risk", json={"reason": "test: check the stage-wise exports"}).status_code == 200
     tr = client.get(f"/api/parts/{pid}/tool-cost/trace").json()
     key = tr["dies"][0]["key"]
     pdf = client.get(f"/api/parts/{pid}/tool-cost/export.pdf")

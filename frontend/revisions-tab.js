@@ -5,14 +5,16 @@ window.RevTab = (function () {
   const $ = (id) => document.getElementById(id);
   const api = (...a) => window.DTC.api(...a);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-  const COLOR = { Pass: "#dcfce7", Watch: "#fef9c3", Fail: "#fee2e2", Risk: "#fecaca", "Out of date": "#e5e7eb", "Not run": "#ffffff", "N/A": "#f3f4f6" };
+  // no red anywhere (owner's rule): a failed check and an accepted risk are dark grey with white text
+  const COLOR = { Pass: "#dcfce7", Watch: "#fef9c3", Fail: "#374151", Risk: "#6b7280", "Out of date": "#e5e7eb", "Not run": "#ffffff", "N/A": "#f3f4f6" };
+  const TEXT = { Fail: "#ffffff", Risk: "#ffffff" };
   const SHORT = { design_analysis: "Design analysis", strip_layout: "Strip", gross_weight: "Gross wt", sim1: "Sim 1", tool_design: "Tool design",
     sim2: "Sim 2", process_params: "Process", fea: "FEA", tool_bom: "BOM", tool_cost: "Tool cost", output: "Output" };
   let pid = null, timer = null;
 
   const block = () => `<div class="card" id="revBox" data-tab="revisions"><p class="note">Loading the revisions…</p></div>`;
   const rev = (r) => (r == null ? "—" : `Rev${String(r).padStart(2, "0")}`);
-  const pill = (s) => `<span class="rev-pill" style="background:${COLOR[s] || "#fff"};border:1px solid #d1d5db;border-radius:10px;padding:1px 8px;white-space:nowrap">${esc(s)}</span>`;
+  const pill = (s) => `<span class="rev-pill" style="background:${COLOR[s] || "#fff"};color:${TEXT[s] || "inherit"};border:1px solid #d1d5db;border-radius:10px;padding:1px 8px;white-space:nowrap">${esc(s)}</span>`;
 
   function banner(g) {
     if (!g) return "";
@@ -20,7 +22,7 @@ window.RevTab = (function () {
     if (g.blocked?.length) lines.push(`<b>${esc(g.message)}</b> <button class="btn small" type="button" data-ptab="revisions">Open Revisions</button>`);
     for (const w of g.warnings || []) lines.push(`! ${esc(w)}`);
     if (!lines.length) return "";
-    return `<div class="rev-banner" style="background:#fee2e2;border:1px solid #b91c1c;color:#7f1d1d;padding:8px 12px;border-radius:6px;margin:6px 0">${lines.join("<br/>")}</div>`;
+    return `<div class="rev-banner" style="background:#374151;border:1px solid #111827;color:#ffffff;padding:8px 12px;border-radius:6px;margin:6px 0">${lines.join("<br/>")}</div>`;
   }
 
   function draw(st) {
@@ -35,7 +37,7 @@ window.RevTab = (function () {
       const mf = Object.entries(l.made_from || {}).map(([k, v]) => `${esc(SHORT[k] || k)} ${rev(v)}`).join(", ");
       const act = s.check && s.state === "Fail" ? `<div style="margin-top:4px"><button class="btn small" type="button" data-revfix="${s.step}">Fix</button>
           <button class="btn btn-outline small" type="button" data-revrisk="${s.step}">Go with risk</button></div>` : "";
-      const risk = s.risk ? `<div class="note" style="color:#b91c1c">Risk accepted by ${esc(s.risk.accepted_by)} on ${esc(String(s.risk.accepted_at).slice(0, 16))}: ${esc(s.risk.reason)}</div>` : "";
+      const risk = s.risk ? `<div class="note" style="color:#111827;font-weight:600">Risk accepted by ${esc(s.risk.accepted_by)} on ${esc(String(s.risk.accepted_at).slice(0, 16))}: ${esc(s.risk.reason)}</div>` : "";
       const older = (s.revisions || []).slice(1).map((r) => `<tr><td>${rev(r.rev)}</td><td>${pill(r.result)}</td><td>${esc(r.detail)}</td>
         <td>${Object.entries(r.made_from || {}).map(([k, v]) => `${esc(SHORT[k] || k)} ${rev(v)}`).join(", ")}</td><td>${esc(r.change)}</td>
         <td>${esc(r.created_by)} ${esc(String(r.created_at || "").slice(0, 16).replace("T", " "))}</td></tr>`).join("");
@@ -49,7 +51,7 @@ window.RevTab = (function () {
       <td>${Object.entries(x.steps || {}).map(([k, v]) => `${esc(SHORT[k] || k)} ${rev(v.rev)} ${esc(v.result)}`).join(", ") || '<span class="note">made before stage 78b</span>'}</td>
       <td>${((x.gate || {}).warnings || []).map(esc).join("<br/>")}</td><td>${esc(x.created_by)} ${esc(String(x.created_at || "").slice(0, 16).replace("T", " "))}</td></tr>`).join("");
     const risks = (st.risks || []).map((r) => `<tr><td>${esc(r.label)} ${rev(r.step_rev)}</td><td>${esc(r.detail)}</td><td>${esc(r.reason)}</td>
-      <td>${esc(r.accepted_by)} ${esc(String(r.accepted_at).slice(0, 16))}</td><td>${r.closed_at ? `closed ${esc(String(r.closed_at).slice(0, 16))}: ${esc(r.closed_note)}` : '<b style="color:#b91c1c">OPEN</b>'}</td></tr>`).join("");
+      <td>${esc(r.accepted_by)} ${esc(String(r.accepted_at).slice(0, 16))}</td><td>${r.closed_at ? `closed ${esc(String(r.closed_at).slice(0, 16))}: ${esc(r.closed_note)}` : '<b>OPEN</b>'}</td></tr>`).join("");
     box.innerHTML = `<h3 class="block-title" style="margin-top:0">Revisions · every step with its own revisions</h3>
       <p class="note">A step gets a new revision only when its own input or its result changes. <b>Out of date</b> = made on older data:
       it runs again by itself. A failed check (Simulation 1, Simulation 2, FEA) blocks the Tool BOM, cost and output until you choose

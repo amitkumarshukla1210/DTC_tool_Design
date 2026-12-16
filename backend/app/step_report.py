@@ -14,7 +14,7 @@ from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, Tabl
 
 from .pdf_report import _theme
 
-STATE_BG = {"Pass": "#dcfce7", "Watch": "#fef9c3", "Fail": "#fee2e2", "Risk": "#fecaca", "Out of date": "#e5e7eb",
+STATE_BG = {"Pass": "#dcfce7", "Watch": "#fef9c3", "Fail": "#9ca3af", "Risk": "#d1d5db", "Out of date": "#e5e7eb",
             "Not run": "#ffffff", "N/A": "#f3f4f6"}
 
 
@@ -40,11 +40,10 @@ def pdf(part_id: int, pack_rev: str | None = None) -> tuple[bytes, str]:
            Spacer(1, 4 * mm)]
     g = st["gate"]
     if g["blocked"] or g["warnings"]:
-        lines = ([f"<b>BLOCKED:</b> {_esc(g['message'])}"] if g["blocked"] else []) + [f"! {_esc(w)}" for w in g["warnings"]]
-        t = Table([[P("<br/>".join(lines), ss["Normal"])]], colWidths=[None])
-        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#fee2e2")),
-                               ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#b91c1c")),
-                               ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#7f1d1d"))]))
+        lines = ([f"<b>{_esc(g['message'])}</b>"] if g["blocked"] else []) + [f"! {_esc(w)}" for w in g["warnings"]]
+        t = Table([[P("<font color='#ffffff'>" + "<br/>".join(lines) + "</font>", ss["Normal"])]], colWidths=[None])
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#374151")),
+                               ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#111827"))]))
         out += [t, Spacer(1, 4 * mm)]
     rows = [[P("<b>Step</b>"), P("<b>State now</b>"), P("<b>Rev</b>"), P("<b>Result / numbers</b>"), P("<b>Made from</b>"),
              P("<b>What changed</b>"), P("<b>Who / when</b>")]]
@@ -70,9 +69,9 @@ def pdf(part_id: int, pack_rev: str | None = None) -> tuple[bytes, str]:
         for r in st["risks"]:
             rr.append([P(_esc(r["label"])), P(f"Rev{r['step_rev']:02d}"), P(_esc(r["detail"])[:300]), P(_esc(r["reason"])),
                        P(_esc(f"{r['accepted_by']} {str(r['accepted_at'])[:16]}")),
-                       P(_esc(f"{str(r['closed_at'])[:16]} {r['closed_note']}") if r.get("closed_at") else "<font color='#b91c1c'><b>OPEN</b></font>")])
+                       P(_esc(f"{str(r['closed_at'])[:16]} {r['closed_note']}") if r.get("closed_at") else "<b>OPEN</b>")])
         t = Table(rr, colWidths=[30 * mm, 14 * mm, 80 * mm, 60 * mm, 40 * mm, 46 * mm], repeatRows=1)
-        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#b91c1c")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#374151")), ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                                ("GRID", (0, 0), (-1, -1), 0.3, th["border"]), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
         out += [Paragraph("<b>Risks accepted (kept for ever)</b>", ss["Heading3"]), t, Spacer(1, 5 * mm)]
     if st["sets"]:
