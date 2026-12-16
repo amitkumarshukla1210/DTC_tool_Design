@@ -461,7 +461,7 @@ def layout_pdf(fid: int, version: int | None = None, tr: dict | None = None) -> 
         "CAPEX = family value × share %." + (" Same shot: the moulding / press machine hour is shared by the same %." if tr["family_mode"] == "same_shot"
                                               else " Swap inserts: the parts run one after another, each on its own machine time."), note)]
     if (tr.get("example") or {}).get("any"):
-        story.append(Paragraph(f"<font color='#b91c1c'>{tr['example']['warning']}. {tr['example']['detail']}</font>", note))
+        story.append(Paragraph(f"<font color='#374151'>{tr['example']['warning']}. {tr['example']['detail']}</font>", note))
     doc.build(story)
     return buf.getvalue()
 

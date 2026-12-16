@@ -268,7 +268,7 @@ def to_pdf(result: dict) -> bytes:
     if result["is_example"] or result["library_examples"]:
         story += [Spacer(1, 2 * mm), _example_banner(ss)]
     if not result["priced"]:
-        story += [Spacer(1, 2 * mm), Paragraph("<font color='#b91c1c'><b>NOT FULLY PRICED</b></font>: the lines below count as 0 until they are in the Part library.", ss["Normal"])]
+        story += [Spacer(1, 2 * mm), Paragraph("<font color='#374151'><b>NOT FULLY PRICED</b></font>: the lines below count as 0 until they are in the Part library.", ss["Normal"])]
         story += [Paragraph(f"■ {m}", ss["Normal"]) for m in result["missing"][:25]]
     story += [Paragraph("Result", h2), _table([["", result["currency"], "INR"], ["Cost per " + ("harness" if result["kind"] == "harness" else "board"), f(result["value"]), f(result["value_inr"])]], theme, [80 * mm, 40 * mm, 40 * mm]),
               Paragraph("Calculation steps", h2),

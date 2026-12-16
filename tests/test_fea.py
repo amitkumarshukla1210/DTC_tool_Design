@@ -139,7 +139,9 @@ def test_a_mesh_above_fea_max_elements_stops_before_the_solver(monkeypatch):
     with pytest.raises(fea.FeaError, match=r"more than fea_max_elements \(5"):
         fea.check_part(cq.Workplane("XY").box(300, 200, 30, centered=False).val(), (300, 200, 30), 1e5, (300, 200), 20.0, R)
     sizes = [float(c[4]) for c in calls]                              # Gmsh only (no CalculiX), each try coarser than the last
-    assert all("-c" in c for c in calls) and len(calls) == 6 and sizes == sorted(sizes) and sizes[0] == 8.0
+    assert all("-c" in c for c in calls) and len(calls) == 7 and sizes == sorted(sizes) and sizes[0] == 8.0
+    # stage 78c: the second try is the same size with the fine size of small holes kept at the holes, then coarser
+    assert sizes[1] == 8.0 and [c[-1] for c in calls] == ["1"] + ["0"] * 6
     assert fea.rules("plastic")["fea_max_elements"] == 250000
 
 

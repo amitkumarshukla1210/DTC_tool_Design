@@ -21,7 +21,7 @@
   --input-cell-bg:#FFF9DB;     /* cells the user types into */
   --input-cell-border:#E6C200;
   --calc-cell-bg:#F0F0F0;      /* calculated / locked cells */
-  --danger:#c0392b;
+  --danger:#374151;      /* dark grey: no red anywhere (owner's choice) */
 }
 
 *{margin:0;padding:0;box-sizing:border-box;}

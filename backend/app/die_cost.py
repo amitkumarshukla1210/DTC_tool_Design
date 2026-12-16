@@ -32,9 +32,12 @@ FEATURES = {
     "draw_depth": ("Draw depth", "mm"), "draw_dia": ("Equivalent draw punch diameter", "mm"),
     "ribs": ("Pressed ribs / beads / embosses", "pcs"), "rib_len": ("Total rib outline length", "mm"),
     "rib_area": ("Total rib area on the sheet", "mm²"), "rib_h": ("Highest rib above the sheet", "mm"),
+    "cam_hole_count": ("Holes pierced by a cam after the draw", "pcs"),
+    "cam_hole_perimeter": ("Total cam-pierced hole perimeter", "mm"),
 }
 # Which sheet features each cutting operation cuts (perimeter) and how many punches it needs.
-CUTS = {"blank": ("blank_perimeter", "1"), "pierce": ("hole_perimeter", "hole_count"), "trim": ("blank_perimeter", "1")}
+CUTS = {"blank": ("blank_perimeter", "1"), "pierce": ("hole_perimeter", "hole_count"), "trim": ("blank_perimeter", "1"),
+        "cam_pierce": ("cam_hole_perimeter", "cam_hole_count")}
 
 
 def plan(sheet: dict, layout: dict | None) -> list[dict]:
@@ -173,6 +176,15 @@ class _DieRun(_Run):
                                   "die_bend_len": ("Bend-line length in this die", "mm", ln),
                                   "flange_len": ("Longest flange in this die", "mm", fl)}[name]
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": f"{d['name']}: {note} (stage 75)"})
+        elif name in ("par_count", "par_len_mm", "shoe_extra_mm"):
+            sup = d.get("support") or {}
+            value = {"par_count": len(sup.get("bands") or []), "par_len_mm": float(sup.get("length_mm") or 0),
+                     "shoe_extra_mm": max(0.0, float(sup.get("shoe_mm") or 0) - float(sup.get("shoe_base_mm") or 0))}[name]
+            label, unit = {"par_count": ("Parallels under the bottom shoe", "pcs"), "par_len_mm": ("Length of a parallel", "mm"),
+                           "shoe_extra_mm": ("Bottom shoe made thicker by", "mm")}[name]
+            note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78a)" if sup
+                    else "No FEA correction of this die (stage 78a)")
+            t.add_input(nid, label, float(value), unit, {"type": "register", "note": f"{d['name']}: {note}"})
         elif name in self.design_rules:
             r = self.design_rules[name]
             self.master(nid, r["description"] or name, r["value"], r["unit"], "Mould & die database → Design rules",
@@ -248,6 +260,10 @@ def _sum(t: Trace, nid: str, label: str, nodes: list[str], unit: str, money: boo
 def run(inp: ToolInput, sheet: dict, layout: dict | None, sources: dict | None = None) -> dict:
     """Every die of a sheet-metal part, each fully costed, and the die set total. `inp` holds the part values."""
     dies = plan(sheet, layout)
+    # stage 78a: the FEA correction stored on the part (parallels under the bottom shoe, a thicker shoe) of each die
+    support = (((sheet.get("typed") or {}).get("die_support") or {}).get("dies") or {})
+    for die in dies:
+        die["support"] = support.get(die["key"]) or None
     results = []
     for die in dies:
         pre = f"{die['key']}:"
@@ -275,7 +291,7 @@ def run(inp: ToolInput, sheet: dict, layout: dict | None, sources: dict | None =
                          "value": r["value"], "value_inr": r["value_inr"], "capex": r["capex"], "capex_inr": r["capex_inr"],
                          "force_t": r["trial"]["force_t"], "press": r["trial"]["machine"], "force_node": p + r["trial"]["force_node"],
                          "machine_node": p + "trial:machine", "base": r["base"], "die_plate": r["die_plate"],
-                         "weight_node": p + "tool_weight", "work_note": die["work_note"],
+                         "weight_node": p + "tool_weight", "work_note": die["work_note"], "support": die.get("support"),
                          "groups": [g | {"node": p + g["node"]} for g in r["groups"]]})
     total = _sum(t, "calc:tool_cost", "Die set: tool cost of all dies", [d["node"] for d in out_dies], cur,
                  description="Σ tool cost of every die (each: steel + standard parts + processes + design + try-out, "

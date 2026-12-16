@@ -245,6 +245,11 @@ def tool_layout(tr: dict, die: str | None = None) -> dict:
         stack = [("Top shoe (die set)", b.get("clamp_plates_mm") or 40), ("Punch holder plate", rule("punch_plate_h_mm", 22)),
                  ("Stripper plate", rule("stripper_h_mm", 20)), ("Die plate", p["die_h"]), ("Backing plate", rule("backing_h_mm", 12)),
                  ("Bottom shoe (die set)", b.get("clamp_plates_mm") or 40)]
+        sup = d.get("support") or {}
+        if sup.get("bands"):            # stage 78a: FEA correction - a thicker bottom shoe on parallels
+            stack[-1] = ("Bottom shoe (die set, made thicker)" if float(sup.get("shoe_mm") or 0) > float(stack[-1][1]) else stack[-1][0],
+                         max(float(stack[-1][1]), float(sup.get("shoe_mm") or 0)))
+            stack.append((f"Parallels ({len(sup['bands'])}, FEA correction)", float(sup.get("parallel_h_mm") or 0)))
         lines = [l for l in tr["lines"] if l.get("die_key") == d["key"]]
         n = tr["dies"].index(d) + 1
         return {"kind": "die", "title": d["name"], "stage": f"Stage {n} of {len(tr['dies'])}", "ops": ", ".join(d["op_names"]),

@@ -29,7 +29,7 @@ from shapely.geometry import Point, Polygon
 
 from . import drawing_style, render3d
 
-BLUE, RED, GREY, GREEN = (0.35, 0.55, 0.8), (0.86, 0.2, 0.18), (0.75, 0.78, 0.82), (0.3, 0.7, 0.4)
+BLUE, RED, GREY, GREEN = (0.35, 0.55, 0.8), (0.22, 0.25, 0.32), (0.75, 0.78, 0.82), (0.3, 0.7, 0.4)
 AMBER = (0.96, 0.66, 0.1)
 RAG = {"red": RED, "amber": AMBER, "green": GREEN}
 
@@ -265,7 +265,7 @@ def pdf(res: dict, fp: dict, part: dict, rev: str) -> bytes:
               for r in (res.get("crack") or {}).get("rows", []) if r["status"] == "red" and not (r["feature"] == "bend" and "bend_radius" in named)]
     W = 182 * mm
     story = [drawing_style.pdf_header(st, "FORMING SIMULATION REPORT (SHEET METAL)", f"{part['part_code']} · {part['name']} · rev {rev}")]
-    verdict = (f"<font color='#b91c1c'><b>{len(probs)} CORRECTION(S) REQUIRED</b></font>" if probs
+    verdict = (f"<font color='#374151'><b>{len(probs)} CORRECTION(S) REQUIRED</b></font>" if probs
                else "<font color='#15803d'><b>NO CORRECTIONS REQUIRED</b></font>")
     story += [Paragraph(f"Result: {verdict}", st["h1"])]
     for p in probs:
@@ -277,7 +277,7 @@ def pdf(res: dict, fp: dict, part: dict, rev: str) -> bytes:
                                                        for c in checks], theme, [32 * mm, 16 * mm, 134 * mm])]
     ck = res.get("crack")
     if ck:
-        hexes = {"red": "#b91c1c", "amber": "#b45309", "green": "#15803d"}
+        hexes = {"red": "#374151", "amber": "#b45309", "green": "#15803d"}
         c_ = ck["counts"]
         story += [Paragraph("Crack check per feature (strain against the material limit)", st["h2"]),
                   Paragraph(f"{c_['red']} red · {c_['amber']} amber · {c_['green']} green - red above 100 % of the limit, amber from "
@@ -340,7 +340,7 @@ def _flat_drawing(fp, theme, W, H, crack=None):
     from reportlab.graphics.shapes import Drawing, Line, PolyLine, String
     from reportlab.lib import colors
     from .crack_check import colours
-    rag = {"red": colors.HexColor("#b91c1c"), "amber": colors.HexColor("#d97706"), "green": colors.HexColor("#15803d")}
+    rag = {"red": colors.HexColor("#374151"), "amber": colors.HexColor("#d97706"), "green": colors.HexColor("#15803d")}
     col = colours(crack) if crack else {}
     d = Drawing(W, H)
     sc = min((W - 20) / max(fp["length_mm"], 1), (H - 20) / max(fp["width_mm"], 1))

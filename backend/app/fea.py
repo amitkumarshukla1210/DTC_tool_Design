@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from sqlalchemy import select
@@ -202,12 +203,14 @@ _MESHER = r"""
 import json, sys
 import gmsh
 step, size, algo, out, most, curv = sys.argv[1], float(sys.argv[2]), int(sys.argv[3]), sys.argv[4], int(float(sys.argv[5])), float(sys.argv[6])
+spread = int(sys.argv[7]) if len(sys.argv) > 7 else 1
 gmsh.initialize(["-noenv"])
 gmsh.option.setNumber("General.Terminal", 0)
 gmsh.model.add("part")
 gmsh.model.occ.importShapes(step)
 gmsh.model.occ.synchronize()
 gmsh.option.setNumber("Mesh.MeshSizeMax", size)
+gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", spread)  # 0: the fine size of small holes stays at the holes
 gmsh.option.setNumber("Mesh.Algorithm", algo)
 gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curv)  # elements per full circle: a slender core pin (Ø3) gets several elements
 gmsh.option.setNumber("Mesh.SecondOrderLinear", 1)       # mid-side nodes on straight edges: no inverted elements on curved faces
@@ -232,12 +235,14 @@ gmsh.finalize()
 ATTEMPTS = ((1.0, 6), (1.0, 1), (0.5, 6), (0.5, 1), (0.25, 6))
 
 
-def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: float = 250000, curv: float = 12, coarsen: int = 0):
+def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: float = 250000, curv: float = 12, coarsen: int = 0,
+          spread: int = 1):
     """Second-order tetrahedra of a CadQuery shape: (nodes {id: (x, y, z)}, elements [(id, [10 node ids])], element size used).
     Gmsh runs in its own Python process: it needs the main thread (signals) and keeps one global model.
     start: the first of ATTEMPTS to try; used (a list) gets the number of the attempt that meshed. most: the largest number of
     elements (Design rules → fea_max_elements); a bigger mesh stops the check (a finer attempt would only be bigger). curv: elements
-    around a full circle of a curved face (Design rules → fea_mesh_per_circle)."""
+    around a full circle of a curved face (Design rules → fea_mesh_per_circle). spread 1: Gmsh carries the element size of the
+    edges across each face (as before); 0: the fine size of small holes stays near the holes (used when a mesh is too big)."""
     import json
     import sys
     import cadquery as cq
@@ -251,7 +256,8 @@ def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: fl
                 continue
             out.unlink(missing_ok=True)
             try:
-                r = subprocess.run([sys.executable, "-c", _MESHER, str(step), str(size * factor), str(algo), str(out), str(most), str(curv)],
+                r = subprocess.run([sys.executable, "-c", _MESHER, str(step), str(size * factor), str(algo), str(out), str(most), str(curv),
+                                    str(spread)],
                                    capture_output=True, text=True, timeout=MESH_SECONDS)
             except subprocess.TimeoutExpired:
                 raise TooSlow(f"Gmsh took more than {MESH_SECONDS // 60} minutes to mesh the part at {size * factor:g} mm.", 0) from None
@@ -260,9 +266,14 @@ def _mesh(shape, size: float, start: int = 0, used: list | None = None, most: fl
                 # stage 74: a large die is meshed coarser by itself (elements grow with 1 / size³) instead of failing;
                 # the size used is in the result and the report. Only when even that is too big does the check stop.
                 # small round features keep their fine elements, so the curvature setting is halved on each try too
+                # stage 78c (real 1000 t mould, B plate 1000 x 1000 x 230 with 7 mm ejector pin holes): Gmsh carried the
+                # fine size of the small holes across the whole 1 m face - 6 million elements even at 43 mm, 213,000 at
+                # 3,794 mm. First the same size with the fine size kept at the holes (52,740 elements at 43 mm), then coarser.
+                if spread:
+                    return _mesh(shape, size, k, used, most, curv, coarsen, 0)
                 if coarsen < 5:
                     coarser = size * factor * max(1.3, (n / most) ** (1 / 2) * 1.2)
-                    return _mesh(shape, coarser / ATTEMPTS[0][0], 0, used, most, max(4.0, curv / 2) if curv else 0, coarsen + 1)
+                    return _mesh(shape, coarser / ATTEMPTS[0][0], 0, used, most, max(4.0, curv / 2) if curv else 0, coarsen + 1, 0)
                 raise FeaError(f"The mesh at {size * factor:g} mm would have {n:,} elements, more than fea_max_elements ({most:,.0f}, "
                                "Mould & die database → Design rules): the solver would need more memory than allowed. Make fea_mesh_mm "
                                "larger, or raise fea_max_elements if this PC has the memory (about 1 GB per 130,000 elements).")
@@ -445,22 +456,70 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
             # stage 77l: CalculiX was stopped from outside (memory) - mesh coarser by itself, at most twice, instead of failing;
             # stage 77n: the same when Gmsh / CalculiX took too long (TooSlow)
             smaller = int(exc.elements * 0.5)
-            if len(stops) >= 2 or (exc.elements and smaller < MIN_RETRY_ELEMENTS):
+            if len(stops) >= (2 if R.get("_spread", 1) else 3) or (exc.elements and smaller < MIN_RETRY_ELEMENTS):
                 raise FeaError(f"{exc}" + (f" Tried again with coarser meshes ({', '.join(f'{n:,}' for n, _ in stops if n)} elements "
                                            "before)." if stops else "")) from None
             stops.append((exc.elements, exc.why))
             if exc.elements:
                 R, start = dict(R, fea_max_elements=float(smaller)), 0
+            elif R.get("_spread", 1):
+                # stage 78c (sample plastic_large, B plate): Gmsh was too slow for the same reason a mesh gets too big -
+                # the fine size of small holes carried across the faces: first the same size with it kept at the holes
+                R, start = dict(R, _spread=0), 0
             else:              # the mesher itself was too slow: larger elements, fewer around holes
                 R, start = dict(R, fea_mesh_mm=R["fea_mesh_mm"] * 1.6,
                                 fea_mesh_per_circle=max(4.0, R["fea_mesh_per_circle"] / 2) if R["fea_mesh_per_circle"] else 0.0), 0
         except FeaError as exc:
             if "jacobian" not in str(exc).lower() or not used:
                 raise
-            last, start = exc, used[0] + 1
+            # stage 78c (real EPS PKDGR001): a finer attempt too big for fea_max_elements was meshed coarser from the first
+            # attempt again (used[0] = 0), so the next try went back to an attempt already refused - for ever. Always onward.
+            last, start = exc, max(start, used[0]) + 1
     raise FeaError(f"{last} (also with every finer mesh)")
 
 
+BENDING_ONLY = "bending of the moulding face (its even squeeze and tilt taken out)"
+
+
+def _bending(nodes: dict, disp: dict, face: list) -> float:
+    """Largest bending of the loaded (moulding) face: each displacement component minus its best fit a + b·x + c·y + d·z over
+    the face - the even part (uniform squeeze along the height, the bulge that goes with it, a tilt) - then the largest
+    length of what is left."""
+    import numpy as np
+    ids = [i for i in face if i in disp]
+    if len(ids) < 4:
+        return max(math.sqrt(sum(c * c for c in disp[i])) for i in ids) if ids else 0.0
+    X = np.array([[1.0, *nodes[i]] for i in ids])
+    U = np.array([disp[i] for i in ids], dtype=float)
+    coef, *_ = np.linalg.lstsq(X, U, rcond=None)
+    rest = U - X @ coef
+    return float(np.sqrt((rest ** 2).sum(axis=1)).max())
+
+
+def _drop_flat(nodes: dict, elems: list) -> tuple:
+    """(nodes, elements, how many left out): elements without volume left out, and the nodes only they used.
+    Stage 78c (real EPS packaging PKDGR001, cavity insert): Gmsh left 1,862 tetrahedra with all four corners on the flat
+    parting face - no volume, so no steel - and CalculiX refused the whole mesh ("nonpositive jacobian"). They carry nothing,
+    so the result is the same without them."""
+    import numpy as np
+    if not elems:
+        return nodes, elems, 0
+    ids = list(nodes)
+    idx = {t: j for j, t in enumerate(ids)}
+    P = np.array([nodes[t] for t in ids], dtype=float)
+    E = np.array([[idx[n] for n in e[1][:4]] for e in elems])
+    a, b, c, d = (P[E[:, k]] for k in range(4))
+    vol = np.abs(np.einsum("ij,ij->i", np.cross(b - a, c - a), d - a)) / 6
+    keep = vol > FLAT_VOLUME * float(np.median(vol))
+    n = int((~keep).sum())
+    if not n:
+        return nodes, elems, 0
+    elems = [e for e, k in zip(elems, keep) if k]
+    used = {m for e in elems for m in e[1]}
+    return {t: q for t, q in nodes.items() if t in used}, elems, n
+
+
+FLAT_VOLUME = 1e-6                 # an element below this share of the usual (median) element volume has none to speak of
 MIN_RETRY_ELEMENTS = 5000          # below this a coarser mesh would not say much any more
 
 
@@ -489,7 +548,9 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     av = available()
     if not av["available"]:
         raise FeaError(av["message"])
-    nodes, elems, mesh_mm = _mesh(shape, R["fea_mesh_mm"], start, used, R["fea_max_elements"], R["fea_mesh_per_circle"])
+    nodes, elems, mesh_mm = _mesh(shape, R["fea_mesh_mm"], start, used, R["fea_max_elements"], R["fea_mesh_per_circle"],
+                                  spread=int(R.get("_spread", 1)))
+    nodes, elems, flat = _drop_flat(nodes, elems)
     zmin = min(p[2] for p in nodes.values())
     zmax = max(p[2] for p in nodes.values())
     xmin, xmax = min(p[0] for p in nodes.values()), max(p[0] for p in nodes.values())
@@ -503,7 +564,21 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     zs = zmax if back_top else zmin
     sup = [i for i, p in nodes.items() if abs(p[2] - zs) < tol]
     long_x = (xmax - xmin) >= (ymax - ymin)
-    if strip:
+    pillars = strip[2] if isinstance(strip, tuple) and strip and strip[0] == "pillars" else None
+    if pillars:
+        # stage 78c: the B plate rests on the two spacer-block strips and on its support pillars (plate coordinates)
+        w_ = strip[1]
+        edge = (lambda p: p[1] - ymin <= w_ or ymax - p[1] <= w_) if long_x else (lambda p: p[0] - xmin <= w_ or xmax - p[0] <= w_)
+        on_pil = lambda p: any((p[0] - xmin - px) ** 2 + (p[1] - ymin - py) ** 2 <= (r + tol) ** 2 for px, py, r in pillars)
+        sup = [i for i in sup if edge(nodes[i]) or on_pil(nodes[i])]
+        strip = w_
+    bands = tuple(strip) if isinstance(strip, (tuple, list)) else None
+    if bands:
+        # stage 78a: the bottom shoe rests on its parallels: bands across the shoe (shoe coordinates, along its long side)
+        k_ = 1 if long_x else 0
+        lo_ = ymin if long_x else xmin
+        sup = [i for i in sup if any(a - tol <= nodes[i][k_] - lo_ <= b + tol for a, b in bands)]
+    elif strip and not pillars:
         edge = (lambda p: p[1] - ymin <= strip or ymax - p[1] <= strip) if long_x else (lambda p: p[0] - xmin <= strip or xmax - p[0] <= strip)
         sup = [i for i in sup if edge(nodes[i])]
     if len(sup) < 3:
@@ -552,16 +627,35 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         disp, vm = _parse_dat(dat.read_text(errors="replace"))
     if not disp:
         raise FeaError("CalculiX gave no displacements.")
-    defl = max(math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2) for u in disp.values())
+    total = max(math.sqrt(u[0] ** 2 + u[1] ** 2 + u[2] ** 2) for u in disp.values())
+    held = not strip
+    # stage 78c (sample plastic_large, core insert 446 mm tall, solid): an insert held in its pocket gets evenly shorter under
+    # the cavity pressure (46 MPa: 0.109 mm), which is no bending and moves the moulding face as a whole - the 0.05 mm limit
+    # could never be met by a tall insert. The user's decision: count only bending. For an insert the deflection checked is
+    # the moulding face's movement with the even part (uniform squeeze and bulge along the height, tilt) taken out.
+    defl = _bending(nodes, disp, list(loads)) if held and loads else total
     ok_d, ok_s = defl <= R["fea_max_deflection_mm"], vm <= R["fea_allow_stress_mpa"]
     face_nodes = [i for i, q in nodes.items() if abs(q[2] - (zmin if back_top else zmax)) < tol] or list(nodes)
-    return {"max_deflection_mm": round(defl, 5), "max_von_mises_mpa": round(vm, 2), "limit_deflection_mm": R["fea_max_deflection_mm"],
+    return {"max_deflection_mm": round(defl, 5), "total_movement_mm": round(total, 5),
+            "deflection_is": BENDING_ONLY if held and loads else "largest movement", "max_von_mises_mpa": round(vm, 2),
+            "limit_deflection_mm": R["fea_max_deflection_mm"],
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
             "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
-            "support": "two edge strips" if strip else ("full back face (top)" if back_top else "full back face (bottom)"),
-            "strip_mm": strip, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": (f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
-                                     f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else ""), "is_example": R["is_example"],
+            "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
+                        else _support_text(strip, back_top)), "strip_mm": None if bands else strip,
+            "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": ((f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
+                                     f"fea_max_elements {R['fea_max_elements']:,.0f}: a large part; stresses are less fine." if mesh_mm > R["fea_mesh_mm"] * 1.001 else "")
+            + (f" {flat:,} flat elements (no volume, on a flat face) left out: they hold no steel." if flat else "")).strip(), "is_example": R["is_example"],
+            "flat_dropped": flat,
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
+
+
+def _support_text(strip, back_top: bool = False) -> str:
+    if isinstance(strip, (tuple, list)) and strip:
+        return f"{len(strip)} parallels under the shoe (tool design correction)"
+    if strip:
+        return "two edge strips"
+    return "full back face (top)" if back_top else "full back face (bottom)"
 
 
 # ---------- a tool design ----------
@@ -582,6 +676,81 @@ def _force_n(tr: dict, des: dict) -> tuple[float, str]:
 def targets(des: dict, part_type: str) -> list:
     R = rules(part_type)
     return [c for c in des["components"] if c.kind == "made" and any(c.name.lower().startswith(x) for x in R["parts"])]
+
+
+LAYERS = 8       # flat layers of the safe-side shape when the part as designed cannot be meshed
+
+
+def _solve_one(job) -> dict:
+    """Mesh and solve one part of a run (job as built in run()); a part Gmsh cannot mesh is checked on its layered shape."""
+    des, c, force, source, strip, patch, R, title, shape, note, key, err = job
+    t0 = time.time()
+    try:
+        res = check_part(shape, c.size, force, patch, strip, R, title)
+    except FeaError as exc:
+        if not str(exc).startswith("Gmsh could not mesh"):
+            raise
+        # stage 78c (real PP tub cover, cavity insert): cutting the moulded part out of the block left faces Gmsh cannot
+        # mesh ("Impossible to mesh periodic surface"); the check runs on the insert built from flat layers instead
+        with _OCC_LOCK:
+            layered, lnote = _layered(shape, LAYERS)
+        if layered is None:
+            raise
+        res = check_part(layered, c.size, force, patch, strip, R, title)
+        res["mesh_note"] = (lnote + " " + (res.get("mesh_note") or "")).strip()
+    if note:
+        res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
+    res["seconds"] = round(time.time() - t0, 1)
+    return res
+
+
+def _layered(shape, n: int = LAYERS) -> tuple:
+    """(shape, note), or (None, why): the part built from n flat layers, each holding only the steel found at both its
+    bottom and its top (sections through the part). Steel is only taken away, never added, so the check is on the safe side
+    (real PP tub cover cavity insert: 76 % of the steel kept, 83,000 elements). Used only when Gmsh cannot mesh the part as
+    designed (stage 78c)."""
+    import cadquery as cq
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    try:
+        bb = shape.BoundingBox()
+        if bb.zlen <= 0:
+            return None, "flat part"
+
+        def ring(w):
+            m = max(16, int(w.Length() / 2))
+            return [(p.x, p.y) for p in (w.positionAt(i / m) for i in range(m))]
+
+        def section(z):
+            sl = cq.Workplane("XY").box(bb.xlen + 20, bb.ylen + 20, 1e-3, centered=(True, True, False)) \
+                .translate((bb.center.x, bb.center.y, z)).val()
+            polys = [Polygon(ring(f.outerWire()), [ring(w) for w in f.innerWires()]).buffer(0)
+                     for f in shape.intersect(sl).Faces() if abs(f.normalAt().z) > 0.9]
+            return unary_union(polys)
+
+        zs = [bb.zmin + bb.zlen * k / n for k in range(n + 1)]
+        secs = [section(min(max(z, bb.zmin + 0.01), bb.zmax - 0.01)) for z in zs]
+        solids = []
+        for k in range(n):
+            reg = secs[k].intersection(secs[k + 1]).buffer(-0.05).buffer(0)
+            for g in (reg.geoms if reg.geom_type == "MultiPolygon" else [reg]):
+                if g.area < 1:
+                    continue
+                g = g.simplify(0.2, preserve_topology=True)
+                wp = cq.Workplane("XY").workplane(offset=zs[k]).polyline(list(g.exterior.coords)[:-1]).close().extrude(zs[k + 1] - zs[k])
+                for h in g.interiors:
+                    wp = wp.cut(cq.Workplane("XY").workplane(offset=zs[k] - 1).polyline(list(h.coords)[:-1]).close()
+                                .extrude(zs[k + 1] - zs[k] + 2))
+                solids.append(wp.val())
+        if not solids:
+            return None, "no section"
+        out = solids[0].fuse(*solids[1:]).clean() if len(solids) > 1 else solids[0]
+        kept = out.Volume() / shape.Volume() * 100 if shape.Volume() else 0
+        return out, (f"Gmsh could not mesh this part as designed, so it was checked built from {n} flat layers, each with only "
+                     f"the steel found at both its top and bottom ({kept:.0f} % of the steel): weaker than the real part, so the "
+                     "result is on the safe side.")
+    except Exception as exc:  # noqa: BLE001 - the original meshing error is reported
+        return None, str(exc)
 
 
 def _fea_shape(c, min_web: float) -> tuple:
@@ -655,6 +824,8 @@ def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
     d, s = defl * f, vm * f
     ok_d, ok_s = d <= R["fea_max_deflection_mm"], s <= R["fea_allow_stress_mpa"]
     out = {k: v for k, v in base.items() if k not in ("_raw", "png", "seconds")}
+    if base.get("total_movement_mm") is not None:
+        out["total_movement_mm"] = round(base["total_movement_mm"] * f, 5)
     out |= {"max_deflection_mm": round(d, 5), "max_von_mises_mpa": round(s, 2), "ok_deflection": ok_d, "ok_stress": ok_s,
             "ok": ok_d and ok_s, "force_n": round(force_n, 1), "pressure_mpa": round(p * f, 3), "seconds": 0.0,
             "same_as": src, "mesh_note": (f"Same part, outline and support as {src}: not solved again, its result is scaled to this "
@@ -743,6 +914,11 @@ def run(part_id: int, progress=None) -> dict:
             strip = None
             if any(c.name.lower().startswith(s) for s in SPANNING):
                 strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
+                if des.get("support_pillars") and c.name.lower().startswith("b plate"):
+                    from . import mould_support                                                  # stage 78c: and on its pillars
+                    strip = mould_support.fea_support(des, strip)
+                if des.get("support_bands") and c.name.lower().startswith("bottom shoe"):
+                    strip = tuple(tuple(float(v) for v in b) for b in des["support_bands"])     # stage 78a: on its parallels
             title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
             shape = note = key = err = None
             try:
@@ -760,13 +936,7 @@ def run(part_id: int, progress=None) -> dict:
     first = {}                     # key -> index of the job that solves it
 
     def solve(i):
-        des, c, force, source, strip, patch, R, title, shape, note, key, err = jobs[i]
-        t0 = time.time()
-        res = check_part(shape, c.size, force, patch, strip, R, title)
-        if note:
-            res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
-        res["seconds"] = round(time.time() - t0, 1)
-        return res
+        return _solve_one(jobs[i])
 
     at_once = f" ({n_side} parts at a time)" if n_side > 1 else ""
     say(5, f"{jobs[0][0]['name']}: {jobs[0][1].name} - meshing (Gmsh) and solving (CalculiX), part 1 of {todo}{at_once}"
@@ -799,13 +969,13 @@ def run(part_id: int, progress=None) -> dict:
                 # stage 77n: stored with its reason; the next parts are still checked (before, the whole check stopped here)
                 errors.append(f"{des['name']}: {c.name}: {exc}")
                 res, png = {"ok": False, "failed": True, "error": str(exc), "force_n": round(force, 1),
-                            "support": "two edge strips" if strip else "full back face", "seconds": round(time.time() - t0, 1)}, None
+                            "support": _support_text(strip), "seconds": round(time.time() - t0, 1)}, None
             done += 1
             if done < todo:
                 nx = jobs[done]
                 say(5 + 90 * done / max(1, todo), f"{nx[0]['name']}: {nx[1].name} - meshing (Gmsh) and solving (CalculiX), "
                                                   f"part {done + 1} of {todo}{at_once}")
-            res |= {"load_source": source}
+            res |= {"load_source": source, "design_rev": int(des.get("design_rev") or 0)}     # stage 78a: checked on this tool design
             with db.engine().begin() as conn:
                 rid = conn.execute(db.tool_fea_runs.insert().values(part_id=part_id, rev=rev["rev"], tool_key=des["key"], item=c.no, name=c.name,
                                                                     result=res, png=png, by=auth.username() or "local user")).inserted_primary_key[0]
@@ -844,14 +1014,28 @@ def summary(part_id: int) -> dict:
     from . import register
     d, rev, designs = register.tool_designs(part_id)
     runs = latest(part_id, rev["rev"])
+    design_rev = max((int(des.get("design_rev") or 0) for _, des in designs), default=0)
     tools = []
+    fix = False
     for _, des in designs:
         pt = des.get("part_type", "")
         R = rules(pt)
-        tools.append({"key": des["key"], "name": des["name"], "parts": [
-            {"item": c.no, "name": c.name, "run": runs.get((des["key"], c.no))} for c in targets(des, pt)],
-            "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
-    return {"part_id": part_id, "rev": rev["rev"], "programs": available(), "tools": tools, "last_job": last_job(part_id)}
+        parts = []
+        for c in targets(des, pt):
+            run = runs.get((des["key"], c.no))
+            # stage 78a: a run made on an older tool design revision (before a correction) is out of date
+            old = bool(run) and int(run.get("design_rev") or 0) != design_rev
+            parts.append({"item": c.no, "name": c.name, "run": run, "out_of_date": old})
+            if run and not old and not run.get("failed") and not run.get("ok") and (
+                    (c.name.lower().startswith("bottom shoe") and pt == "sheet_metal")
+                    or (c.name.lower().startswith("b plate") and pt in ("plastic", "die_casting") and des.get("ejector_box"))):
+                fix = True                                       # stage 78a (bottom shoe) / 78c (B plate): a correction is offered
+        tools.append({"key": des["key"], "name": des["name"], "parts": parts, "design_rev": int(des.get("design_rev") or 0),
+                      "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
+    from . import die_support, mould_support
+    hist = die_support.current(d.get("sheet_inputs"))["history"] or mould_support.current(d.get("tool_inputs"))["history"]
+    return {"part_id": part_id, "rev": rev["rev"], "design_rev": design_rev, "programs": available(), "tools": tools,
+            "last_job": last_job(part_id), "fix_offered": fix, "corrections": hist}
 
 
 def last_job(part_id: int) -> dict | None:

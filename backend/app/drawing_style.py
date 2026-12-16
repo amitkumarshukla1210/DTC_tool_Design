@@ -162,7 +162,7 @@ def pdf_title_block(width: float, rows: list[tuple[str, str]], part_type: str = 
     rel_rows = []
     if release is not None:
         approved = release["by"] if release["released"] else s["approved"]
-        red = "" if release["released"] else "<font color='#b91c1c'><b>NOT RELEASED</b></font> · "
+        red = "" if release["released"] else "<font color='#374151'><b>NOT RELEASED</b></font> · "
         rel_rows = [[P("Released", bold), P(release["date"] if release["released"] else f"{red}design loop: {release['status']}")]]
     right = Table([[P("General tolerance", bold), P(general_tolerance or tol["general_tolerance"])],
                    [P("Projection", bold), _projection_symbol(6 * mm, first)],

@@ -2632,6 +2632,36 @@ with the same meshes, solver and results, stored in page order; CalculiX gets th
 test part, 134 s → 75 s on a 4-core PC (two at a time); `DTC_FEA_PARALLEL=1` checks one after the other as before. The red
 *stopped* note of an older output pack goes when *Run* is pressed and when a newer check has results.
 
+## Strength check failed: correct the tool design (stage 78a)
+
+**What Amit saw (OM00123, 4 stage dies):** every die plate passed the strength check, every bottom shoe failed: 0.32 mm (Blanking,
+31.8 t), 1.27 mm and 341 MPa (Piercing, 136.9 t), 0.12 mm (Drawing, 12 t), 0.15 mm (Trimming, 14.5 t) against 0.05 mm and 300 MPa.
+
+**Root cause:** the bottom shoe rested only on two 60 mm strips along its long edges (`fea_support_strip_mm`) with nothing under its
+middle; every catalogue die set has a 40 mm shoe (Mould bases, EXAMPLE) and the die set is chosen by size only, so nothing sized the
+shoe for the press force. The check gave about 0.01 mm per tonne: a 40 mm shoe on that span holds 0.05 mm only up to about 5 t. The
+die plates passed because they sit on their whole back face.
+
+**The fix (flow chart: FEA fail → Fix tool design → Rev n+1 → FEA again).** When a bottom shoe is over a limit, the FEA tab shows
+*Strength check failed - choose the next step* with **Correct the tool design → Rev01**. It first shows, per die, the shoe now (thickness,
+support, span, deflection, stress against the limits) and the correction with the reason; nothing changes until **Apply**:
+- **Parallels:** 2 to `shoe_support_max_parallels` support blocks (`shoe_support_parallel_w_mm` × `shoe_support_parallel_h_mm`, the
+  length of the shoe) under the bottom shoe along its long side, `shoe_support_gap_mm` clear of every slug escape, flange relief and
+  cushion-pin hole through the shoe (the slugs fall between them), `shoe_support_edge_mm` in from the edge, placed for the shortest
+  unsupported span under the part's outline.
+- **Thicker shoe** where the span alone is not enough: worked out from the failed run (deflection ~ span³ / h², stress ~ span / h^1.5
+  for a shoe with slug escapes; a later correction of the same die learns the real rate from its two checks) to `shoe_fix_target`
+  (1.0 = the limits themselves) in steps of `shoe_step_mm`, at most `shoe_max_mm`. The shoe grows downwards: nothing above it moves.
+- **Apply** stores the correction on the part as **tool design Rev01** (Rev02 … for the next ones, with who, the note, before / after
+  and the run it came from: *Tool design revisions* on the FEA tab), makes a new tool cost version with the BOM lines *Parallel
+  (support under the bottom shoe)* and *Bottom shoe extra thickness* (C45, priced by weight), the part cost follows, and the tool
+  design is made again with them (3D, 2D stack, shut height + extra + parallels).
+- The runs of the older tool design show **OUT OF DATE** until **Run strength check** is pressed again; the check then rests the shoe
+  on its parallels. If a shoe is still just over (the thickness is an estimate), the correction is offered again: one more step.
+- The limits (`fea_max_deflection_mm`, `fea_allow_stress_mpa`) are never changed by the correction. All new rules are Mould & die
+  database → Design rules (sheet_metal, EXAMPLE). Code `die_support.py`; test `tests/test_bottom_shoe_fix.py` (a thin-shoe die fails,
+  is corrected from the page API and passes: 0.219 mm / 783 MPa at 15 mm → 0.048 mm / 230 MPa at 35 mm on two parallels).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
