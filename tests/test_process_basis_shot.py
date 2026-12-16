@@ -152,3 +152,21 @@ def test_foundry_and_sheet_metal_keep_their_own_basis():
     d, r, designs = register.tool_designs(pid)
     row = shot.latest(pid, r["id"])
     assert row and row["tool_key"] == "pattern" and row["feed_cm3"] > 0         # sprue + runner + ingate + riser
+
+
+def test_plastic_runner_formula_matches_the_3d_shot():
+    """Owner (16 Dec 2026): the gross weight is the output of the 3D; its inputs are master data, corrected where needed.
+    Root cause: the runner formula ran to the middle of the far cavity (6.0 g feed per part on the 2-cavity cover) while the
+    mould design ends the runner at the gate on the near edge (2.1 g in the 3D shot)."""
+    pid = _cover("PB8")
+    tr = register._rm_compute(pid)                                   # before the tool design: the formulas
+    formula_cm3 = tr["nodes"]["feed:feed_cm3"]["value"]
+    d, rev, designs = register.tool_designs(pid)
+    row = shot.latest(pid, rev["id"])
+    assert formula_cm3 == pytest.approx(row["feed_cm3"], rel=0.15)   # was 11.5 vs 4.1 cm³ per shot
+    for gates in (2, 3):                                             # one runner branch per gate, as the design draws them
+        client.put(f"/api/parts/{pid}/mould-systems", json={"values": {"gates": gates}})
+        tr = register._rm_compute(pid)
+        runs = tr["nodes"]["feed:feed_runner_len"]["value"]
+        assert runs == pytest.approx(2 * gates * max(tr["nodes"]["feed:runner_len_mm"]["value"],
+                                                     tr["nodes"]["feed:runner_min_len_mm"]["value"]))
