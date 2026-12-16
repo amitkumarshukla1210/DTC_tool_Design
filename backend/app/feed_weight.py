@@ -46,8 +46,8 @@ ROWS = [
      "through the top clamp plate and the A plate to the parting plane; none with a hot runner (the nozzle is in the manifold)"),
     ("plastic", "feed_sprue_cm3", "3.1416 / 12 * feed_sprue_len * (sprue_top_d_mm ** 2 + sprue_top_d_mm * runner_dia + runner_dia ** 2) / 1000",
      "cm³", "Sprue volume", "cone from sprue_top_d_mm at the nozzle to the runner Ø at the parting plane"),
-    ("plastic", "feed_runner_len", "0 if hot_runner_on else cavities * max(runner_len_mm, runner_min_len_mm)", "mm",
-     "Runner length, all cavities", "one branch from the sprue to each cavity (runner length of the cavity layout)"),
+    ("plastic", "feed_runner_len", "0 if hot_runner_on else cavities * gates * max(runner_len_mm, runner_min_len_mm)", "mm",
+     "Runner length, all cavities", "one branch from the sprue to each gate of each cavity, as the 3D mould design draws it"),
     ("plastic", "feed_runner_cm3", "3.1416 / 4 * runner_dia ** 2 * feed_runner_len / 1000", "cm³", "Runner volume", "round runner"),
     ("plastic", "feed_gate_cm3", "0 if hot_runner_on else cavities * gates * gate_thk * gate_width * gate_land / 1000", "cm³",
      "Gate volume", "gates × thickness × width × land"),
@@ -134,6 +134,10 @@ def seed_carrier() -> dict:
     return out
 
 
+# stage 78b: the shipped plastic runner row before it counted one branch per gate (moved only while it is still this formula)
+OLD_RUNNER = {("plastic", "feed_runner_len"): "0 if hot_runner_on else cavities * max(runner_len_mm, runner_min_len_mm)"}
+
+
 def seed() -> dict:
     """Add the Design rules, the Mould systems 'feed' rows and the Formula inputs; move gross_g to the design-based formula
     where it is still the one shipped before stage 69. Idempotent."""
@@ -153,6 +157,12 @@ def seed() -> dict:
         d["mould_systems"].append({"part_type": pt, "step": step, "system": "feed", "name": name, "formula": f, "unit": unit,
                                    "label": label, "why": why, "kind": V, "is_example": True, "notes": EXAMPLE})
         out["rows"] += 1
+    new = {(pt, name): (f, why) for pt, name, f, unit, label, why in ROWS}
+    for r in d["mould_systems"]:
+        k = (r["part_type"], r["name"])
+        if k in OLD_RUNNER and r["formula"] == OLD_RUNNER[k]:
+            r["formula"], r["why"] = new[k]
+            out["rows"] += 1
     if out["rules"] or out["rows"]:
         mould_db.write(d)
     s = costing_setup.tables()
@@ -309,11 +319,17 @@ def mould_facts(tool: dict, geometry: dict, wall_mm: float, hot_runner: bool) ->
         "insert_each_l": f(val("insert_each_l", part_l + 2 * wall_rule), "mm", "Insert length per cavity"),
         "insert_each_w": f(val("insert_each_w", part_w + 2 * wall_rule), "mm", "Insert width per cavity"),
         "insert_gap_mm": f(val("insert_gap_mm", gap_rule), "mm", "Gap between the inserts"),
-        "runner_len_mm": {"formula": "(sqrt(((layout_cols - 1) / 2 * (insert_each_l + insert_gap_mm)) ** 2 + "
-                                     "((layout_rows - 1) / 2 * (insert_each_w + insert_gap_mm)) ** 2) + max(part_l, part_w) / 2) "
+        # stage 78b (owner's decision 16 Dec 2026, as the 3D mould design draws it): the runner ends 3 mm outside the part edge
+        # that faces the sprue, where the gate is - not at the middle of the part (it over-counted the runner ~3 ×)
+        "runner_len_mm": {"formula": "(sqrt(max(0, (layout_cols - 1) / 2 * (insert_each_l + insert_gap_mm) - part_l / 2 + 3) ** 2 "
+                                     "+ ((layout_rows - 1) / 2 * (insert_each_w + insert_gap_mm)) ** 2) "
+                                     "if (layout_cols - 1) * (insert_each_l + insert_gap_mm) >= (layout_rows - 1) * (insert_each_w + insert_gap_mm) "
+                                     "else sqrt(((layout_cols - 1) / 2 * (insert_each_l + insert_gap_mm)) ** 2 "
+                                     "+ max(0, (layout_rows - 1) / 2 * (insert_each_w + insert_gap_mm) - part_w / 2 + 3) ** 2)) "
                                      "if cavities > 1 else 0",
-                          "unit": "mm", "label": "Runner length from the sprue to the farthest cavity",
-                          "why": "from the centre of the cavity layout to the farthest cavity centre + half the part (as the 3D mould design)"},
+                          "unit": "mm", "label": "Runner length from the sprue to the gate of the farthest cavity",
+                          "why": "from the centre of the cavity layout to the edge of the farthest cavity that faces the sprue + 3 mm "
+                                 "(the gate), as the 3D mould design draws it"},
         "hot_runner_on": f(1.0 if hot_runner else 0.0, "", "Hot runner (1 = yes)", "Tool inputs of this part: hot runner"),
         "a_plate_mm": f(float(base.get("a_plate_mm") or 0), "mm",
                         f"A plate of the mould base {base.get('series', '')} {base.get('size_code', '')}".strip()),
