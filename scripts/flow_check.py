@@ -207,7 +207,14 @@ def simulation_2(f, P, pt):
         j = sim_jobs.wait(j["id"], 1200) or {}
         if j.get("status") != "done":
             return _v("Fail", f"flow simulation {j.get('status')}: {j.get('error', '')}"[:300])
-        return _v("Watch", "flow simulation on the mould gates runs; defect verdict (blow hole, porosity) per mould is stage 80")
+        st, s = f.get(f"{P}/shot")                                      # stage 78b: the shot 3D of the tool design
+        sh = (s or {}).get("shot") if st == 200 else None
+        s2, b = f.get(f"{P}/shot.step")
+        if not sh or s2 != 200 or not b.content.startswith(b"ISO-10303-21"):
+            return _v("Fail", "no shot 3D (parts + feed system) for the tool design")
+        return _v("Watch", f"flow simulation on the mould gates runs; shot 3D {sh['shot_cm3']:.1f} cm³ = {sh['cavities']} × "
+                           f"{sh['part_cm3']:.1f} + feed {sh['feed_cm3']:.2f} cm³; defect verdict (blow hole, porosity) per mould "
+                           "is stage 80", shot_cm3=round(sh["shot_cm3"], 3), feed_cm3=round(sh["feed_cm3"], 3))
     return _v("Not built", "simulation of this mould type with its design: stage 80")
 
 
@@ -222,8 +229,13 @@ def process_parameters(f, P, pt):
         if s2 != 200 or A._check_file(k, b.content):
             return _v("Fail", f"process parameters {k} does not open")
     risks = d.get("risks") or []
-    return _v("Watch" if risks else "Pass", "; ".join(risks)[:300] if risks else f"{len(d['parameters'])} parameters",
-              parameters=len(d["parameters"]))
+    bs = d.get("basis") or {}
+    m = bs.get("machine") or {}
+    basis = (("PROVISIONAL (Simulation 1) " if bs.get("provisional") else f"from {bs.get('label', '')} ")
+             + (f"machine {m.get('machine_id') or ''} {m.get('tonnage_t') or 0:g} t; " if m else ""))
+    return _v("Watch" if risks or bs.get("provisional") else "Pass",
+              (basis + ("; ".join(risks) if risks else f"{len(d['parameters'])} parameters"))[:400],
+              parameters=len(d["parameters"]), basis=bs.get("source"), machine=m.get("machine_id"))
 
 
 def fea(f, P, pt, pid):
