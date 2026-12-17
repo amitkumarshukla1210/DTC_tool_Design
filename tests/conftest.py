@@ -28,6 +28,13 @@ def master_data_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("DTC_FEA_PARALLEL", "1")
     # stage 78b: out-of-date steps are not run again by themselves in the tests (the test of that turns it on)
     monkeypatch.setenv("DTC_AUTO_RERUN", "0")
+    # Root cause of a test that failed only after two others (test_step_revisions): every test has a new empty project
+    # database, so part ids start again at 1, but the background re-run kept its memory per part id - the new part 1 was
+    # "run 10 minutes ago" (COOLDOWN_S) and was not run again. Each test starts with that memory empty.
+    from backend.app import fix_until_pass, step_runner
+    step_runner._RUNS.clear()
+    step_runner._SEEN.clear()
+    fix_until_pass._LAST.clear()
     return copy
 
 
