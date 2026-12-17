@@ -286,8 +286,13 @@ def fea(f, P, pt, pid):
     if last.get("result") == "Pass" and not bad:
         return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d} after Fix until pass "
                           f"({len(steps)} step(s): {', '.join(x['lever'] for x in steps)}){cost}", revisions=steps)
-    return _v("Fail", f"Fix until pass: {last.get('result') or j.get('status')}: {(last.get('message') or j.get('error') or '')[:300]}{cost}",
-              revisions=steps)
+    over = "; over the limit: " + ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad) if bad else ""
+    return _v("Fail", f"Fix until pass: {last.get('result') or j.get('status')}: {(last.get('message') or j.get('error') or '')[:300]}{cost}"
+                      f"{over}", revisions=steps, loads=[{"part": pn, "force_t": round(float(r.get("force_n") or 0) / 9806.65, 1),
+                                                         "outline_t": round(float(r.get("outline_force_n") or 0) / 9806.65, 1),
+                                                         "face_t": round(float(r.get("face_force_n") or 0) / 9806.65, 1),
+                                                         "bend_mm": r.get("max_deflection_mm"), "stress_mpa": r.get("max_von_mises_mpa"),
+                                                         "ok": r.get("ok")} for _, pn, r in runs])
 
 
 def _why(r: dict) -> str:
