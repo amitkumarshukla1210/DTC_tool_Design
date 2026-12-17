@@ -285,7 +285,7 @@ def propose(part_id: int) -> dict:
             hpts = [(float(x["before"]["b_plate_mm"]), float(x["before"]["deflection_mm"]), float(x["before"]["stress_mpa"]))
                     for h in cur["history"] for x in h["dies"] if x["key"] == des["key"] and x["before"].get("b_plate_mm")]
             hpts.append((float(c.size[2]), d0, s0))
-            # owner "1+2": thicker first - unless two thicker steps lowered the stress by less than 2 % each (stress only)
+            # owner "1+2": thicker first - unless the last thicker step lowered the stress by less than 2 % (stress only)
             no_help = thickness_no_help(hpts) and run.get("ok_deflection", True)
             step = None if no_help else _plate_step(part_id, des, c, run, R, lim, cur)
             if step:

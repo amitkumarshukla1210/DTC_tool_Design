@@ -353,7 +353,7 @@ def _fake_stress(monkeypatch, name: str, stress: float):
 
 def test_sheet_shoe_over_its_steel_gets_thicker_first_then_a_stronger_plate_steel(monkeypatch):
     """Owner's decision "1+2": a C45 shoe over its 120 MPa (131 MPa, as the real test die) is first made thicker up to
-    shoe_fix_max_mm, or until two thicker steps lower the stress by less than 2 % each (thickness helps no more: the stress sits
+    shoe_fix_max_mm, or until a thicker step lowers the stress by less than 2 % (thickness helps no more: the stress sits
     where the shoe rests on its parallels); only then the die set plate steel is made stronger (C45 → a 220 MPa plate steel)."""
     from backend.app import die_support, mould_db
     pid = _sheet_part("FU11")
@@ -370,7 +370,7 @@ def test_sheet_shoe_over_its_steel_gets_thicker_first_then_a_stronger_plate_stee
     assert "thicker helps no more" in steel_step["what"] and "C45 / S50C →" in steel_step["what"]
     thick, steel, allow = seen[-1]
     assert R["shoe_fix_max_mm"] >= thick > seen[0][0] and steel != "C45 / S50C" and allow == 220.0
-    assert len(levers) <= 5                                   # no steps wasted on thickness that does not help
+    assert len(levers) <= 4                                   # no steps wasted on thickness that does not help
     rows = {r["code"]: r for r in mould_db.tables()["tool_materials"]}
     assert rows[steel]["material_type"] == rows["C45 / S50C"]["material_type"] and "pin" not in steel.lower()
     # the Tool BOM die set line carries the new steel, and the design's shoes are drawn of it

@@ -219,7 +219,10 @@ def learned(points: list) -> tuple[float, float, str]:
     if h1 <= h0 or min(d0, d1, s0, s1) <= 0:
         return DEFL_EXP, STRESS_EXP, ""
     nd = min(3.0, max(1.0, math.log(d0 / d1) / math.log(h1 / h0)))
-    ns = min(3.0, max(1.0, math.log(s0 / s1) / math.log(h1 / h0)))
+    # stage 78c R3 (real test die, C45 shoe at 120 MPa): the stress where the shoe rests on its parallels falls much slower than
+    # 1/h (131 -> 125 MPa over several steps); holding the learned rate at >= 1 made every step too small. The real rate is kept
+    # down to 0.25, so the next step goes straight to the thickness needed (or the max, then a stronger steel)
+    ns = min(3.0, max(0.25, math.log(s0 / s1) / math.log(h1 / h0))) if s1 < s0 else 0.25
     return nd, ns, f"learned from the checks at {h0:g} and {h1:g} mm: deflection ~ 1/h^{nd:.2f}, stress ~ 1/h^{ns:.2f}"
 
 
@@ -227,13 +230,13 @@ STRESS_GAIN_MIN = 0.02     # stage 78c R3: a thicker step that lowers the stress
 
 
 def thickness_no_help(points: list) -> bool:
-    """True when the last two thicker steps of the same die on the same span ([(h, defl, stress), ...]) each lowered the stress
-    by less than STRESS_GAIN_MIN: the stress sits where the part rests on its supports, more steel there does not lower it
-    (sample: a C45 shoe 45 → 50 → 55 mm stayed at 131 MPa)."""
-    if len(points) < 3:
+    """True when the last thicker step of the same die on the same span ([(h, defl, stress), ...]) lowered the stress by less
+    than STRESS_GAIN_MIN: the stress sits where the part rests on its supports, more steel there does not lower it (real test
+    die, C45 shoe at 120 MPa: 120 -> 124, 140 -> 121.4, 150 -> 121.3 MPa)."""
+    if len(points) < 2:
         return False
-    (h0, _, s0), (h1, _, s1), (h2, _, s2) = points[-3:]
-    return h2 > h1 > h0 and s0 > 0 and s1 > 0 and (s0 - s1) / s0 < STRESS_GAIN_MIN and (s1 - s2) / s1 < STRESS_GAIN_MIN
+    (h0, _, s0), (h1, _, s1) = points[-2:]
+    return h1 > h0 and s0 > 0 and (s0 - s1) / s0 < STRESS_GAIN_MIN
 
 
 def thickness(h0: float, span0: float, span1: float, defl0: float, stress0: float, R: dict, limits: dict,
@@ -398,9 +401,9 @@ def propose(part_id: int) -> dict:
         pts.append((H, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"])))
         nd, ns, note_n = learned(pts) if old.get("bands") else (DEFL_EXP, STRESS_EXP, "")
         if old.get("bands") and thickness_no_help(pts):
-            # owner "1+2": thicker first - but two thicker steps changed the stress by less than 2 %: thickness is used up
-            st_ = _steel_step(des, c, run, R, lim, old, f"two thicker steps ({pts[-3][0]:g} → {pts[-1][0]:g} mm) lowered the stress "
-                                                        f"by less than {STRESS_GAIN_MIN:.0%} each ({pts[-3][2]:.0f} → {pts[-1][2]:.0f} MPa)")
+            # owner "1+2": thicker first - but the last thicker step changed the stress by less than 2 %: thickness is used up
+            st_ = _steel_step(des, c, run, R, lim, old, f"the last thicker step ({pts[-2][0]:g} → {pts[-1][0]:g} mm) lowered the stress "
+                                                        f"by less than {STRESS_GAIN_MIN:.0%} ({pts[-2][2]:.1f} → {pts[-1][2]:.1f} MPa)")
             if st_:
                 out.append(st_)
                 continue
