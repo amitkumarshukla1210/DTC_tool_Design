@@ -328,3 +328,53 @@ def test_insert_over_the_strongest_steel_says_no_fix_left(monkeypatch):
     assert last["result"] != "Pass"
     p = mould_support.propose(pid)
     assert not p["dies"] and p["stopped"] and "no stronger steel" in p["stopped"][0]["why"]
+
+
+def _fake_stress(monkeypatch, name: str, stress: float):
+    """check_part: the part named `name` bends little but has `stress` MPa whatever its thickness (stress where it rests on its
+    supports); OK when its steel allows it."""
+    seen = []
+
+    def check(shape, size, force_n, patch, strip, R, title="", face_n=0.0):
+        mine = name in title
+        s_ = stress if mine else 50.0
+        ok = s_ <= R["fea_allow_stress_mpa"]
+        if mine:
+            seen.append((float(size[2]), R.get("_steel"), R["fea_allow_stress_mpa"]))
+        return {"max_deflection_mm": 0.01, "max_von_mises_mpa": s_, "limit_deflection_mm": 0.05,
+                "limit_stress_mpa": R["fea_allow_stress_mpa"], "steel": R.get("_steel") or "", "ok_deflection": True,
+                "ok_stress": ok, "ok": ok, "force_n": force_n, "pressure_mpa": 1.0, "loaded_area_mm": [1, 1],
+                "support": "test (parallels)", "strip_mm": strip, "nodes": 10, "elements": 10, "mesh_mm": 10.0, "mesh_note": "",
+                "is_example": True, "png": b"png", "_raw": (0.01, s_, 1.0, {1: (0, 0, 0)}, {1: (0, 0, 0.01)}, [1])}
+    monkeypatch.setattr(fea, "check_part", check)
+    monkeypatch.setattr(fea, "available", lambda: {"available": True, "gmsh": True, "ccx": "ccx", "message": ""})
+    return seen
+
+
+def test_sheet_shoe_over_its_steel_gets_thicker_first_then_a_stronger_plate_steel(monkeypatch):
+    """Owner's decision "1+2": a C45 shoe over its 120 MPa (131 MPa, as the real test die) is first made thicker up to
+    shoe_fix_max_mm, or until two thicker steps lower the stress by less than 2 % each (thickness helps no more: the stress sits
+    where the shoe rests on its parallels); only then the die set plate steel is made stronger (C45 → a 220 MPa plate steel)."""
+    from backend.app import die_support, mould_db
+    pid = _sheet_part("FU11")
+    seen = _fake_stress(monkeypatch, "Bottom shoe", 131.0)
+    monkeypatch.setattr(die_support, "rules", _rules_small)
+    fea.run(pid)
+    R = _rules_small()
+    assert seen[0][1] == "C45 / S50C" and seen[0][2] == 120.0
+    last = _run(pid, ceiling_pct=500)["last"]
+    assert last["result"] == "Pass", last
+    levers = [s["lever"] for s in last["steps"]]
+    assert levers[-1] == "grade" and "grade" not in levers[:-1] and len(levers) >= 2, levers    # thicker first, steel last
+    steel_step = last["steps"][-1]
+    assert "thicker helps no more" in steel_step["what"] and "C45 / S50C →" in steel_step["what"]
+    thick, steel, allow = seen[-1]
+    assert R["shoe_fix_max_mm"] >= thick > seen[0][0] and steel != "C45 / S50C" and allow == 220.0
+    assert len(levers) <= 5                                   # no steps wasted on thickness that does not help
+    rows = {r["code"]: r for r in mould_db.tables()["tool_materials"]}
+    assert rows[steel]["material_type"] == rows["C45 / S50C"]["material_type"] and "pin" not in steel.lower()
+    # the Tool BOM die set line carries the new steel, and the design's shoes are drawn of it
+    ti = register.part_detail(pid, with_rm=False)["tool_inputs"]
+    assert any(k.endswith("|__base__") and v.get("grade") == steel for k, v in (ti.get("bom") or {}).items())
+    _, _, designs = register.tool_designs(pid)
+    assert any(c.material == steel for _, des in designs for c in des["components"] if c.name.startswith("Bottom shoe"))

@@ -281,10 +281,34 @@ def propose(part_id: int) -> dict:
         if best is None and cur["pillars"]:
             # stage 78c R3 (owner 17 Dec 2026, "thicker, then bigger"): no more pillars help, so the B plate is made thicker
             # in steps, then the next bigger mould base (thicker plates of its own) is taken
-            step = _plate_step(part_id, des, c, run, R, lim, cur)
+            from .die_support import thickness_no_help
+            hpts = [(float(x["before"]["b_plate_mm"]), float(x["before"]["deflection_mm"]), float(x["before"]["stress_mpa"]))
+                    for h in cur["history"] for x in h["dies"] if x["key"] == des["key"] and x["before"].get("b_plate_mm")]
+            hpts.append((float(c.size[2]), d0, s0))
+            # owner "1+2": thicker first - unless two thicker steps lowered the stress by less than 2 % each (stress only)
+            no_help = thickness_no_help(hpts) and run.get("ok_deflection", True)
+            step = None if no_help else _plate_step(part_id, des, c, run, R, lim, cur)
             if step:
                 out.append(step)
                 continue
+            if not run.get("ok_stress", True) and run.get("ok_deflection", True):
+                # stage 78c R3 (owner 17 Dec 2026, "1+2"): thicker plate and bigger base used up, the B plate bends little but is
+                # over its steel's stress: the mould base plate steel is made stronger (the cheapest plate steel that holds it)
+                code = run.get("steel") or getattr(c, "material", "") or ""
+                s0, allow = float(run["max_von_mises_mpa"]), float(lim["fea_allow_stress_mpa"])
+                now, nxt = stronger_steel(code, s0, R["mould_fix_target"])
+                if nxt:
+                    a1 = float(nxt["allow_stress_mpa"])
+                    out.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"], "lever": "grade",
+                                "line_key": "__base__", "before": {"steel": code, "stress_mpa": s0, "allow_mpa": allow,
+                                                                   "deflection_mm": float(run["max_deflection_mm"])},
+                                "after": {"steel": nxt["code"], "allow_mpa": a1},
+                                "support": {k: v for k, v in cur.items() if k not in ("rev", "history")},
+                                "why": (f"B plate at its thickest, no bigger mould base: deflection {float(run['max_deflection_mm']):.3f} mm is within the limit, stress {s0:.0f} MPa "
+                                        f"is over the {allow:g} MPa allowed for steel {code}: mould base plate steel {code} → {nxt['code']} "
+                                        f"(allowed {a1:g} MPa). A stronger steel does not bend less: stress only."),
+                                "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": allow}})
+                    continue
             # stage 78c (sample plastic_large): pillars are in and the plate is still over a limit, but no more rows and no
             # larger pillar would do better - the rules allow no further correction (not "no clear place for pillars")
             stopped.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
@@ -336,14 +360,18 @@ def _insert_line(lines: list, comp_name: str) -> dict | None:
 
 
 def stronger_steel(code: str, stress: float, target: float) -> tuple[dict | None, dict | None]:
-    """(present steel row, next steel row): the cheapest steel of the same use (Tool materials 'Used for') whose allowed
+    """(present steel row, next steel row): the cheapest steel of the same use and type (Tool materials) whose allowed
     stress × target holds the stress; none holds it: the strongest one above the present steel; None = none stronger."""
     rows = mould_db.tables()["tool_materials"]
     now = next((r for r in rows if r["code"] == code), None)
     a0 = float((now or {}).get("allow_stress_mpa") or 0)
     if not now or a0 <= 0:
         return now, None
-    up = [r for r in rows if r["application"] == now["application"] and float(r.get("allow_stress_mpa") or 0) > a0 + 1e-9]
+    # the same use and the same kind of steel (a plate steel stays a plate steel, a mould steel a mould steel); steels named for
+    # another part (pins, guides, punches, wear parts) are not offered
+    other = ("pin", "guide", "punch", "wear part", "non-magnetic")
+    up = [r for r in rows if r["application"] == now["application"] and r.get("material_type") == now.get("material_type")
+          and not any(w in r["code"].lower() for w in other) and float(r.get("allow_stress_mpa") or 0) > a0 + 1e-9]
     ok = [r for r in up if float(r["allow_stress_mpa"]) * target >= stress]
     if ok:
         return now, min(ok, key=lambda r: (float(r.get("rate_per_kg") or 0), float(r["allow_stress_mpa"])))
@@ -485,7 +513,7 @@ def apply(part_id: int, note: str = "") -> dict:
         bom["__base__"] = dict(bom.get("__base__") or {}) | {"base": x["support"]["base"]}
         ti["bom"] = bom
     register.update_part(part_id, {"tool_inputs": ti}, refresh=False)
-    part_ = "an insert" if x.get("lever") == "grade" else "the B plate"
+    part_ = ("the B plate" if x.get("line_key") == "__base__" else "an insert") if x.get("lever") == "grade" else "the B plate"
     cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of {part_} ({what})")
     try:
         register.compute_piece(part_id, f"tool design Rev{new_rev:02d}: FEA correction of {part_}")

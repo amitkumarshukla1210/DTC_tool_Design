@@ -148,8 +148,9 @@ def test_fea_fail_then_correct_the_tool_design_until_the_check_passes():
     assert all(p_["out_of_date"] for t in tab["tools"] for p_ in t["parts"] if p_["run"])
     assert client.post(f"/api/parts/{pid}/fea/fix", json={}).status_code == 400       # nothing to correct before the new check
 
-    # Rev01 checked, corrected again while a shoe still fails (fix until pass), at most a few rounds
-    for _ in range(3):
+    # Rev01 checked, corrected again while a shoe still fails (fix until pass), at most a few rounds (R3: the shoe is now
+    # checked against the allowed stress of its own steel, so the stress may need a round more than the old 300 MPa did)
+    for _ in range(6):
         out = fea.run(pid)
         shoes = [r for r in out["runs"] if r["name"].startswith("Bottom shoe")]
         assert all(r["design_rev"] == tab["design_rev"] for r in out["runs"])
@@ -161,7 +162,8 @@ def test_fea_fail_then_correct_the_tool_design_until_the_check_passes():
         tab = client.get(f"/api/parts/{pid}/fea").json()
     assert all(r["ok"] for r in out["runs"]), [(r["name"], r["max_deflection_mm"], r["max_von_mises_mpa"]) for r in out["runs"]]
     final = next(r for r in out["runs"] if r["tool_key"] == die["key"] and r["name"].startswith("Bottom shoe"))
-    assert final["max_deflection_mm"] <= 0.05 and final["max_von_mises_mpa"] <= 300
+    assert final["max_deflection_mm"] <= 0.05 and final["max_von_mises_mpa"] <= final["limit_stress_mpa"]
+    assert final["limit_stress_mpa"] == fea.steel_limit(final["steel"], fea.rules("sheet_metal"))[0]
     tab = client.get(f"/api/parts/{pid}/fea").json()
     assert not tab["fix_offered"] and not any(p_["out_of_date"] for t in tab["tools"] for p_ in t["parts"])
     assert tab["design_rev"] == len(tab["corrections"]) >= 1

@@ -408,6 +408,7 @@ class _Run:
         # plate material of the base: Mould bases → material (C45, EN8, ...), or your choice; traced with weight and steel value
         grade = ov_base.get("grade") or b.get("material") or ""
         reason = "your choice" if ov_base.get("grade") else ("Mould bases → plate material" if grade else "")
+        self.plate_steel = grade                 # stage 78c R3: the tool design draws the plates / shoes of the steel chosen here
         bmat = materials.get(grade)
         steel_node = None
         if bmat:
@@ -785,7 +786,9 @@ class _Run:
             "material": inp.material, "value": t.value(result), "value_inr": t.value("result:inr"),
             "capex": capex, "capex_inr": capex_inr, "capex_node": "calc:tool_capex" if capex is not None else None,
             "tools_count": inp.tools_count, "cavities": inp.cavities, "components": components,
-            "layout": self.sized["layout"], "base": self.sized["base"], "base_turned": self.sized["base_turned"],
+            "layout": self.sized["layout"], "base_turned": self.sized["base_turned"],
+            "base": self.sized["base"] | ({"material": self.plate_steel, "catalogue_material": self.sized["base"].get("material") or ""}
+                                         if getattr(self, "plate_steel", "") else {}),
             "sizing_rules_are_examples": self.sized["sizing_rules_are_examples"],
             "lines": lines, "groups": groups,
             "totals": {"material_cost": "sum:material", "bought_out_cost": "sum:bought_out", "process_cost": "sum:process",

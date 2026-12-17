@@ -223,6 +223,19 @@ def learned(points: list) -> tuple[float, float, str]:
     return nd, ns, f"learned from the checks at {h0:g} and {h1:g} mm: deflection ~ 1/h^{nd:.2f}, stress ~ 1/h^{ns:.2f}"
 
 
+STRESS_GAIN_MIN = 0.02     # stage 78c R3: a thicker step that lowers the stress by less than this share helps no more
+
+
+def thickness_no_help(points: list) -> bool:
+    """True when the last two thicker steps of the same die on the same span ([(h, defl, stress), ...]) each lowered the stress
+    by less than STRESS_GAIN_MIN: the stress sits where the part rests on its supports, more steel there does not lower it
+    (sample: a C45 shoe 45 → 50 → 55 mm stayed at 131 MPa)."""
+    if len(points) < 3:
+        return False
+    (h0, _, s0), (h1, _, s1), (h2, _, s2) = points[-3:]
+    return h2 > h1 > h0 and s0 > 0 and s1 > 0 and (s0 - s1) / s0 < STRESS_GAIN_MIN and (s1 - s2) / s1 < STRESS_GAIN_MIN
+
+
 def thickness(h0: float, span0: float, span1: float, defl0: float, stress0: float, R: dict, limits: dict,
               nd: float = DEFL_EXP, ns: float = STRESS_EXP) -> tuple[float, str]:
     """(shoe thickness, how) that brings the failed result under shoe_fix_target × the limits on the new span: deflection
@@ -384,6 +397,13 @@ def propose(part_id: int) -> dict:
                if x["key"] == des["key"] and abs(float(x["before"].get("span_mm") or 0) - span1) < 1 and "parallel" in str(x["before"].get("support"))]
         pts.append((H, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"])))
         nd, ns, note_n = learned(pts) if old.get("bands") else (DEFL_EXP, STRESS_EXP, "")
+        if old.get("bands") and thickness_no_help(pts):
+            # owner "1+2": thicker first - but two thicker steps changed the stress by less than 2 %: thickness is used up
+            st_ = _steel_step(des, c, run, R, lim, old, f"two thicker steps ({pts[-3][0]:g} → {pts[-1][0]:g} mm) lowered the stress "
+                                                        f"by less than {STRESS_GAIN_MIN:.0%} each ({pts[-3][2]:.0f} → {pts[-1][2]:.0f} MPa)")
+            if st_:
+                out.append(st_)
+                continue
         h1, how_h = thickness(H, span0, span1, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), R, lim, nd, ns)
         if note_n:
             how_h += f" ({note_n})"
@@ -407,6 +427,10 @@ def propose(part_id: int) -> dict:
                          f"thicker beyond shoe_max_mm {R['shoe_max_mm']:g} mm, up to shoe_fix_max_mm {R['shoe_fix_max_mm']:g} mm")
                 span0 = span1
             elif len(more) <= len(bands) or span_m >= span1 - 1e-6:
+                st_ = _steel_step(des, c, run, R, lim, old)
+                if st_:
+                    out.append(st_)
+                    continue
                 stopped.append({"key": des["key"], "name": des["name"], "item": c.no,
                                 "why": f"the bottom shoe is at shoe_fix_max_mm {R['shoe_fix_max_mm']:g} mm and no further parallel fits "
                                        f"clear of its {len(block)} opening(s) (span {span1:.0f} mm): a larger die set, a design rule "
@@ -432,6 +456,36 @@ def propose(part_id: int) -> dict:
             "stopped": stopped, "rules_are_examples": R["is_example"]}
 
 
+def _steel_step(des: dict, c, run: dict, R: dict, lim: dict, old: dict, used_up: str = "") -> dict | None:
+    """Stage 78c R3 (owner 17 Dec 2026, "1+2"): the shoe is at its thickest (shoe_fix_max_mm) and no further parallel fits, but
+    it is still over its steel's allowed stress: the die set plate steel is made stronger (the cheapest plate steel of the same
+    kind that holds the stress). Bending is not helped by a stronger steel: only when the deflection is within its limit."""
+    from .mould_support import stronger_steel
+    if run.get("ok_stress", True) or not run.get("ok_deflection", True):
+        return None
+    code = run.get("steel") or getattr(c, "material", "") or ""
+    s0, allow = float(run["max_von_mises_mpa"]), float(lim["fea_allow_stress_mpa"])
+    now, nxt = stronger_steel(code, s0, R["shoe_fix_target"])
+    if not nxt:
+        return None
+    a1 = float(nxt["allow_stress_mpa"])
+    return {"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"], "lever": "grade",
+            "line_key": f"{des['key']}|__base__",
+            "before": {"steel": code, "stress_mpa": s0, "allow_mpa": allow, "shoe_mm": float(c.size[2]),
+                       "deflection_mm": float(run["max_deflection_mm"]), "support": run.get("support"),
+                       "span_mm": float(old.get("span_mm") or 0)},
+            "after": {"steel": nxt["code"], "allow_mpa": a1},
+            "support": dict(old),
+            "why": ((f"bottom shoe {float(c.size[2]):g} mm: thicker helps no more - {used_up}" if used_up else
+                     f"bottom shoe at its thickest ({float(c.size[2]):g} mm, shoe_fix_max_mm {R['shoe_fix_max_mm']:g}) with no further "
+                     "parallel") + f"; deflection {float(run['max_deflection_mm']):.3f} mm is within the limit, stress {s0:.0f} MPa is over the "
+                    f"{allow:g} MPa allowed for steel {code}: die set plate steel {code} → {nxt['code']} (allowed {a1:g} MPa, "
+                    f"{nxt.get('rate_per_kg') or 0:g} ₹/kg against {(now or {}).get('rate_per_kg') or 0:g} ₹/kg)"
+                    + ("" if a1 * R["shoe_fix_target"] >= s0 else " - the strongest plate steel, still short: check again")
+                    + ". A stronger steel does not bend less: stress only."),
+            "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": allow}}
+
+
 def apply(part_id: int, keys: list | None = None, note: str = "") -> dict:
     """Store the proposed correction as the next tool design revision, work the tool cost and part cost out again; the tool
     design is then made again with it (its data changed) and the FEA is to be run again on it."""
@@ -449,7 +503,19 @@ def apply(part_id: int, keys: list | None = None, note: str = "") -> dict:
     new_rev = cur["rev"] + 1
     dies = dict(cur["dies"])
     for x in chosen:
+        if x.get("lever") == "grade" and not x["support"]:
+            continue                                     # a steel change only: no parallels / thicker shoe stored
         dies[x["key"]] = x["support"] | {"rev": new_rev}
+    grades = [x for x in chosen if x.get("lever") == "grade"]
+    if grades:
+        # the die set plate steel you would pick on the Tool BOM page (tool cost → die set line grade)
+        ti = dict(d.get("tool_inputs") or {})
+        bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
+        for x in grades:
+            bom[x["line_key"]] = dict(bom.get(x["line_key"]) or {}) | {"grade": x["after"]["steel"]}
+        ti["bom"] = bom
+        register.update_part(part_id, {"tool_inputs": ti}, refresh=False)
+        d = register.part_detail(part_id, with_rm=False)
     hist = cur["history"] + [{"rev": new_rev, "by": register.user(), "note": note.strip(),
                               "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
                                         "after": x["after"], "why": x["why"]} for x in chosen]}]
