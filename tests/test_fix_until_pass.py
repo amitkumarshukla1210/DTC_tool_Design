@@ -3,7 +3,7 @@
     1. Scope: the FEA fix (Simulation 1 part 3D fix = R4, Simulation 2 mould fix = R5).
     2. Any logged-in user approves; who, when, the ceiling and the note are kept (History "fea_fix_approved").
     3. Next fix after the support rules are used up: thicker B plate / bottom shoe in steps up to a master-data max, then the next
-       bigger mould base (moulds). Steel grade does not reduce bending, so no grade step.
+       bigger mould base (moulds). Steel grade: each part against its own steel; an insert over it gets a stronger steel.
     4. One approval, then fix → FEA → fix ... by itself; each step its own tool design revision.
     5. Cost ceiling: default +10 % of the tool cost at the approval (Design rules fix_cost_ceiling_pct), changeable each time.
 The FEA here is a fake (seconds, no CalculiX): the B plate / bottom shoe passes from a given thickness on, as a real plate
@@ -229,3 +229,102 @@ def test_dashboard_lists_parts_with_open_risks_until_the_check_passes(monkeypatc
     assert _run(pid, ceiling_pct=50)["last"]["result"] == "Pass"
     client.get(f"/api/parts/{pid}/steps")                       # the Revisions tab: the risk closes on the FEA Pass
     assert client.get(f"/api/projects/{proj}/dashboard").json()["open_risks"]["parts"] == 0
+
+
+# ---------- owner's decision "Limit per steel grade" (17 Dec 2026) ----------
+# Root cause (flow check, sample diecast_low): after the Real split load the B plate passed, but the core insert showed 370 MPa
+# against the single limit fea_allow_stress_mpa 300 MPa - a limit meant for P20, used for every steel. Each FEA part is now checked
+# against the allowed stress of its own steel (Tool materials allow_stress_mpa); an insert still over it gets the next
+# stronger steel of the same use. The die-casting inserts carried no steel in the tool design (BOM names "Cover die insert" /
+# "Ejector die insert" were not found), so they could not use the H13 limit - fixed too.
+
+def _fake_insert(monkeypatch, stress: float):
+    """check_part: the core insert has `stress` MPa; it is OK when its steel allows it (the limit the FEA passes in R)."""
+    seen = []
+
+    def check(shape, size, force_n, patch, strip, R, title="", face_n=0.0):
+        mine = "Core insert" in title
+        s_ = stress if mine else 50.0
+        ok = s_ <= R["fea_allow_stress_mpa"]
+        if mine:
+            seen.append((R.get("_steel"), R["fea_allow_stress_mpa"]))
+        return {"max_deflection_mm": 0.01, "max_von_mises_mpa": s_, "limit_deflection_mm": 0.05,
+                "limit_stress_mpa": R["fea_allow_stress_mpa"], "steel": R.get("_steel") or "", "ok_deflection": True,
+                "ok_stress": ok, "ok": ok, "force_n": force_n, "pressure_mpa": 1.0, "loaded_area_mm": [1, 1], "support": "test",
+                "strip_mm": strip, "nodes": 10, "elements": 10, "mesh_mm": 10.0, "mesh_note": "", "is_example": True, "png": b"png",
+                "_raw": (0.01, s_, 1.0, {1: (0, 0, 0)}, {1: (0, 0, 0.01)}, [1])}
+    monkeypatch.setattr(fea, "check_part", check)
+    monkeypatch.setattr(fea, "available", lambda: {"available": True, "gmsh": True, "ccx": "ccx", "message": ""})
+    return seen
+
+
+def test_every_steel_has_its_allowed_stress_in_master_data():
+    from backend.app import mould_db
+    rows = {r["code"]: r for r in mould_db.tables()["tool_materials"]}
+    assert rows["P20 (1.2311)"]["allow_stress_mpa"] == 300                     # the old single limit, for P20
+    assert rows["H13 (1.2344)"]["allow_stress_mpa"] == 450 and rows["C45 / S50C"]["allow_stress_mpa"] == 120
+    assert fea.seed_steels() == 0                                              # delivered rows are filled
+    R = fea.rules("plastic")
+    assert fea.steel_limit("H13 (1.2344)", R) == (450.0, "steel H13 (1.2344) (Tool materials allow_stress_mpa)")
+    assert fea.steel_limit("", R)[0] == R["fea_allow_stress_mpa"] and fea.steel_limit("nonsense", R)[0] == R["fea_allow_stress_mpa"]
+    now, nxt = mould_support.stronger_steel("2738 (1.2738)", 370.0, 1.0)
+    assert now["allow_stress_mpa"] == 320 and nxt["code"] == "1.2767 (45NiCrMo16)"     # cheapest core / cavity steel ≥ 370 MPa
+    assert nxt["application"] == now["application"]
+    assert mould_support.stronger_steel("Tungsten carbide (K20 / G20)", 900.0, 1.0)[1] is None   # no value: no step
+
+
+def test_die_casting_inserts_carry_their_hot_work_steel_and_are_checked_against_it(monkeypatch):
+    seen = _fake_insert(monkeypatch, 370.0)
+    pid = add_part(project("FU8"), "plastic_cover.step", "Aluminium ADC12 / A383", "die_casting", "FU8-1")
+    register.compute_tool(pid, "test")
+    _, _, designs = register.tool_designs(pid)
+    steels = {c.name: c.material for c in designs[0][1]["components"] if "insert" in c.name.lower()}
+    from backend.app import mould_db
+    rows = {r["code"]: r for r in mould_db.tables()["tool_materials"]}
+    steel = steels.get("Core insert")
+    assert steel and steels.get("Cavity insert") and rows[steel]["application"] == "hot_work", steels    # H13 family (grade rules)
+    out = fea.run(pid)
+    core = next(r for r in out["runs"] if r["name"] == "Core insert")
+    assert core["steel"] == steel and core["limit_stress_mpa"] == rows[steel]["allow_stress_mpa"] == 450
+    assert core["ok"] and seen[-1] == (steel, 450.0)                                                # 370 < 450: Pass
+
+
+def test_insert_over_its_steel_gets_a_stronger_steel_until_the_fea_passes(monkeypatch):
+    seen = _fake_insert(monkeypatch, 370.0)
+    pid = add_part(project("FU9"), code="FU9-1")                                  # plastic, inserts of 2738 (320 MPa)
+    client.put(f"/api/parts/{pid}", json={"annual_volume": 20000})
+    register.compute_tool(pid, "test")
+    fea.run(pid)
+    s = client.get(f"/api/parts/{pid}/fea").json()
+    core = next(p["run"] for t in s["tools"] for p in t["parts"] if p["name"] == "Core insert")
+    assert not core["ok"] and core["steel"] == "2738 (1.2738)" and core["limit_stress_mpa"] == 320
+    assert s["fix_offered"]
+    cost0 = float(register.part_detail(pid, with_rm=False)["tool_capex_inr"])
+    p = client.get(f"/api/parts/{pid}/fea/fix-until-pass").json()
+    assert p["first_step"]["lever"] == "grade" and p["first_step"]["after"]["steel"] == "1.2767 (45NiCrMo16)"
+    assert "does not bend less" in p["first_step"]["why"]
+    last = _run(pid, ceiling_pct=10, note="stronger insert steel")["last"]
+    assert last["result"] == "Pass", last
+    assert [x["lever"] for x in last["steps"]] == ["grade"] and last["steps"][0]["fea"] == "Pass"
+    # the Tool BOM line, the tool design and the FEA all use the new steel; the tool cost went up by the steel price
+    ti = register.part_detail(pid, with_rm=False)["tool_inputs"]
+    assert any(v.get("grade") == "1.2767 (45NiCrMo16)" for v in (ti.get("bom") or {}).values())
+    _, _, designs = register.tool_designs(pid)
+    assert next(c for c in designs[0][1]["components"] if c.name == "Core insert").material == "1.2767 (45NiCrMo16)"
+    assert seen[-1] == ("1.2767 (45NiCrMo16)", 530.0)
+    cost1 = float(register.part_detail(pid, with_rm=False)["tool_capex_inr"])
+    assert cost1 >= cost0 and last["steps"][0]["cost_change_pct"] >= 0
+    from pathlib import Path
+    page = (Path(__file__).resolve().parents[1] / "frontend" / "parts.js").read_text(encoding="utf-8")
+    assert 'x.lever === "grade"' in page and "Stronger steel" in page and "data-fea-steel" in page
+
+
+def test_insert_over_the_strongest_steel_says_no_fix_left(monkeypatch):
+    _fake_insert(monkeypatch, 5000.0)
+    pid = add_part(project("FU10"), code="FU10-1")
+    register.compute_tool(pid, "test")
+    fea.run(pid)
+    last = _run(pid, ceiling_pct=100)["last"]
+    assert last["result"] != "Pass"
+    p = mould_support.propose(pid)
+    assert not p["dies"] and p["stopped"] and "no stronger steel" in p["stopped"][0]["why"]

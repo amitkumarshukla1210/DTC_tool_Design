@@ -363,6 +363,8 @@ def propose(part_id: int) -> dict:
         if int(run.get("design_rev") or 0) != cur["rev"]:
             continue                            # checked on an older tool design: check the current one first
         lim = fea.rules("sheet_metal")
+        if run.get("limit_stress_mpa"):              # stage 78c R3: the allowed stress of the shoe's own steel
+            lim = dict(lim, fea_allow_stress_mpa=float(run["limit_stress_mpa"]))
         old = cur["dies"].get(des["key"]) or {}
         H = float(c.size[2])
         axis, length, across, block = blocked(c, R["shoe_support_gap_mm"])

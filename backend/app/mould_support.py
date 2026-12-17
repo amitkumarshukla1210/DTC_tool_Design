@@ -246,6 +246,8 @@ def propose(part_id: int) -> dict:
         if not c or not run or run.get("failed") or run.get("ok") or int(run.get("design_rev") or 0) != cur["rev"]:
             continue
         R, lim, box = rules(pt), fea.rules(pt), des["ejector_box"]
+        if run.get("limit_stress_mpa"):              # stage 78c R3: the allowed stress of the B plate's own steel
+            lim = dict(lim, fea_allow_stress_mpa=float(run["limit_stress_mpa"]))
         span0 = cur["span_mm"] or (box["y1"] - box["y0"])
         tgt = R["mould_fix_target"]
         d0, s0 = float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"])
@@ -311,8 +313,87 @@ def propose(part_id: int) -> dict:
                     "support": {"pillars": [list(p) for p in pts], "d_mm": dia, "h_mm": box["h"],
                                 "span_mm": round(span1, 1), "rows": rows},
                     "why": how + ".", "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}})
+    if not out:
+        g_out, g_stop = _grade_steps(part_id, designs, runs, cur)
+        out += g_out
+        stopped += g_stop
     return {"part_id": part_id, "rev": rev["rev"], "design_rev": cur["rev"], "next_rev": cur["rev"] + 1, "dies": out,
             "kind": "mould", "stopped": stopped}
+
+
+# stage 78c R3 (owner 17 Dec 2026, "Limit per steel grade"): an insert over its steel's allowed stress gets the next stronger
+# steel. A stronger steel does not bend less (all steels are about equally stiff), so this step is for stress only.
+INSERT_LINES = {"cavity insert": ("Cavity insert", "Cover die insert"), "core insert": ("Core insert", "Ejector die insert")}
+
+
+def _insert_line(lines: list, comp_name: str) -> dict | None:
+    names = INSERT_LINES.get(comp_name.lower().split(" (")[0].strip())
+    for n in names or ():
+        for ln in lines:
+            if str(ln.get("element") or "").lower().startswith(n.lower()):
+                return ln
+    return None
+
+
+def stronger_steel(code: str, stress: float, target: float) -> tuple[dict | None, dict | None]:
+    """(present steel row, next steel row): the cheapest steel of the same use (Tool materials 'Used for') whose allowed
+    stress × target holds the stress; none holds it: the strongest one above the present steel; None = none stronger."""
+    rows = mould_db.tables()["tool_materials"]
+    now = next((r for r in rows if r["code"] == code), None)
+    a0 = float((now or {}).get("allow_stress_mpa") or 0)
+    if not now or a0 <= 0:
+        return now, None
+    up = [r for r in rows if r["application"] == now["application"] and float(r.get("allow_stress_mpa") or 0) > a0 + 1e-9]
+    ok = [r for r in up if float(r["allow_stress_mpa"]) * target >= stress]
+    if ok:
+        return now, min(ok, key=lambda r: (float(r.get("rate_per_kg") or 0), float(r["allow_stress_mpa"])))
+    return now, (max(up, key=lambda r: float(r["allow_stress_mpa"])) if up else None)
+
+
+def _grade_steps(part_id: int, designs: list, runs: dict, cur: dict) -> tuple[list, list]:
+    from . import fea, register
+    try:
+        lines = (register.tool_trace(part_id) or {}).get("lines") or []
+    except Exception:  # noqa: BLE001 - no tool cost: no grade step
+        return [], []
+    out, stopped = [], []
+    for _, des in designs:
+        pt = des.get("part_type") or ""
+        if pt not in TYPES:
+            continue
+        lim, tgt = fea.rules(pt), rules(pt)["mould_fix_target"]
+        for c in des["components"]:
+            if c.name.lower().split(" (")[0] not in INSERT_LINES:
+                continue
+            run = runs.get((des["key"], c.no))
+            if not run or run.get("failed") or run.get("ok_stress", True) or int(run.get("design_rev") or 0) != cur["rev"]:
+                continue
+            s0, allow = float(run["max_von_mises_mpa"]), float(run.get("limit_stress_mpa") or lim["fea_allow_stress_mpa"])
+            ln = _insert_line(lines, c.name)
+            code = (ln or {}).get("grade") or run.get("steel") or ""
+            now, nxt = stronger_steel(code, s0, tgt)
+            if not ln or not nxt:
+                stopped.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
+                                "why": (f"{c.name}: stress {s0:.0f} MPa over the {allow:g} MPa allowed for steel {code or '(none)'}"
+                                        + ("; no stronger steel of the same use in Tool materials (allow_stress_mpa)" if ln else
+                                           "; no Tool BOM line found for this insert") + ": a design change or Go with risk is needed")})
+                continue
+            a1 = float(nxt["allow_stress_mpa"])
+            why = (f"{c.name}: stress {s0:.0f} MPa over the {allow:g} MPa allowed for steel {code}; steel {code} → {nxt['code']} "
+                   f"({nxt.get('hardness') or ''}, allowed {a1:g} MPa, {nxt.get('rate_per_kg') or 0:g} ₹/kg against "
+                   f"{(now or {}).get('rate_per_kg') or 0:g} ₹/kg): the cheapest steel of the same use whose allowed stress × "
+                   f"{tgt:g} (mould_fix_target) holds it" if a1 * tgt >= s0 else
+                   f"{c.name}: stress {s0:.0f} MPa over the {allow:g} MPa allowed for steel {code}; steel {code} → {nxt['code']} "
+                   f"(allowed {a1:g} MPa), the strongest steel of the same use - still short of the stress: check again")
+            out.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"], "lever": "grade",
+                        "line_key": ln["key"], "before": {"steel": code, "stress_mpa": s0, "allow_mpa": allow,
+                                                          "deflection_mm": float(run["max_deflection_mm"])},
+                        "after": {"steel": nxt["code"], "allow_mpa": a1},
+                        "support": {k: v for k, v in cur.items() if k not in ("rev", "history")},
+                        "why": why + ". A stronger steel does not bend less: stress only.",
+                        "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": allow}})
+            return out, stopped                       # one insert per step
+    return out, stopped
 
 
 
@@ -391,16 +472,23 @@ def apply(part_id: int, note: str = "") -> dict:
                               "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
                                         "after": x["after"], "why": x["why"]}]}]
     ti["mould_support"] = x["support"] | {"rev": new_rev, "history": hist}
-    what = {"b_plate": "B plate made thicker", "base": "next bigger mould base"}.get(x.get("lever"), "support pillars")
+    what = {"b_plate": "B plate made thicker", "base": "next bigger mould base",
+            "grade": f"stronger steel {x.get('after', {}).get('steel', '')}"}.get(x.get("lever"), "support pillars")
+    if x.get("lever") == "grade":
+        # the steel you would pick on the Tool BOM page for this insert line (tool cost → line grade)
+        bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
+        bom[x["line_key"]] = dict(bom.get(x["line_key"]) or {}) | {"grade": x["after"]["steel"]}
+        ti["bom"] = bom
     if x.get("lever") == "base":
         # the mould base you would pick on the Tool BOM page (tool cost → __base__): the next size, priced from Mould bases
         bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
         bom["__base__"] = dict(bom.get("__base__") or {}) | {"base": x["support"]["base"]}
         ti["bom"] = bom
     register.update_part(part_id, {"tool_inputs": ti}, refresh=False)
-    cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the B plate ({what})")
+    part_ = "an insert" if x.get("lever") == "grade" else "the B plate"
+    cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of {part_} ({what})")
     try:
-        register.compute_piece(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the B plate")
+        register.compute_piece(part_id, f"tool design Rev{new_rev:02d}: FEA correction of {part_}")
     except Exception:  # noqa: BLE001 - the part cost follows on its own when it cannot be made now
         pass
     return {"part_id": part_id, "design_rev": new_rev, "dies": [x], "tool_cost_version": cost.get("version"),

@@ -454,7 +454,9 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
         "cool_circuits": float(len(cooling)) if part_type != "eps" else 2.0,
         "circuit_len_mm": max((c["len_mm"] for c in cooling), default=0.0)}
     systems = mould_systems.compute(part_type, facts, part.get("material") or "", part.get("mould_typed") or {})
-    cav_line, core_line = _line(lines, "Cavity insert"), _line(lines, "Core insert")
+    # stage 78c R3: a die-casting die names its inserts "Cover die insert" / "Ejector die insert" in the BOM - before, the
+    # design found no line, so its inserts carried no steel (and the FEA could not take the steel's allowed stress)
+    cav_line, core_line = _line(lines, "Cavity insert", "Cover die insert"), _line(lines, "Core insert", "Ejector die insert")
     cm, ch = _mat(rules, cav_line, "")
     km, kh = _mat(rules, core_line, cm)
     finish = rules.text("finish_cavity", "")

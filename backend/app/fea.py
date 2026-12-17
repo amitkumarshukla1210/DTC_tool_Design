@@ -99,6 +99,48 @@ _EXIT_WORDS = {3221225477: "access violation", 3221225495: "not enough memory", 
 
 # ---------- master data ----------
 
+# Stage 78c R3 (owner's decision "Limit per steel grade", 17 Dec 2026): the allowed von Mises stress of each steel in
+# Tool materials (column allow_stress_mpa), about yield / 3 in the delivered (hardened / pre-hardened) state - the same safety
+# as the old single rule fea_allow_stress_mpa 300 MPa for P20. EXAMPLE values: replace with your steel supplier's data.
+# Blank (0) = not set: the part is checked against Design rules fea_allow_stress_mpa as before.
+STEEL_ALLOW = {
+    "P20 (1.2311)": 300, "1.2311 + S (P20 free-machining)": 300, "PX-5 (Daido pre-hardened)": 300, "2738 (1.2738)": 320,
+    "718H (P20+Ni)": 320, "NAK80": 330, "1.2316 ESR (stainless)": 280, "1.2085 (stainless pre-hardened)": 270,
+    "SS 420 (1.2083) plates": 270, "S136 / 1.2083 ESR": 500, "1.2767 (45NiCrMo16)": 530, "440C (1.4125) stainless wear parts": 600,
+    "SS 304 (non-magnetic parts)": 70, "H13 (1.2344)": 450, "1.2343 ESR": 450, "H11 (1.2343)": 450, "1.2344 ESR (H13 premium)": 470,
+    "1.2714 (55NiCrMoV7) die block": 370, "D2 (1.2379)": 650, "1.2379 ESR (D2 premium)": 650, "SKD11 (JIS)": 650,
+    "D3 (1.2080)": 650, "O1 (1.2510)": 600, "A2 (1.2363)": 620, "DC53 (Daido)": 680, "M2 (1.3343) HSS": 800,
+    "SKH51 (JIS, = M2 HSS)": 800, "ASP 23 (powder HSS)": 800, "Vanadis 4E (powder)": 750, "HAP40 (Hitachi powder HSS)": 850,
+    "SK3 (JIS carbon tool steel)": 580, "EN31 (100Cr6) punches / guides": 650, "C45 / S50C": 120, "EN8 (080M40)": 130,
+    "Mould base steel (4140 / 1.7225)": 220, "EN24 (34CrNiMo6) plates": 220, "EN19 (42CrMo4) plates": 220,
+    "EN36 (case hardening) guides / pins": 200, "EN353 (case hardening) pins": 200, "Aluminium 7075-T6": 170,
+    "Aluminium 6061-T6": 90, "BeCu": 330, "Beryllium copper C17200": 330, "Beryllium copper C17510": 200,
+    "Ampcoloy 940 (CuNiSiCr)": 220}
+
+
+def seed_steels() -> int:
+    """Fill allow_stress_mpa of the delivered Tool materials rows where it is blank (a value you set is never changed)."""
+    d = mould_db.tables()
+    n = 0
+    for r in d["tool_materials"]:
+        if not r.get("allow_stress_mpa") and r["code"] in STEEL_ALLOW:
+            r["allow_stress_mpa"] = STEEL_ALLOW[r["code"]]
+            n += 1
+    if n:
+        mould_db.write(d)
+    return n
+
+
+def steel_limit(material: str, R: dict) -> tuple[float, str]:
+    """(allowed stress MPa, where from) for a tool part of this steel: its Tool materials allow_stress_mpa, else the
+    Design rules fea_allow_stress_mpa."""
+    row = next((r for r in mould_db.tables()["tool_materials"] if r["code"] == (material or "")), None)
+    v = float((row or {}).get("allow_stress_mpa") or 0)
+    if v > 0:
+        return v, f"steel {material} (Tool materials allow_stress_mpa)"
+    return float(R["fea_allow_stress_mpa"]), ("Design rules fea_allow_stress_mpa" + (f" (no allowed stress for {material})"
+                                                                                     if material else ""))
+
 def seed() -> int:
     """Add the FEA Design rules rows that are missing (existing rows are never changed)."""
     d = mould_db.tables()
@@ -660,7 +702,9 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     return {"max_deflection_mm": round(defl, 5), "total_movement_mm": round(total, 5),
             "deflection_is": BENDING_ONLY if held and loads else "largest movement", "max_von_mises_mpa": round(vm, 2),
             "limit_deflection_mm": R["fea_max_deflection_mm"],
-            "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
+            "limit_stress_mpa": R["fea_allow_stress_mpa"], "steel": R.get("_steel") or "",
+            "limit_stress_from": R.get("_limit_from") or "Design rules fea_allow_stress_mpa",
+            "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
             "force_n": round(force_n + face_n, 1), "outline_force_n": round(force_n, 1), "face_force_n": round(face_n, 1),
             "face_pressure_mpa": round(p_face, 3), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
             "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
@@ -908,6 +952,8 @@ def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
     out = {k: v for k, v in base.items() if k not in ("_raw", "png", "seconds")}
     if base.get("total_movement_mm") is not None:
         out["total_movement_mm"] = round(base["total_movement_mm"] * f, 5)
+    out |= {"limit_stress_mpa": R["fea_allow_stress_mpa"], "steel": R.get("_steel") or "",
+            "limit_stress_from": R.get("_limit_from") or "Design rules fea_allow_stress_mpa"}
     out |= {"max_deflection_mm": round(d, 5), "max_von_mises_mpa": round(s, 2), "ok_deflection": ok_d, "ok_stress": ok_s,
             "ok": ok_d and ok_s, "force_n": round(force_n, 1), "pressure_mpa": round(p * f, 3), "seconds": 0.0,
             "outline_force_n": round(float(base.get("outline_force_n") or base["force_n"]) * f, 1),
@@ -1009,6 +1055,8 @@ def run(part_id: int, progress=None) -> dict:
                 if des.get("support_bands") and c.name.lower().startswith("bottom shoe"):
                     strip = tuple(tuple(float(v) for v in b) for b in des["support_bands"])     # stage 78a: on its parallels
             title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
+            lim_s, lim_from = steel_limit(getattr(c, "material", "") or "", R)
+            Rc = dict(R, fea_allow_stress_mpa=lim_s, _steel=getattr(c, "material", "") or "", _limit_from=lim_from)
             shape = note = key = err = None
             try:
                 shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2)
@@ -1016,7 +1064,7 @@ def run(part_id: int, progress=None) -> dict:
                 key = _same_key(c, shape, patch, strip, R) + (round(f_ / o, 4) if o else 0.0,)   # the same split only
             except FeaError as exc:
                 err = exc
-            jobs.append((des, c, force, source, strip, patch, R, title, shape, note, key, err))
+            jobs.append((des, c, force, source, strip, patch, Rc, title, shape, note, key, err))
     todo = len(jobs)
     # stage 77o: every different part is meshed and solved in its own worker, up to side_by_side() at a time; the results are
     # stored in page order as they come (the same part in another die is reused and scaled, as before)
@@ -1129,8 +1177,10 @@ def summary(part_id: int) -> dict:
             parts.append({"item": c.no, "name": c.name, "run": run, "out_of_date": old})
             if run and not old and not run.get("failed") and not run.get("ok") and (
                     (c.name.lower().startswith("bottom shoe") and pt == "sheet_metal")
-                    or (c.name.lower().startswith("b plate") and pt in ("plastic", "die_casting") and des.get("ejector_box"))):
-                fix = True                                       # stage 78a (bottom shoe) / 78c (B plate): a correction is offered
+                    or (c.name.lower().startswith("b plate") and pt in ("plastic", "die_casting") and des.get("ejector_box"))
+                    or (c.name.lower().split(" (")[0] in ("cavity insert", "core insert") and pt in ("plastic", "die_casting")
+                        and not run.get("ok_stress", True))):
+                fix = True           # stage 78a (bottom shoe) / 78c (B plate; R3: an insert over its steel's stress - stronger steel)
         tools.append({"key": des["key"], "name": des["name"], "parts": parts, "design_rev": int(des.get("design_rev") or 0),
                       "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
     from . import die_support, mould_support

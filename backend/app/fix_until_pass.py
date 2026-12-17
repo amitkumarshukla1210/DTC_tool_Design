@@ -11,8 +11,9 @@
        the tool cost above the ceiling (the last revision is kept; FEA is not run on it; approve again with a higher ceiling,
        or go back); fix_max_steps corrections in one approval.
 Each step is its own tool design revision (the Revisions tab shows them); every result is in History "fea_fix_until_pass".
-Steel grade: a better grade raises the allowed stress only; it does not reduce bending (all steels have about the same
-stiffness), and the FEA limits are one rule per tool type today - so no grade step is made."""
+Steel grade (owner's decision "Limit per steel grade"): every FEA part is checked against the allowed stress of its own steel
+(Tool materials allow_stress_mpa); a mould insert still over it gets the next stronger steel of the same use (cheapest that
+holds the stress). A better grade raises the allowed stress only; it does not reduce bending (all steels are about equally stiff)."""
 
 from __future__ import annotations
 

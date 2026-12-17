@@ -2356,24 +2356,24 @@ async function feaLoad(again) {
     ? `<p class="status error" data-fea-stopped>The last strength check stopped${lj.source && lj.source !== "job" ? ` (${esc(lj.source)})` : ""}: ${esc(lj.error || "no reason given")}</p>`
     : `<p class="status">Strength check running: ${esc(lj.pct)} %${lj.text ? ` · ${esc(lj.text)}` : ""}. The table fills in when it is done.</p>`;
   box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
-    <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load = clamp / press force of the tool cost on the part's outline; limits, steel data,
+    <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load: press tools - the press force on the part's outline; moulds - the melt load (Simulation 2 clamp × <code>fea_melt_load_factor</code>) on the outline and the rest of the machine force over the B plate's parting face; limits, steel data,
       mesh size and the parts checked are in Mould &amp; die database → Design rules (<code>fea_*</code>)${r.tools.some((t) => t.is_example) ? ' <span class="badge example">EXAMPLE</span>' : ""}.</p>
     ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun">Run strength check (rev ${esc(r.rev)}) · tool design Rev${String(r.design_rev || 0).padStart(2, "0")}</button></p><div id="feJob"></div>`
       : `<p><span class="badge missing">Not available</span> <span class="note">${esc(pr.message)}</span></p>`}
-    ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa</p>
+    ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ the allowed stress of each part's steel (Tool materials; ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa when its steel has none)</p>
       <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Picture</th></tr></thead><tbody>
       ${t.parts.map((p) => { const x = p.run; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
         ${x && x.failed ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support || "")}</td>
           <td colspan="2"><span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span></td>
           <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td><td></td>`
         : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}${x.mesh_note ? `<br/><span class="note">${esc(x.mesh_note)}</span>` : ""}</td>
-          <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the moulding face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}</td>
+          <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the moulding face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}${x.limit_stress_mpa ? `<br/><span class="note" data-fea-steel>limit ${fmt(x.limit_stress_mpa, 0)} MPa${x.steel ? ` · steel ${esc(x.steel)}` : ""}</span>` : ""}</td>
           <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design Rev${String(x.design_rev || 0).padStart(2, "0")}: run the check again</span>` : ""}<br/><span class="note">tool design Rev${String(x.design_rev || 0).padStart(2, "0")} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
           : `<td colspan="6"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}
       </tbody></table></div>`).join("")}
     ${r.fix_offered ? `<div class="card" id="feFix" data-fea-fix><b>Strength check failed - choose the next step</b>
-      <p class="note">A ${r.tools.some((t) => t.parts.some((p) => /^B plate/.test(p.name) && p.run && !p.run.ok)) ? "B plate" : "bottom shoe"} is over a limit on tool design Rev${String(r.design_rev || 0).padStart(2, "0")}. The limits stay as they are: the tool design is corrected.</p>
+      <p class="note">A ${r.tools.some((t) => t.parts.some((p) => /^B plate/.test(p.name) && p.run && !p.run.ok)) ? "B plate" : r.tools.some((t) => t.parts.some((p) => /insert/i.test(p.name) && p.run && !p.run.ok)) ? "mould insert" : "bottom shoe"} is over a limit on tool design Rev${String(r.design_rev || 0).padStart(2, "0")}. The limits stay as they are: the tool design is corrected.</p>
       <p><button type="button" class="btn btn-primary small" id="feFupShow" data-fea-fix-until-pass>Fix until pass…</button>
         <button type="button" class="btn btn-outline small" id="feFixShow">One correction only → Rev${String((r.design_rev || 0) + 1).padStart(2, "0")}</button></p>
       <div id="feFupOut"></div><div id="feFixOut"></div></div>` : ""}
@@ -2415,9 +2415,12 @@ async function feaFixShow(pid) {
     <div class="table-wrap"><table class="cost-table"><thead><tr><th>Apply</th><th>Die</th><th>Now</th><th>Correction</th><th>Why</th></tr></thead><tbody>
     ${r.dies.map((x) => `<tr><td><input type="checkbox" class="feFixDie" value="${esc(x.key)}" checked aria-label="Apply to ${esc(x.name)}" /></td>
       <td>${esc(x.name)}</td>
-      <td>${mould ? "B plate" : `bottom shoe ${fmt(x.before.shoe_mm, 0)} mm`} on ${esc(x.before.support || "")}, span ${fmt(x.before.span_mm, 0)} mm<br/>
-        deflection <b>${fmt(x.before.deflection_mm, 3)}</b> mm (≤ ${fmt(x.limits.deflection_mm, 3)}), stress <b>${fmt(x.before.stress_mpa, 0)}</b> MPa (≤ ${fmt(x.limits.stress_mpa, 0)})</td>
-      <td>${mould && x.lever === "b_plate" ? `<b>B plate ${fmt(x.before.b_plate_mm, 0)} → ${fmt(x.after.b_plate_mm, 0)} mm</b> (made thicker downwards; the ${esc(x.after.pillars)} pillars stay)`
+      <td>${x.lever === "grade" ? `${esc(x.name)} item ${esc(x.item)}: steel ${esc(x.before.steel)}<br/>
+        stress <b>${fmt(x.before.stress_mpa, 0)}</b> MPa (≤ ${fmt(x.before.allow_mpa, 0)} for this steel), deflection ${fmt(x.before.deflection_mm, 3)} mm</td>`
+        : `${mould ? "B plate" : `bottom shoe ${fmt(x.before.shoe_mm, 0)} mm`} on ${esc(x.before.support || "")}, span ${fmt(x.before.span_mm, 0)} mm<br/>
+        deflection <b>${fmt(x.before.deflection_mm, 3)}</b> mm (≤ ${fmt(x.limits.deflection_mm, 3)}), stress <b>${fmt(x.before.stress_mpa, 0)}</b> MPa (≤ ${fmt(x.limits.stress_mpa, 0)})</td>`}
+      <td>${x.lever === "grade" ? `<b>Stronger steel ${esc(x.before.steel)} → ${esc(x.after.steel)}</b> (allowed ${fmt(x.after.allow_mpa, 0)} MPa); the Tool BOM line takes this steel`
+        : mould && x.lever === "b_plate" ? `<b>B plate ${fmt(x.before.b_plate_mm, 0)} → ${fmt(x.after.b_plate_mm, 0)} mm</b> (made thicker downwards; the ${esc(x.after.pillars)} pillars stay)`
         : mould && x.lever === "base" ? `<b>Next bigger mould base ${esc(x.after.base)}</b>, its own B plate ${fmt(x.after.b_plate_mm, 0)} mm (the pillars stay)`
         : mould ? `<b>${esc(x.after.pillars)} support pillars</b> Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s) under the B plate, through the ejector plates, span ${fmt(x.after.span_mm, 0)} mm`
         : `<b>${esc(x.after.parallels)} parallels</b> ${fmt(x.after.parallel_mm[0], 0)} × ${fmt(x.after.parallel_mm[1], 0)} mm, span ${fmt(x.after.span_mm, 0)} mm<br/>
