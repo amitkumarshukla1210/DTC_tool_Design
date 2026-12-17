@@ -205,7 +205,7 @@ function runJob() {} function toolReviewLoad() {} function feaFixShow() {}
     out = json.loads(r.stdout.strip().splitlines()[-1])
     fail, done = _text(out["fail"]), _text(out["after"])
     assert "Run strength check (rev 00) · tool design Rev00" in fail
-    assert "Strength check failed - choose the next step" in fail and "Correct the tool design → Rev01" in fail
+    assert "Strength check failed - choose the next step" in fail and "One correction only → Rev01" in fail and "Fix until pass" in fail
     assert "limits stay as they are" in fail
     assert "tool design Rev01" in done and "OUT OF DATE" in done and "checked on tool design Rev00: run the check again" in done
     assert "choose the next step" not in done

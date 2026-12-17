@@ -2387,7 +2387,7 @@ async function feaLoad(again) {
       </tbody></table></div></details>` : ""}`;
   $("feFixShow")?.addEventListener("click", () => feaFixShow(pid));
   $("feFupShow")?.addEventListener("click", () => feaFixUntilPass(pid));
-  feaFixUntilPassLast(pid);
+  if (typeof feaFixUntilPassLast === "function") feaFixUntilPassLast(pid);     // stage 78c R3: the last Fix until pass
   if (lj && lj.status !== "failed") setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
   $("feRun")?.addEventListener("click", () => {
     $("feRun").disabled = true;
