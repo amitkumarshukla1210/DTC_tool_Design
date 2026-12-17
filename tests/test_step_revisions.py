@@ -115,7 +115,7 @@ def test_fea_fail_blocks_bom_cost_output_then_risk_then_fix_reruns_by_itself_and
 
     # Fix: recorded, says where; still blocked (nothing is made)
     f = client.post(f"/api/parts/{pid}/steps/fea/fix", json={"note": "pillars"})
-    assert f.status_code == 200 and f.json()["tab"] == "fea" and "FEA page offers the correction" in f.json()["how"]
+    assert f.status_code == 200 and f.json()["tab"] == "fea" and "Fix until pass" in f.json()["how"]
     assert client.get(f"/api/parts/{pid}/tool-bom").status_code == 409
     assert any(h["action"] == "fix_chosen" for h in register.part_detail(pid)["history"])
 
