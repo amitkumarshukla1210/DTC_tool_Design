@@ -52,7 +52,10 @@ NUM = (("fea_e_mpa", 210000.0, "MPa", "FEA: Young's modulus of the tool steel"),
        ("fea_max_elements", 250000.0, "elements", "FEA: largest mesh the solver may get (memory of the PC: about 1 GB per 130,000 "
         "second-order elements with the iterative solver); a bigger mesh stops with a message instead of filling the memory"),
        ("fea_mesh_per_circle", 12.0, "elements", "FEA: elements around a full circle of a curved face (holes, core pins): a slender "
-        "core pin gets several elements across instead of one, which made it bend sideways (0 = element size fea_mesh_mm only)"))
+        "core pin gets several elements across instead of one, which made it bend sideways (0 = element size fea_mesh_mm only)"),
+       ("fea_melt_load_factor", 1.2, "-", "FEA (moulds): safety factor on the melt load inside the part outline - the clamp force the "
+        "flow simulation needs (Simulation 2, else the tool cost clamp) x this factor; the rest of the machine force is spread over "
+        "the whole parting face of the B plate (stage 78c, owner's decision 'Real split')"))
 PARTS = {"sheet_metal": "Die plate, Bottom shoe", "forging": "Finisher top die, Finisher bottom die"}
 DEFAULT_PARTS = "Cavity insert, Core insert, B plate (core side)"
 SPANNING = ("b plate", "bottom shoe")
@@ -437,7 +440,7 @@ def _picture_now(nodes, disp, top, title) -> bytes:
     return buf.getvalue()
 
 
-def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R: dict, title: str = "") -> dict:
+def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R: dict, title: str = "", face_n: float = 0.0) -> dict:
     """FEA of one part (see _check_part). A mesh CalculiX refuses (a distorted element: "nonpositive jacobian", e.g. next to a
     cooling hole close to a face) is made again with the next Gmsh attempt (other method / finer), so no result is estimated."""
     start, last = 0, None
@@ -445,7 +448,7 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
     while start < len(ATTEMPTS):
         used = []
         try:
-            out = _check_part(shape, size, force_n, patch, strip, R, title, start, used)
+            out = _check_part(shape, size, force_n, patch, strip, R, title, start, used, face_n)
             if stops:          # stage 77l: say that a finer mesh stopped the solver and the result is on a coarser one
                 n0, why = stops[0]
                 first = (f"CalculiX stopped on the finer mesh ({n0:,} elements, {why})" if why != TooSlow.why else
@@ -540,13 +543,15 @@ def _solver_stop_text(returncode: int, lines: list, elements: int) -> str:
 
 
 def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R: dict, title: str = "", start: int = 0,
-                used: list | None = None) -> dict:
+                used: list | None = None, face_n: float = 0.0) -> dict:
     """FEA of one part. size = (L, W, H); patch = (l, w) of the part's outline, centred; strip = support strip width along the two
     long edges of the bottom face (a plate that spans), None = the part sits on its flat back face.
 
     Support: a spanning plate rests on its bottom face strips; any other part on whichever of its two end faces (bottom / top) is the
     larger flat face - its back; the moulding or forming side is the other one. Load: a pressure on the outside faces of the
-    loaded side inside the outline, scaled so that its total force along z is the clamp / press force (cavity pressure)."""
+    loaded side inside the outline, scaled so that its total force along z is the clamp / press force (cavity pressure).
+    face_n (stage 78c, 'Real split'): a second force spread evenly over every outside face of the loaded side (the whole parting
+    face of a B plate): the part of the machine force the melt does not take, which the mould halves take where they touch."""
     av = available()
     if not av["available"]:
         raise FeaError(av["message"])
@@ -607,6 +612,17 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         share = p * f[2] * abs(f[3][2]) / 3 * toward
         for m in f[6]:
             loads[m] = loads.get(m, 0.0) + share
+    p_face = 0.0
+    if face_n > 0:
+        cand = [f for f in faces if f[3][2] * toward < -0.3 and not abs(f[4][2] - zs) < tol]
+        whole = _visible(cand, nodes, toward, mesh_mm / 2)
+        proj_w = sum(f[2] * abs(f[3][2]) for f in whole)
+        if proj_w > 0:
+            p_face = face_n / proj_w
+            for f in whole:
+                share = p_face * f[2] * abs(f[3][2]) / 3 * toward
+                for m in f[6]:
+                    loads[m] = loads.get(m, 0.0) + share
     pins = sorted(sup, key=lambda i: (nodes[i][0], nodes[i][1]))
     pins = (pins[0], pins[-1])
     with tempfile.TemporaryDirectory() as tmp:
@@ -642,7 +658,8 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
             "deflection_is": BENDING_ONLY if held and loads else "largest movement", "max_von_mises_mpa": round(vm, 2),
             "limit_deflection_mm": R["fea_max_deflection_mm"],
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
-            "force_n": round(force_n, 1), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
+            "force_n": round(force_n + face_n, 1), "outline_force_n": round(force_n, 1), "face_force_n": round(face_n, 1),
+            "face_pressure_mpa": round(p_face, 3), "pressure_mpa": round(p, 3), "loaded_area_mm": [round(pl, 1), round(pw, 1)],
             "support": (f"two spacer-block strips + {len(pillars)} support pillars (tool design correction)" if pillars
                         else _support_text(strip, back_top)), "strip_mm": None if bands else strip,
             "bands": [list(b) for b in bands] if bands else None, "nodes": len(nodes), "elements": len(elems), "mesh_mm": mesh_mm, "mesh_note": ((f"Mesh made coarser by itself to {mesh_mm:.1f} mm (fea_mesh_mm {R['fea_mesh_mm']:g} mm) to stay within "
@@ -699,6 +716,41 @@ def _force_n(tr: dict, des: dict, basis: dict | None = None) -> tuple[float, str
     return t * 9806.65 / cav, f"clamp force {t:.1f} t ÷ {cav} cavit{'y' if cav == 1 else 'ies'} (tool cost)"
 
 
+def _split(tr: dict, des: dict, basis: dict | None, R: dict, force: float, source: str) -> tuple[float | None, str]:
+    """Stage 78c (owner's decision 'Real split'): the force inside the part outline of a mould (N per cavity) and the load text.
+    Root cause (sample diecast_low): the full 250 t machine force pressed only on the 120 x 80 mm outline (about 252 MPa), so a
+    thicker B plate squeezed more and the fix could never pass. In a real mould the melt pushes only inside the outline - the
+    clamp force the flow simulation needs; the rest of the machine force goes through the touching parting faces.
+    Outline: the Simulation 2 clamp force (else the tool cost clamp force) x fea_melt_load_factor / cavities, at most the
+    machine force. None = no split (dies, forging, or no machine: the whole force on the outline as before)."""
+    m = (basis or {}).get("machine") or {}
+    if tr.get("dies") or tr.get("part_type") == "forging" or not float(m.get("tonnage_t") or 0) > 0:
+        return None, source
+    cav = max(1, int(tr.get("cavities") or 1))
+    ct = (basis or {}).get("clamp_t")
+    where = "Simulation 2 clamp force"
+    if not ct:
+        ct, where = float((tr.get("trial") or {}).get("force_t") or 0), "tool cost clamp force"
+    k = float(R.get("fea_melt_load_factor") or 1.0)
+    if not ct or ct <= 0:
+        return None, source
+    outline = min(force, float(ct) * k * 9806.65 / cav)
+    rest = max(0.0, force - outline)
+    return outline, (f"{source}. Split: inside the part outline the melt load {float(ct):.1f} t ({where}) × {k:g} "
+                     f"(fea_melt_load_factor) ÷ {cav} = {outline / 9806.65:.1f} t; the B plate also takes the rest "
+                     f"{rest / 9806.65:.1f} t over its whole parting face")
+
+
+def _parts_of(c, force: float, R: dict) -> tuple[float, float]:
+    """(outline force, whole-face force) of one tool part: inserts only the melt load, the B plate also the rest."""
+    outline = R.get("_outline_n")
+    if outline is None:
+        return force, 0.0
+    if c.name.lower().startswith("b plate"):
+        return outline, max(0.0, force - outline)
+    return outline, 0.0
+
+
 def targets(des: dict, part_type: str) -> list:
     R = rules(part_type)
     return [c for c in des["components"] if c.kind == "made" and any(c.name.lower().startswith(x) for x in R["parts"])]
@@ -710,9 +762,10 @@ LAYERS = 8       # flat layers of the safe-side shape when the part as designed 
 def _solve_one(job) -> dict:
     """Mesh and solve one part of a run (job as built in run()); a part Gmsh cannot mesh is checked on its layered shape."""
     des, c, force, source, strip, patch, R, title, shape, note, key, err = job
+    outline, face = _parts_of(c, force, R)
     t0 = time.time()
     try:
-        res = check_part(shape, c.size, force, patch, strip, R, title)
+        res = check_part(shape, c.size, outline, patch, strip, R, title, face)
     except FeaError as exc:
         if not str(exc).startswith("Gmsh could not mesh"):
             raise
@@ -722,7 +775,7 @@ def _solve_one(job) -> dict:
             layered, lnote = _layered(shape, LAYERS)
         if layered is None:
             raise
-        res = check_part(layered, c.size, force, patch, strip, R, title)
+        res = check_part(layered, c.size, outline, patch, strip, R, title, face)
         res["mesh_note"] = (lnote + " " + (res.get("mesh_note") or "")).strip()
     if note:
         res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
@@ -854,6 +907,9 @@ def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
         out["total_movement_mm"] = round(base["total_movement_mm"] * f, 5)
     out |= {"max_deflection_mm": round(d, 5), "max_von_mises_mpa": round(s, 2), "ok_deflection": ok_d, "ok_stress": ok_s,
             "ok": ok_d and ok_s, "force_n": round(force_n, 1), "pressure_mpa": round(p * f, 3), "seconds": 0.0,
+            "outline_force_n": round(float(base.get("outline_force_n") or base["force_n"]) * f, 1),
+            "face_force_n": round(float(base.get("face_force_n") or 0) * f, 1),
+            "face_pressure_mpa": round(float(base.get("face_pressure_mpa") or 0) * f, 3),
             "same_as": src, "mesh_note": (f"Same part, outline and support as {src}: not solved again, its result is scaled to this "
                                          f"force (× {f:.3f}, a linear check). " + (base.get("mesh_note") or "")).strip()}
     out["png"] = _picture(nodes, {i: tuple(u * f for u in v) for i, v in disp.items()}, face, title or "FEA")
@@ -935,6 +991,8 @@ def run(part_id: int, progress=None) -> dict:
         force, source = _force_n(tr, des, basis)
         if force <= 0:
             raise FeaError(f"{des['name']}: the tool cost has no clamp / press force to load the parts with.")
+        outline, source = _split(tr, des, basis, R, force, source)
+        R = dict(R, _outline_n=outline)
         ref = next((c for c in des["components"] if c.kind == "ref"), None)
         patch = (ref.size[0], ref.size[1]) if ref else (1e9, 1e9)
         spacer = next((c for c in des["components"] if c.name.lower().startswith("spacer block")), None)
@@ -951,7 +1009,8 @@ def run(part_id: int, progress=None) -> dict:
             shape = note = key = err = None
             try:
                 shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2)
-                key = _same_key(c, shape, patch, strip, R)
+                o, f_ = _parts_of(c, force, R)
+                key = _same_key(c, shape, patch, strip, R) + (round(f_ / o, 4) if o else 0.0,)   # the same split only
             except FeaError as exc:
                 err = exc
             jobs.append((des, c, force, source, strip, patch, R, title, shape, note, key, err))
@@ -1060,7 +1119,8 @@ def summary(part_id: int) -> dict:
             old = bool(run) and int(run.get("design_rev") or 0) != design_rev
             if run and not old and tr is not None and run.get("load_source"):
                 try:
-                    old = _force_n(tr, des, basis)[1] != run["load_source"]
+                    f_, s_ = _force_n(tr, des, basis)
+                    old = _split(tr, des, basis, R, f_, s_)[1] != run["load_source"]
                 except Exception:  # noqa: BLE001
                     pass
             parts.append({"item": c.no, "name": c.name, "run": run, "out_of_date": old})
