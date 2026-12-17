@@ -473,6 +473,13 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     # ----- mould base plates -----
     L, W = float(b["length_mm"]), float(b["width_mm"])
     ta, tb = float(b.get("a_plate_mm") or ha), float(b.get("b_plate_mm") or hb)
+    # stage 78c R3: the FEA correction made the B plate thicker (downwards: the parting face stays, everything under it moves)
+    tb_fix = float((((part.get("tool_inputs") or {}).get("mould_support") or {}).get("b_plate_mm")) or 0)
+    if part_type in ("plastic", "die_casting") and tb_fix > tb + 1e-6:
+        notes.append(f"B plate made {tb_fix - tb:g} mm thicker than the mould base's ({tb:g} → {tb_fix:g} mm) by the FEA correction "
+                     f"(tool design Rev{int(((part.get('tool_inputs') or {}).get('mould_support') or {}).get('rev') or 0):02d}); "
+                     "shut height grows by the same.")
+        tb = tb_fix
     tc, ts = float(b.get("clamp_plates_mm") or 0), float(b.get("support_plate_mm") or 0)
     tsp, tej = float(b.get("spacer_block_mm") or 0), float(b.get("ejector_plates_mm") or 0)
     if tsp and tej and part_type in ("plastic", "die_casting"):

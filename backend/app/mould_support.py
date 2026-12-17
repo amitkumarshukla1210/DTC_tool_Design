@@ -36,10 +36,17 @@ RULES = (
     ("mould_support_d_step_mm", 10.0, "mm", "B-plate support (stage 78c): a pillar is made larger in steps of this when no row can be added"),
     ("mould_support_d_max_mm", 70.0, "mm", "B-plate support (stage 78c): largest support pillar the correction may give"),
     ("mould_fix_target", 1.0, "-", "B-plate support (stage 78c): the correction aims at this share of the FEA limits (1 = the limits)"),
+    ("mould_b_plate_step_mm", 10.0, "mm", "B-plate fix (stage 78c, Fix until pass): when no more pillars help, the B plate is made "
+                                          "thicker in steps of this"),
+    ("mould_b_plate_max_add_mm", 60.0, "mm", "B-plate fix (stage 78c, Fix until pass): most the B plate may be made thicker than the "
+                                             "mould base's own B plate; then the next bigger mould base is tried"),
 )
 BOM = {"element": "Support pillar (under the B plate)", "category": "made", "quantity_rule": "pil_count",
        "material_code": "C45 / S50C", "weight_rule": "0.7854 * pil_d_mm * pil_d_mm * pil_h_mm * density / 1e6", "operations": "",
        "notes": EX + " Stage 78c: support pillars put under the B plate by the FEA correction (0 until a correction adds them)."}
+BOM_PLATE = {"element": "B plate extra thickness", "category": "made", "quantity_rule": "min(1, bplate_extra_mm)",
+             "material_code": "C45 / S50C", "weight_rule": "base_l * base_w * bplate_extra_mm * density / 1e6", "operations": "",
+             "notes": EX + " Stage 78c: steel added to the mould base's B plate by the FEA correction (0 until a correction adds it)."}
 B_PLATE = "b plate"
 
 
@@ -60,10 +67,11 @@ def seed() -> dict:
                 added += 1
     have = {(r["part_type"], r["element"]) for r in d["bom_elements"]}
     for pt in TYPES:
-        if (pt, BOM["element"]) not in have:
-            d["bom_elements"].append({"part_type": pt, "unit_cost_rule": "0", "process_code": "", "hours_rule": "0",
-                                      "amount_rule": "0", "make": "", "std_part": "", "price_each_inr": 0, "is_example": True} | BOM)
-            added += 1
+        for row in (BOM, BOM_PLATE):
+            if (pt, row["element"]) not in have:
+                d["bom_elements"].append({"part_type": pt, "unit_cost_rule": "0", "process_code": "", "hours_rule": "0",
+                                          "amount_rule": "0", "make": "", "std_part": "", "price_each_inr": 0, "is_example": True} | row)
+                added += 1
     if added:
         mould_db.write(d)
     return {"added": added}
@@ -147,6 +155,7 @@ def current(tool_inputs: dict | None) -> dict:
     s = (tool_inputs or {}).get("mould_support") or {}
     return {"rev": int(s.get("rev") or 0), "pillars": [tuple(p) for p in s.get("pillars") or []], "d_mm": float(s.get("d_mm") or 0),
             "h_mm": float(s.get("h_mm") or 0), "span_mm": float(s.get("span_mm") or 0), "rows": int(s.get("rows") or 0),
+            "b_plate_mm": float(s.get("b_plate_mm") or 0), "base": str(s.get("base") or ""),
             "history": list(s.get("history") or [])}
 
 
@@ -159,8 +168,12 @@ def validate(v) -> dict | None:
     d = float(v.get("d_mm") or 0)
     if pts and d <= 0:
         raise SupportError("mould_support: a support pillar needs a diameter.")
+    bp = float(v.get("b_plate_mm") or 0)
+    if bp < 0:
+        raise SupportError("mould_support: the B plate thickness cannot be negative.")
     return {"rev": int(v.get("rev") or 0), "pillars": pts, "d_mm": d, "h_mm": float(v.get("h_mm") or 0),
-            "span_mm": float(v.get("span_mm") or 0), "rows": int(v.get("rows") or 0), "history": list(v.get("history") or [])[-50:]}
+            "span_mm": float(v.get("span_mm") or 0), "rows": int(v.get("rows") or 0), "b_plate_mm": bp,
+            "base": str(v.get("base") or ""), "history": list(v.get("history") or [])[-50:]}
 
 
 def b_plate_of(des: dict):
@@ -264,14 +277,21 @@ def propose(part_id: int) -> dict:
                 best = (score, rows_, dia_, pts_, span_, est)
                 break
         if best is None and cur["pillars"]:
+            # stage 78c R3 (owner 17 Dec 2026, "thicker, then bigger"): no more pillars help, so the B plate is made thicker
+            # in steps, then the next bigger mould base (thicker plates of its own) is taken
+            step = _plate_step(part_id, des, c, run, R, lim, cur)
+            if step:
+                out.append(step)
+                continue
             # stage 78c (sample plastic_large): pillars are in and the plate is still over a limit, but no more rows and no
             # larger pillar would do better - the rules allow no further correction (not "no clear place for pillars")
             stopped.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
                             "why": (f"the B plate already rests on {len(cur['pillars'])} support pillars Ø{dia0:g} "
                                     f"(deflection {d0:.3f} mm, stress {s0:.0f} MPa; limits {lim['fea_max_deflection_mm']:g} mm, "
                                     f"{lim['fea_allow_stress_mpa']:g} MPa) and no more rows or larger pillars between the "
-                                    "ejector pins would do better within the design rules: a thicker B plate or support plate, "
-                                    "a larger mould base, a design rule change or Go with risk is needed")})
+                                    "ejector pins would do better within the design rules, the B plate is at its thickest "
+                                    "(mould_b_plate_max_add_mm) and no bigger mould base has a thicker B plate: a design rule "
+                                    "change or Go with risk is needed")})
             continue
         if best is None:
             raise SupportError(f"{des['name']}: there is no clear place for support pillars between the ejector pins: "
@@ -295,6 +315,65 @@ def propose(part_id: int) -> dict:
             "kind": "mould", "stopped": stopped}
 
 
+
+def _base_rows(part_type: str) -> list:
+    return sorted((b for b in mould_db.tables()["mould_bases"] if b["part_type"] == part_type),
+                  key=lambda b: (float(b["length_mm"]) * float(b["width_mm"]), float(b.get("cost") or 0)))
+
+
+def _plate_step(part_id: int, des: dict, c, run: dict, R: dict, lim: dict, cur: dict) -> dict | None:
+    """Stage 78c R3: the next step when pillars no longer help: the B plate thicker (in mould_b_plate_step_mm steps, at most
+    mould_b_plate_max_add_mm over the base's own B plate; deflection ~ 1 / thickness^n, n learned from the earlier steps),
+    else the next bigger mould base whose own B plate is thicker than the present one. None = no step left."""
+    import math
+
+    from . import die_support, register
+    tr = register.tool_trace(part_id) or {}
+    base = tr.get("base") or {}
+    own = float(base.get("b_plate_mm") or 0)
+    H = float(c.size[2])
+    d0, s0 = float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"])
+    tgt = R["mould_fix_target"]
+    top = own + R["mould_b_plate_max_add_mm"]
+    before = {"support": run.get("support"), "span_mm": cur["span_mm"], "deflection_mm": d0, "stress_mpa": s0,
+              "pillars": len(cur["pillars"]), "b_plate_mm": H, "base": base.get("size_code") or ""}
+    keep = {"pillars": [list(p) for p in cur["pillars"]], "d_mm": cur["d_mm"], "h_mm": cur["h_mm"], "span_mm": cur["span_mm"],
+            "rows": cur["rows"]}
+    limits = {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}
+    if H + R["mould_b_plate_step_mm"] <= top + 1e-6:
+        pts = [(float(x["before"]["b_plate_mm"]), float(x["before"]["deflection_mm"]), float(x["before"]["stress_mpa"]))
+               for h in cur["history"] for x in h["dies"] if x["key"] == des["key"] and x["before"].get("b_plate_mm")
+               and x["before"].get("base", "") == (base.get("size_code") or "")]
+        nd, ns, note_n = die_support.learned(pts + [(H, d0, s0)])
+        need_d = H * (d0 / (tgt * lim["fea_max_deflection_mm"])) ** (1 / nd) if d0 > 0 else H
+        need_s = H * (s0 / (tgt * lim["fea_allow_stress_mpa"])) ** (1 / ns) if s0 > 0 else H
+        need = max(need_d, need_s, H + R["mould_b_plate_step_mm"])
+        st = R["mould_b_plate_step_mm"]
+        h1 = min(top, H + math.ceil((need - H - 1e-6) / st) * st)
+        why = (f"B plate {H:g} → {h1:g} mm (the pillars help no more): deflection {d0:.3f} mm, stress {s0:.0f} MPa at {H:g} mm; "
+               f"about {need:.1f} mm needed for {tgt:g} × the limits (deflection ~ 1/h^{nd:.2f}"
+               + (f", {note_n}" if note_n else "") + f"); at most {top:g} mm on base {base.get('size_code', '')} "
+               f"(its own {own:g} mm + mould_b_plate_max_add_mm {R['mould_b_plate_max_add_mm']:g})")
+        if h1 >= top - 1e-6 and need > top + 1e-6:
+            why += "; next: a bigger mould base if this is not enough"
+        return {"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"], "lever": "b_plate",
+                "before": before, "after": {"b_plate_mm": h1, "pillars": len(cur["pillars"]), "base": base.get("size_code") or ""},
+                "support": keep | {"b_plate_mm": h1, "base": cur.get("base") or ""}, "why": why + ".", "limits": limits}
+    # the next bigger mould base with a thicker B plate of its own (its plates, spacer blocks and weight are priced from Mould bases)
+    area = float(base.get("length_mm") or 0) * float(base.get("width_mm") or 0)
+    nxt = next((b for b in _base_rows(des.get("part_type") or "plastic")
+                if float(b["length_mm"]) * float(b["width_mm"]) > area + 1e-6 and float(b.get("b_plate_mm") or 0) > H + 1e-6), None)
+    if not nxt:
+        return None
+    return {"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"], "lever": "base",
+            "before": before, "after": {"b_plate_mm": float(nxt["b_plate_mm"]), "pillars": len(cur["pillars"]), "base": nxt["size_code"]},
+            "support": keep | {"b_plate_mm": 0.0, "base": nxt["size_code"]},
+            "why": (f"the B plate is at its thickest on base {base.get('size_code', '')} ({H:g} mm): next bigger mould base "
+                    f"{nxt.get('series', '')} {nxt['size_code']} ({nxt['length_mm']:g} × {nxt['width_mm']:g} mm, its own B plate "
+                    f"{float(nxt['b_plate_mm']):g} mm, support plate {float(nxt.get('support_plate_mm') or 0):g} mm); the pillars stay"
+                    f" (the ejector box is the same width). Deflection {d0:.3f} mm, stress {s0:.0f} MPa now."),
+            "limits": limits}
+
 def apply(part_id: int, note: str = "") -> dict:
     from . import register
     p = propose(part_id)
@@ -312,8 +391,14 @@ def apply(part_id: int, note: str = "") -> dict:
                               "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
                                         "after": x["after"], "why": x["why"]}]}]
     ti["mould_support"] = x["support"] | {"rev": new_rev, "history": hist}
+    what = {"b_plate": "B plate made thicker", "base": "next bigger mould base"}.get(x.get("lever"), "support pillars")
+    if x.get("lever") == "base":
+        # the mould base you would pick on the Tool BOM page (tool cost → __base__): the next size, priced from Mould bases
+        bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
+        bom["__base__"] = dict(bom.get("__base__") or {}) | {"base": x["support"]["base"]}
+        ti["bom"] = bom
     register.update_part(part_id, {"tool_inputs": ti}, refresh=False)
-    cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the B plate (support pillars)")
+    cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the B plate ({what})")
     try:
         register.compute_piece(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the B plate")
     except Exception:  # noqa: BLE001 - the part cost follows on its own when it cannot be made now

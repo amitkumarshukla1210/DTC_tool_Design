@@ -280,6 +280,13 @@ class _Run:
             note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c)" if sup.get("pillars")
                     else "No FEA correction of the B plate (stage 78c)")
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": note})
+        elif name == "bplate_extra_mm":
+            sup = i.mould_support or {}
+            own = float(sz["base"].get("b_plate_mm") or 0)
+            value = max(0.0, float(sup.get("b_plate_mm") or 0) - own) if own else 0.0
+            note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c): B plate {own:g} → "
+                    f"{own + value:g} mm" if value else "No FEA correction of the B plate thickness (stage 78c)")
+            t.add_input(nid, "B plate made thicker by", float(value), "mm", {"type": "register", "note": note})
         elif name == "part_box_cm3":
             t.compute(nid, "Part bounding box", "part_l * part_w * part_h / 1000", "cm³",
                       names={k: self.var(k) for k in ("part_l", "part_w", "part_h")},

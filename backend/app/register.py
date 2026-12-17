@@ -3676,6 +3676,11 @@ def _rm_rollup(bom: list[dict]) -> dict:
             "rm_is_example": any(b["child_part_id"] in example and rm.get(b["child_part_id"]) is not None for b in lines)}
 
 
+def _step_label(step: str) -> str:
+    from . import step_revs
+    return step_revs.LABEL.get(step, step)
+
+
 def dashboard(project_id: int) -> dict:
     from . import scope
     project = get_project(project_id)
@@ -3699,6 +3704,13 @@ def dashboard(project_id: int) -> dict:
                                  .where(mine(db.parts.c.is_assembly.is_(False)))
                                  ).mappings().all()
         tool_example = _tool_example_parts(conn, [r["id"] for r in tool_rows if r["tool_capex_inr"] is not None])
+        # stage 78d (owner 17 Dec 2026): parts that go ahead with an accepted risk on a failed check (open until it passes)
+        ra = db.risk_acceptances
+        risks = [dict(r) for r in conn.execute(
+            select(ra.c.part_id, db.parts.c.part_code, db.parts.c.name, ra.c.step, ra.c.step_rev, ra.c.reason, ra.c.detail,
+                   ra.c.accepted_by, ra.c.accepted_at)
+            .select_from(ra.join(db.parts, db.parts.c.id == ra.c.part_id))
+            .where(mine(ra.c.closed_at.is_(None))).order_by(ra.c.accepted_at.desc())).mappings()]
     variants = []
     for v in project["variants"]:
         bom = [b for b in variant_bom(v["id"]) if sv["visible"] is None or b["child_part_id"] in sv["visible"]]
@@ -3728,6 +3740,8 @@ def dashboard(project_id: int) -> dict:
                   "tool_note": "Tool CAPEX = Σ over the project's parts of tool cost per tool × tools over the programme "
                                "(latest stored tool cost version; moulds, dies and patterns of every tool group: plastic, die casting, foundry, sheet metal, EPS, blow)."},
         "open_corrections": corrections,
+        "open_risks": {"parts": len({r["part_id"] for r in risks}), "rows": [
+            r | {"step_label": _step_label(r["step"]), "accepted_at": str(r["accepted_at"] or "")[:16]} for r in risks]},
         "scope": {"limited": sv["limited"], "hidden_parts": sv["hidden"], "note": sv["note"]},
         "parts_rm_costed": rm_costed,
         "rm_is_example": any(v.get("rm_is_example") for v in variants),
@@ -3820,7 +3834,8 @@ def _file_stamp(path) -> tuple:
 # strength check result wrote such a line and threw the kept tool design away, even in the middle of an output pack.
 RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_cost_calculated", "piece_cost_calculated",
                        "supplier_added", "supplier_changed", "supplier_removed", "tool_review",
-                       "step_revision", "risk_accepted", "fix_chosen")          # stage 78b: records of results / choices
+                       "step_revision", "risk_accepted", "fix_chosen",
+                       "fea_fix_approved", "fea_fix_until_pass")          # stage 78b: records of results / choices
 
 
 PART_RESULT_COLUMNS = ("rm_cost_id", "rm_cost_inr", "tool_cost_id", "tool_cost_inr", "tool_capex_inr", "piece_cost_inr",

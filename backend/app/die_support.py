@@ -41,6 +41,8 @@ RULES = (
     ("shoe_step_mm", 5.0, "mm", "Bottom-shoe support (stage 78a): the shoe is made thicker in steps of this"),
     ("shoe_max_mm", 160.0, "mm", "Bottom-shoe support (stage 78a): thickest bottom shoe the correction may give"),
     ("shoe_fix_target", 1.0, "-", "Bottom-shoe support (stage 78a): the correction aims at this share of the FEA limits (1 = the limits themselves)"),
+    ("shoe_fix_max_mm", 300.0, "mm", "Bottom-shoe fix (stage 78c R3, Fix until pass): when the shoe is at shoe_max_mm and no more parallels "
+                                     "fit, it may be made thicker still, in shoe_step_mm steps, up to this"),
 )
 BOM = [
     {"element": "Parallel (support under the bottom shoe)", "category": "made", "quantity_rule": "par_count",
@@ -390,16 +392,29 @@ def propose(part_id: int) -> dict:
             # stage 78c (real part SMBPT090, stage die 2 piercing): the shoe was at shoe_max_mm and corrections Rev03-Rev05
             # changed nothing, yet were offered. Next lever: more parallels (any shorter span); if none fits, nothing is offered.
             more, span_m = place(across, block, load, R, more=True)
-            if len(more) <= len(bands) or span_m >= span1 - 1e-6:
+            if (len(more) <= len(bands) or span_m >= span1 - 1e-6) and H + R["shoe_step_mm"] <= R["shoe_fix_max_mm"] + 1e-6:
+                # stage 78c R3 (owner 17 Dec 2026, "thicker, then bigger"): no further parallel fits, so the shoe is made
+                # thicker beyond shoe_max_mm, up to shoe_fix_max_mm. A bigger die set does not help here: the catalogue
+                # shoes are thinner than this shoe and the span is set by the openings of the die, not by the die set
+                Rx = R | {"shoe_max_mm": R["shoe_fix_max_mm"]}
+                h1, how_h = thickness(H, span1, span1, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), Rx, lim, nd, ns)
+                if note_n:
+                    how_h += f" ({note_n})"
+                h1 = max(h1, min(R["shoe_fix_max_mm"], H + R["shoe_step_mm"]))
+                how_b = (f"keeps its {len(bands)} parallels (no further one fits clear of {len(block)} opening(s)); the shoe is made "
+                         f"thicker beyond shoe_max_mm {R['shoe_max_mm']:g} mm, up to shoe_fix_max_mm {R['shoe_fix_max_mm']:g} mm")
+                span0 = span1
+            elif len(more) <= len(bands) or span_m >= span1 - 1e-6:
                 stopped.append({"key": des["key"], "name": des["name"], "item": c.no,
-                                "why": f"the bottom shoe is at shoe_max_mm {R['shoe_max_mm']:g} mm and no further parallel fits "
+                                "why": f"the bottom shoe is at shoe_fix_max_mm {R['shoe_fix_max_mm']:g} mm and no further parallel fits "
                                        f"clear of its {len(block)} opening(s) (span {span1:.0f} mm): a larger die set, a design rule "
                                        "change or Go with risk is needed"})
                 continue
-            how_b = (f"{len(bands)} → {len(more)} parallels (the shoe is at shoe_max_mm {R['shoe_max_mm']:g} mm): largest span "
-                     f"{span1:.0f} → {span_m:.0f} mm")
-            h1, how_h = thickness(H, span1, span_m, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), R, lim)
-            bands, span0, span1 = more, span1, span_m
+            else:
+                how_b = (f"{len(bands)} → {len(more)} parallels (the shoe is at shoe_max_mm {R['shoe_max_mm']:g} mm): largest span "
+                         f"{span1:.0f} → {span_m:.0f} mm")
+                h1, how_h = thickness(H, span1, span_m, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), R, lim)
+                bands, span0, span1 = more, span1, span_m
         base_h = float(old.get("shoe_base_mm") or H)
         out.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
                     "before": {"shoe_mm": H, "support": run.get("support"), "span_mm": round(span0, 1),

@@ -219,7 +219,8 @@ def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeyp
     """Real part SMBPT090 (stage dies): Die 2's bottom shoe reached shoe_max_mm (120 mm) at Rev02 and was still over the limit;
     corrections Rev03, Rev04 and Rev05 were offered and applied but changed nothing (same shoe, same 2 parallels, same result).
     Root cause: propose() only made the shoe thicker. Now: at shoe_max_mm it adds parallels (any shorter span); when no further
-    parallel fits, the die is listed as stopped with the reason, and applying says so instead of storing an empty revision."""
+    parallel fits, stage 78c R3 makes the shoe thicker up to shoe_fix_max_mm; after that the die is listed as stopped with the
+    reason, and applying says so instead of storing an empty revision."""
     pid = _sheet_part("SH9")
     _, _, designs = register.tool_designs(pid)
     des = designs[0][1]
@@ -235,8 +236,8 @@ def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeyp
     b3, s3 = die_support.place(450.0, [], (40.0, 410.0), R, more=True)
     assert len(b2) == 2 and len(b3) == 3 and s3 < s2
 
-    def store(bands, span):
-        sup = {"bands": [list(b) for b in bands], "axis": axis, "shoe_mm": R["shoe_max_mm"], "shoe_base_mm": float(c.size[2]),
+    def store(bands, span, shoe=None):
+        sup = {"bands": [list(b) for b in bands], "axis": axis, "shoe_mm": shoe or R["shoe_max_mm"], "shoe_base_mm": float(c.size[2]),
                "parallel_h_mm": R["shoe_support_parallel_h_mm"], "length_mm": length, "span_mm": span, "rev": 1}
         si = dict(register.part_detail(pid, with_rm=False).get("sheet_inputs") or {})
         si["die_support"] = {"rev": 1, "dies": {des["key"]: sup}, "history": []}
@@ -252,8 +253,16 @@ def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeyp
                 "_raw": (0.01, 50.0, 1.0, {1: (0, 0, 0)}, {1: (0, 0, 0.01)}, [1])}
     monkeypatch.setattr(fea, "check_part", check)
 
-    # every parallel that fits is there: nothing is offered for this die, and applying says why
+    # every parallel that fits is there at shoe_max_mm: stage 78c R3 (owner 17 Dec 2026, "thicker, then bigger") makes the
+    # shoe thicker beyond shoe_max_mm, up to shoe_fix_max_mm (a bigger die set does not help: its shoe is thinner)
     store(full, span_f)
+    fea.run(pid)
+    p = client.get(f"/api/parts/{pid}/fea/fix").json()
+    x = next(x for x in p["dies"] if x["key"] == des["key"])
+    assert R["shoe_max_mm"] < x["after"]["shoe_mm"] <= R["shoe_fix_max_mm"] and "beyond shoe_max_mm" in x["why"]
+    assert x["after"]["parallels"] == len(full)
+    # at shoe_fix_max_mm: nothing is offered for this die, and applying says why
+    store(full, span_f, R["shoe_fix_max_mm"])
     fea.run(pid)
     p = client.get(f"/api/parts/{pid}/fea/fix").json()
     assert des["key"] not in [x["key"] for x in p["dies"]]

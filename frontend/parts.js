@@ -2374,16 +2374,20 @@ async function feaLoad(again) {
       </tbody></table></div>`).join("")}
     ${r.fix_offered ? `<div class="card" id="feFix" data-fea-fix><b>Strength check failed - choose the next step</b>
       <p class="note">A ${r.tools.some((t) => t.parts.some((p) => /^B plate/.test(p.name) && p.run && !p.run.ok)) ? "B plate" : "bottom shoe"} is over a limit on tool design Rev${String(r.design_rev || 0).padStart(2, "0")}. The limits stay as they are: the tool design is corrected.</p>
-      <p><button type="button" class="btn btn-primary small" id="feFixShow">Correct the tool design → Rev${String((r.design_rev || 0) + 1).padStart(2, "0")}</button></p>
-      <div id="feFixOut"></div></div>` : ""}
+      <p><button type="button" class="btn btn-primary small" id="feFupShow" data-fea-fix-until-pass>Fix until pass…</button>
+        <button type="button" class="btn btn-outline small" id="feFixShow">One correction only → Rev${String((r.design_rev || 0) + 1).padStart(2, "0")}</button></p>
+      <div id="feFupOut"></div><div id="feFixOut"></div></div>` : ""}
+    <div id="feFupLast"></div>
     ${(r.corrections || []).length ? `<details class="card"><summary><b>Tool design revisions</b> · ${r.corrections.length} correction(s) after the strength check</summary>
       <div class="table-wrap"><table class="cost-table"><thead><tr><th>Rev</th><th>Die</th><th>Before</th><th>After</th><th>Why</th><th>By</th></tr></thead><tbody>
       ${r.corrections.map((h) => h.dies.map((x) => `<tr><td>Rev${String(h.rev).padStart(2, "0")}</td><td>${esc(x.name)}</td>
         <td>${x.before.shoe_mm != null ? `shoe ${fmt(x.before.shoe_mm, 0)} mm, ` : ""}${esc(x.before.support || "")}: ${fmt(x.before.deflection_mm, 3)} mm, ${fmt(x.before.stress_mpa, 0)} MPa</td>
-        <td>${x.after.pillars != null ? `${esc(x.after.pillars)} support pillars Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s)` : `shoe ${fmt(x.after.shoe_mm, 0)} mm on ${esc(x.after.parallels)} parallels`}, span ${fmt(x.after.span_mm, 0)} mm</td>
+        <td>${x.after.base ? `mould base ${esc(x.after.base)}, B plate ${fmt(x.after.b_plate_mm, 0)} mm` : x.after.b_plate_mm != null ? `B plate ${fmt(x.after.b_plate_mm, 0)} mm (thicker), ${esc(x.after.pillars)} pillars` : x.after.pillars != null ? `${esc(x.after.pillars)} support pillars Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s), span ${fmt(x.after.span_mm, 0)} mm` : `shoe ${fmt(x.after.shoe_mm, 0)} mm on ${esc(x.after.parallels)} parallels, span ${fmt(x.after.span_mm, 0)} mm`}</td>
         <td class="note">${esc(x.why)}</td><td>${esc(h.by)}${h.note ? `<br/><span class="note">${esc(h.note)}</span>` : ""}</td></tr>`).join("")).join("")}
       </tbody></table></div></details>` : ""}`;
   $("feFixShow")?.addEventListener("click", () => feaFixShow(pid));
+  $("feFupShow")?.addEventListener("click", () => feaFixUntilPass(pid));
+  feaFixUntilPassLast(pid);
   if (lj && lj.status !== "failed") setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
   $("feRun")?.addEventListener("click", () => {
     $("feRun").disabled = true;
@@ -2413,7 +2417,9 @@ async function feaFixShow(pid) {
       <td>${esc(x.name)}</td>
       <td>${mould ? "B plate" : `bottom shoe ${fmt(x.before.shoe_mm, 0)} mm`} on ${esc(x.before.support || "")}, span ${fmt(x.before.span_mm, 0)} mm<br/>
         deflection <b>${fmt(x.before.deflection_mm, 3)}</b> mm (≤ ${fmt(x.limits.deflection_mm, 3)}), stress <b>${fmt(x.before.stress_mpa, 0)}</b> MPa (≤ ${fmt(x.limits.stress_mpa, 0)})</td>
-      <td>${mould ? `<b>${esc(x.after.pillars)} support pillars</b> Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s) under the B plate, through the ejector plates, span ${fmt(x.after.span_mm, 0)} mm`
+      <td>${mould && x.lever === "b_plate" ? `<b>B plate ${fmt(x.before.b_plate_mm, 0)} → ${fmt(x.after.b_plate_mm, 0)} mm</b> (made thicker downwards; the ${esc(x.after.pillars)} pillars stay)`
+        : mould && x.lever === "base" ? `<b>Next bigger mould base ${esc(x.after.base)}</b>, its own B plate ${fmt(x.after.b_plate_mm, 0)} mm (the pillars stay)`
+        : mould ? `<b>${esc(x.after.pillars)} support pillars</b> Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s) under the B plate, through the ejector plates, span ${fmt(x.after.span_mm, 0)} mm`
         : `<b>${esc(x.after.parallels)} parallels</b> ${fmt(x.after.parallel_mm[0], 0)} × ${fmt(x.after.parallel_mm[1], 0)} mm, span ${fmt(x.after.span_mm, 0)} mm<br/>
         bottom shoe <b>${fmt(x.after.shoe_mm, 0)} mm</b>${x.after.shoe_mm > x.before.shoe_mm ? ` (+${fmt(x.after.shoe_mm - x.before.shoe_mm, 0)} mm, made thicker downwards)` : ""}`}</td>
       <td class="note">${esc(x.why)}</td></tr>`).join("")}
@@ -2435,6 +2441,65 @@ async function feaFixShow(pid) {
     } catch (err) {
       $("feFixApply").disabled = false;
       $("feFixStatus").textContent = err.message;
+    }
+  });
+}
+
+// stage 78c R3 (owner 17 Dec 2026): FEA "Fix until pass" - one approval with a cost ceiling (default from Design rules,
+// fix_cost_ceiling_pct), then fix -> FEA -> fix ... in the background until Pass, no fix left, the ceiling or fix_max_steps
+const FUP_RESULT = { Pass: "status", "Cost ceiling": "edited", "No fix left": "missing", Stopped: "missing", Failed: "missing" };
+
+function feaFupSteps(l) {
+  if (!l) return "";
+  const rev = (n) => `Rev${String(n || 0).padStart(2, "0")}`;
+  return `<p><b>Fix until pass</b> · approved by ${esc(l.approval.by)} on ${esc(l.approval.at)}, ceiling +${fmt(l.approval.ceiling_pct, 0)}% of ₹${fmt(l.approval.tool_cost_inr, 0)}
+      ${l.result ? ` · <span class="badge ${FUP_RESULT[l.result] || "edited"}">${esc(l.result)}</span>` : ' · <span class="badge edited">RUNNING</span>'}</p>
+    ${l.message ? `<p class="note">${esc(l.message)}</p>` : ""}
+    ${(l.steps || []).length ? `<div class="table-wrap"><table class="cost-table" data-fup-steps><thead><tr><th>Step</th><th>Tool design</th><th>Correction</th><th>Tool cost</th><th>FEA</th></tr></thead><tbody>
+      ${l.steps.map((s) => `<tr><td>${esc(s.step)}</td><td>${rev(s.design_rev)}</td><td class="note">${esc(s.what)}</td>
+        <td class="num">₹${fmt(s.tool_cost_inr, 0)}${s.cost_change_pct != null ? `<br/><span class="note">${s.cost_change_pct >= 0 ? "+" : ""}${fmt(s.cost_change_pct, 1)}%</span>` : ""}</td>
+        <td>${esc(s.fea || "")}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+}
+
+async function feaFixUntilPassLast(pid) {
+  const box = $("feFupLast");
+  if (!box) return;
+  let r;
+  try { r = await api(`/api/parts/${pid}/fea/fix-until-pass`); } catch (_) { return; }
+  if (part?.id !== pid || !$("feFupLast") || !r.last) return;
+  const wasRunning = box.dataset.running === "1";
+  box.innerHTML = `<div class="card" data-fup-last>${feaFupSteps(r.last)}</div>`;
+  box.dataset.running = r.last.status === "running" ? "1" : "";
+  if (r.last.status === "running") setTimeout(() => { if (part?.id === pid) feaFixUntilPassLast(pid); }, 5000);
+  else if (wasRunning) feaLoad();                       // finished: the FEA table and the corrections show the new revisions
+}
+
+async function feaFixUntilPass(pid) {
+  const out = $("feFupOut");
+  if (!out) return;
+  out.innerHTML = '<p class="status">Working out the first correction…</p>';
+  let r;
+  try { r = await api(`/api/parts/${pid}/fea/fix-until-pass`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  if (part?.id !== pid || !$("feFupOut")) return;
+  const x = r.first_step;
+  out.innerHTML = `<div class="card" data-fup-approve><p><b>Fix until pass</b>: the software corrects the tool design, runs the FEA, and repeats until it
+      passes (at most ${esc(r.max_steps)} corrections). Each step is a new tool design revision with its tool cost.</p>
+    ${x ? `<p>First step: <b>${esc(x.name)}</b> - ${esc(x.why)}</p>` : `<p class="note">${(r.stopped || []).map((s) => esc(s.why)).join("; ") || "The FEA runs first on the current tool design."}</p>`}
+    <p>Tool cost now <b>₹${fmt(r.tool_cost_inr, 0)}</b>. Stop and ask me again if the fixes add more than
+      <input id="feFupPct" type="number" min="0" step="1" value="${esc(r.ceiling_pct)}" style="width:5em" aria-label="Cost ceiling in percent" /> %
+      (= ₹${fmt(r.tool_cost_inr * (1 + r.ceiling_pct / 100), 0)}).</p>
+    <label>Note (kept with your approval) <input id="feFupNote" maxlength="300" /></label>
+    <p><button type="button" class="btn btn-primary small" id="feFupGo">Approve and fix until pass</button> <span class="status" id="feFupStatus"></span></p></div>`;
+  $("feFupGo").addEventListener("click", async () => {
+    $("feFupGo").disabled = true;
+    $("feFupStatus").textContent = "Approved: working in the background…";
+    try {
+      await api(`/api/parts/${pid}/fea/fix-until-pass`, { method: "POST", body: JSON.stringify({ ceiling_pct: $("feFupPct").value, note: $("feFupNote").value }) });
+      out.innerHTML = "";
+      feaFixUntilPassLast(pid);
+    } catch (err) {
+      $("feFupGo").disabled = false;
+      $("feFupStatus").textContent = err.message;
     }
   });
 }
