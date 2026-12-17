@@ -38,7 +38,6 @@ STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)
 FLOW_CASES = ["plastic_low", "plastic_large", "insert_moulding", "diecast_low", "foundry", "eps", "blow",
               "sheet_multistage", "sheet_progressive_high", "sheet_drawn_large", "sheet_channel_large", "forging_hot_flange"]
 FEA_TYPES = ("plastic", "die_casting", "sheet_metal", "forging", "eps")     # tool types the FEA checks (EPS: steam chest mould)
-MAX_FIX = 4                                                          # FEA corrections tried before the line is a Fail
 
 
 class Flow:
@@ -250,37 +249,45 @@ def process_parameters(f, P, pt):
 
 
 def fea(f, P, pt, pid):
+    """Stage 78c R3: FEA; when a part is over a limit, 'Fix until pass' with ONE approval at the default cost ceiling
+    (fix_cost_ceiling_pct, Design rules), as the owner does on the FEA page; then the FEA result on the last revision."""
     if pt not in FEA_TYPES:
         return _v("N/A", "no FEA for this tool type")
     from backend.app import sim_jobs
-    revs = []
-    for attempt in range(MAX_FIX + 1):
-        st, j = f.post(f"{P}/fea")
-        if st == 400 and "not applicable" in _detail(j):
-            return _v("N/A", _detail(j)[:200])
-        if st != 200:
-            return _v("Fail", _detail(j))
-        j = sim_jobs.wait(j["id"], 1800) or {}
-        if j.get("status") != "done":
-            return _v("Fail", f"FEA job {j.get('status')}: {j.get('error', '')}"[:300], revisions=revs)
-        st, s = f.get(f"{P}/fea")
-        runs = [(t["name"], p["name"], p["run"]) for t in s["tools"] for p in t["parts"] if p.get("run")]
-        bad = [(tn, pn, r) for tn, pn, r in runs if r.get("failed") or not r.get("ok")]
-        worst = max((r.get("max_deflection_mm") or 0 for *_, r in runs), default=0)
-        revs.append({"design_rev": s["design_rev"], "checked": len(runs), "over": len(bad), "max_defl_mm": worst})
-        if not bad:
-            return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d}"
-                      + (f" after {attempt} correction(s)" if attempt else ""), revisions=revs)
-        if not s.get("fix_offered"):
-            names = ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad)
-            return _v("Fail", f"over the limit, no correction offered: {names}", revisions=revs)
-        st, prop = f.get(f"{P}/fea/fix")
-        keys = [d["key"] for d in prop.get("dies", [])] if st == 200 else []
-        st, done = f.post(f"{P}/fea/fix", {"dies": keys, "note": f"flow check correction {attempt + 1}"})
-        if st != 200:
-            return _v("Fail", "correction could not be applied: " + _detail(done), revisions=revs)
-    return _v("Fail", f"still over the limit after {MAX_FIX} corrections: "
-              + ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad), revisions=revs)
+    st, j = f.post(f"{P}/fea")
+    if st == 400 and "not applicable" in _detail(j):
+        return _v("N/A", _detail(j)[:200])
+    if st != 200:
+        return _v("Fail", _detail(j))
+    j = sim_jobs.wait(j["id"], 1800) or {}
+    if j.get("status") != "done":
+        return _v("Fail", f"FEA job {j.get('status')}: {j.get('error', '')}"[:300])
+
+    def state():
+        st_, s_ = f.get(f"{P}/fea")
+        runs_ = [(t["name"], p["name"], p["run"]) for t in s_["tools"] for p in t["parts"] if p.get("run") and not p.get("out_of_date")]
+        return s_, runs_, [(tn, pn, r) for tn, pn, r in runs_ if r.get("failed") or not r.get("ok")]
+    s, runs, bad = state()
+    if not bad:
+        return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d}")
+    if not s.get("fix_offered"):
+        return _v("Fail", "over the limit, no correction offered: " + ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad))
+    st, go = f.post(f"{P}/fea/fix-until-pass", {"note": "flow check: Fix until pass at the default ceiling"})
+    if st != 200:
+        return _v("Fail", "Fix until pass could not start: " + _detail(go))
+    j = sim_jobs.wait(go["job"]["id"], 7000) or {}
+    st, fup = f.get(f"{P}/fea/fix-until-pass")
+    last = (fup or {}).get("last") or {}
+    steps = [{"design_rev": x["design_rev"], "lever": x["lever"], "fea": x.get("fea"), "cost_change_pct": x.get("cost_change_pct")}
+             for x in last.get("steps") or []]
+    s, runs, bad = state()
+    cost = (f"; tool cost {steps[-1]['cost_change_pct']:+.1f}% (ceiling {last['approval']['ceiling_pct']:g}%)"
+            if steps and steps[-1].get("cost_change_pct") is not None else "")
+    if last.get("result") == "Pass" and not bad:
+        return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d} after Fix until pass "
+                          f"({len(steps)} step(s): {', '.join(x['lever'] for x in steps)}){cost}", revisions=steps)
+    return _v("Fail", f"Fix until pass: {last.get('result') or j.get('status')}: {(last.get('message') or j.get('error') or '')[:300]}{cost}",
+              revisions=steps)
 
 
 def _why(r: dict) -> str:
