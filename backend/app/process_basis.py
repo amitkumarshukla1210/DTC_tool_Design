@@ -32,21 +32,21 @@ PROVISIONAL = "Provisional - run Simulation 2 (flow simulation with the mould de
 
 
 def design_sig(part_id: int, part_type: str) -> str:
-    """Fingerprint of what Simulation 2 depends on in the tool design: the designed gates and gate size, and the design
-    revision (stage 78a corrections). Blank for other part types."""
+    """Fingerprint of what Simulation 2 depends on in the tool design: the designed gates and gate size (where the melt enters
+    each cavity, and how). Blank for other part types.
+
+    Stage 78c R3 root cause (flow check, sample plastic_large): the tool design revision number was part of it, so every FEA
+    correction (support pillars, a thicker B plate, a bigger mould base - none of them touches a cavity or a gate) made
+    Simulation 2 'out of date'; the process basis then fell back to Simulation 1 and the FEA load jumped from the machine's
+    1300 t (Simulation 2) to the 3513 t of the tool-cost clamp formula, and 'Fix until pass' chased a load 2.7 x too high.
+    A change of the gates (or of the part) still makes Simulation 2 out of date."""
     if part_type not in DESIGN_GATE_TYPES:
         return ""
     from . import register
     gd = register.design_gates(part_id)
     if not gd:
         return ""
-    try:
-        _, _, designs = register.tool_designs(part_id)
-        drev = max((int(des.get("design_rev") or 0) for _, des in designs), default=0)
-    except Exception:  # noqa: BLE001 - no design: no revision
-        drev = 0
-    data = {"points": gd.get("points"), "thk": gd.get("thk_mm"), "width": gd.get("width_mm"), "per_cavity": gd.get("per_cavity"),
-            "design_rev": drev}
+    data = {"points": gd.get("points"), "thk": gd.get("thk_mm"), "width": gd.get("width_mm"), "per_cavity": gd.get("per_cavity")}
     return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
