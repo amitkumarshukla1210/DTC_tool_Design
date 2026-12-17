@@ -602,6 +602,8 @@ output_packs = Table(
     Column("auto", Boolean, default=False),
     Column("priority", Integer, default=0),             # stage 77j: > 0 = moved to the front of the line (newest press first)
     Column("error", String(500), default=""),
+    Column("steps", JSON),                              # stage 78b: set revision = the step revisions this pack was made from
+    Column("gate", JSON),                               # stage 78b: risks accepted / checks not run when it was made (warnings)
     Column("user_id", Integer),
     Column("created_by", String(100), default=""),
     Column("created_at", DateTime, default=now),
@@ -609,6 +611,49 @@ output_packs = Table(
     Column("finished_at", DateTime),
     Index("ix_output_packs_part", "part_id"),
 )
+# Design loop in revisions (stage 78b, part A): one row per revision of a step of the part's flow (Design analysis … Output),
+# kept for ever, with the revisions of the earlier steps it was made from, what changed and why, its numbers, who and when.
+step_revisions = Table(
+    "step_revisions", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False),
+    Column("step", String(30), nullable=False),
+    Column("rev", Integer, nullable=False),
+    Column("part_rev", String(20), default=""),
+    Column("result", String(20), nullable=False),      # Pass, Watch, Fail
+    Column("sig", String(64), default=""),             # the step's own inputs: a new revision only when they (or its result) change
+    Column("made_from", JSON),                         # {earlier step: its revision}
+    Column("change", String(500), default=""),
+    Column("detail", Text, default=""),
+    Column("numbers", JSON),
+    Column("source", JSON),                            # run / cost version / pack ids
+    Column("created_by", String(100), default=""),
+    Column("created_at", DateTime, default=now),
+    Column("confirmed_at", DateTime, default=now),
+    UniqueConstraint("part_id", "step", "rev"),
+    Index("ix_step_revisions_part", "part_id"),
+)
+
+# Go with risk (stage 78b, owner's decision): a failed check accepted with a reason by a logged-in user; never deleted. Closed by
+# itself when a later revision of that check is not Fail.
+risk_acceptances = Table(
+    "risk_acceptances", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False),
+    Column("step", String(30), nullable=False),
+    Column("step_rev_id", Integer),
+    Column("step_rev", Integer),
+    Column("part_rev", String(20), default=""),
+    Column("reason", Text, default=""),
+    Column("detail", Text, default=""),
+    Column("numbers", JSON),
+    Column("accepted_by", String(100), default=""),
+    Column("accepted_at", DateTime, default=now),
+    Column("closed_at", DateTime),
+    Column("closed_note", String(300), default=""),
+    Index("ix_risk_acceptances_part", "part_id"),
+)
+
 output_pack_auto = Table(
     "output_pack_auto", meta,
     Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), primary_key=True),

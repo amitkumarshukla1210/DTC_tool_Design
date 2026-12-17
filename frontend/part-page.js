@@ -6,10 +6,11 @@ window.PartTabs = (function () {
   const SUB = {
     input: "Input data", joints: "Joints", line: "Line balancing", fixture: "Fixtures", analysis: "Design analysis", design: "Tool design", strip: "Strip layout",
     sim: "Simulation", fea: "FEA analysis", tool: "Tool / mould cost", gross: "Gross weight", bom: "Tool BOM", files: "Files",
-    costing: "Part costing", pack: "Output pack", history: "History",
+    costing: "Part costing", pack: "Output pack", revisions: "Revisions", history: "History",
   };
   const GROUPS = [["input", "Input data", ["input"]], ["tool", "Tool & mould parts", ["analysis", "design", "strip", "sim", "fea", "tool", "gross", "joints", "line", "fixture"]],
-    ["bom", "Tool BOM", ["bom"]], ["output", "Output", ["files", "costing", "pack"]], ["history", "History", ["history"]]];
+    ["bom", "Tool BOM", ["bom"]], ["output", "Output", ["files", "costing", "pack"]], ["revisions", "Revisions", ["revisions"]],
+    ["history", "History", ["history"]]];
   const TABS = Object.entries(SUB);
   const groupOf = (k) => (GROUPS.find((g) => g[2].includes(k)) || GROUPS[0]);
   const lastSub = {};
@@ -61,7 +62,7 @@ window.PartTabs = (function () {
   const has = (pane) => [...pane.children].some((c) => !c.classList.contains("pp-wait") && (c.textContent.trim() || c.querySelector("img,table,form,button")));
   function tabs() {
     const ps = panes();
-    const ok = (k) => ["input", "bom", "files", "history"].includes(k) || has(ps[k]) || (k === "fea" && ps.fea.children.length);
+    const ok = (k) => ["input", "bom", "files", "history"].includes(k) || (k === "revisions" && !part?.is_assembly) || has(ps[k]) || (k === "fea" && ps.fea.children.length);
     const shown = TABS.filter(([k]) => ok(k)).map(([k]) => k);
     if (!shown.includes(active)) active = "input";
     const g = groupOf(active);
@@ -97,6 +98,7 @@ window.PartTabs = (function () {
     }
     const fill = document.getElementById("fgFillOut");
     if (k === "sim" && fill && !fill.children.length && document.getElementById("fgFill")) document.getElementById("fgFill").click();
+    if (k === "revisions") window.RevTab?.load(part);          // stage 78b: the steps as they are now
     const sf = document.getElementById("sfBox");
     if (k === "pack" && sf && !sf.open) sf.open = true;
   }

@@ -34,7 +34,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import audit_e2e as A          # noqa: E402  (same sample cases and file checks as the audit)
 
 STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Tool design", "Simulation 2 (mould / die)",
-         "Process parameters", "FEA", "Tool BOM", "Tool cost", "Output (Tool / Mould pack)"]
+         "Process parameters", "FEA", "Tool BOM", "Tool cost", "Output (Tool / Mould pack)", "Revisions (step records)"]
 FLOW_CASES = ["plastic_low", "plastic_large", "insert_moulding", "diecast_low", "foundry", "eps", "blow",
               "sheet_multistage", "sheet_progressive_high", "sheet_drawn_large", "sheet_channel_large", "forging_hot_flange"]
 FEA_TYPES = ("plastic", "die_casting", "sheet_metal", "forging", "eps")     # tool types the FEA checks (EPS: steam chest mould)
@@ -215,6 +215,11 @@ def simulation_2(f, P, pt):
             return _v("Fail", "no shot 3D (parts + feed system) for the tool design")
         before = gross_weight(f, P, pt, store=False).get("numbers") or {}   # stage 78b: the gross weight is the output of the
         after = gross_weight(f, P, pt).get("numbers") or {}                 # shot 3D: the RM cost stored again (as the page's button)
+        s3, steps = f.get(f"{P}/steps")                  # stage 78b: the same verdict as the gate (a hard limit = Fail)
+        rec = {s["step"]: s for s in (steps or {}).get("steps") or []}.get("sim2") if s3 == 200 else None
+        if rec and rec.get("state") == "Fail":
+            return _v("Fail", "hard limit: " + ((rec.get("latest") or {}).get("detail") or "")[:300],
+                      shot_cm3=round(sh["shot_cm3"], 3))
         return _v("Watch", f"flow simulation on the mould gates runs; shot 3D {sh['shot_cm3']:.1f} cm³ = {sh['cavities']} × "
                            f"{sh['part_cm3']:.1f} + feed {sh['feed_cm3']:.2f} cm³; gross weight {before.get('gross') or 0:g} g "
                            f"(formula) → {after.get('gross') or 0:g} g (shot 3D), RM ₹{before.get('rm_inr') or 0:,.2f} → "
@@ -291,8 +296,24 @@ def _why(r: dict) -> str:
 
 
 
+def _go_with_risk(f, P, blocked: dict) -> list[str]:
+    """Stage 78b: a failed check blocks the Tool BOM, cost and output (409). The flow check then does what a user may do to
+    go on - Go with risk, with a reason - so the outputs are still checked; the blocking is reported."""
+    done = []
+    for b in blocked.get("blocked") or []:
+        st, r = f.post(f"{P}/steps/{b['step']}/risk", {"reason": "flow check: go with risk to check the outputs"})
+        done.append(f"{b['label']} Rev{b['rev']:02d} Fail → Go with risk" + ("" if st == 200 else f" refused: {_detail(r)}"))
+    return done
+
+
 def tool_bom(f, P, pt):
     st, d = f.get(f"{P}/tool-bom")
+    risk = []
+    if st == 409:                                   # stage 78b: blocked by a failed check
+        risk = _go_with_risk(f, P, d.get("blocked") or {})
+        st, d = f.get(f"{P}/tool-bom")
+        if st == 200:
+            d["_risk"] = risk
     if st != 200:
         return _v("Fail", _detail(d))
     st, tr = f.get(f"{P}/tool-cost/trace")
@@ -301,8 +322,26 @@ def tool_bom(f, P, pt):
     if abs(d["tool_total"] - tr["value"]) > 1e-6 * max(1, tr["value"]):
         return _v("Fail", f"Tool BOM {d['tool_total']:.2f} ≠ tool cost {tr['value']:.2f}")
     extra = [x["name"] for x in d["cost"] if "Parallel" in str(x.get("name")) or "extra thickness" in str(x.get("name"))]
-    return _v("Pass", f"{len(d['design'])} design parts, {len(d['cost'])} cost lines" + (f"; FEA correction lines: {', '.join(extra)}" if extra else ""),
-              lines=len(d["cost"]))
+    warn = (d.get("gate") or {}).get("warnings") or []
+    txt = (f"{len(d['design'])} design parts, {len(d['cost'])} cost lines" + (f"; FEA correction lines: {', '.join(extra)}" if extra else "")
+           + (f"; BLOCKED first: {'; '.join(risk)}" if risk else "") + (f"; warnings: {' | '.join(warn)}" if warn else ""))
+    return _v("Watch" if risk or warn else "Pass", txt[:600], lines=len(d["cost"]), blocked=len(risk), warnings=len(warn))
+
+
+def revisions(f, P, pt):
+    """Stage 78b: the Revisions tab - every step's state and revision, the risks and the set revisions."""
+    st, d = f.get(f"{P}/steps")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    s2, pdf = f.get(f"{P}/revisions.pdf")
+    if s2 != 200 or A._check_file("pdf", pdf.content):
+        return _v("Fail", "revisions PDF does not open")
+    rows = "; ".join(f"{x['label'].split(' (')[0]} {x['state']}" + (f" R{x['latest']['rev']:02d}" if x.get("latest") else "")
+                     for x in d["steps"])
+    sets = [x["rev"] for x in d["sets"]]
+    open_r = [r for r in d["risks"] if not r.get("closed_at")]
+    return _v("Watch" if open_r else "Pass", (rows + f"; sets {', '.join(sets) or 'none'}" + (f"; open risks {len(open_r)}" if open_r else ""))[:700],
+              sets=len(sets), risks=len(d["risks"]), open_risks=len(open_r))
 
 
 def tool_cost(f, P, pt):
@@ -353,7 +392,8 @@ def run_case(f: Flow, name: str, pack: bool) -> dict:
              ("Tool design", lambda: tool_design(f, P, pt)), ("Simulation 2 (mould / die)", lambda: simulation_2(f, P, pt)),
              ("Process parameters", lambda: process_parameters(f, P, pt)), ("FEA", lambda: fea(f, P, pt, pid)),
              ("Tool BOM", lambda: tool_bom(f, P, pt)), ("Tool cost", lambda: tool_cost(f, P, pt)),
-             ("Output (Tool / Mould pack)", (lambda: output_pack(f, P, pt, pid)) if pack else (lambda: _v("N/A", "skipped (--no-pack)")))]
+             ("Output (Tool / Mould pack)", (lambda: output_pack(f, P, pt, pid)) if pack else (lambda: _v("N/A", "skipped (--no-pack)"))),
+             ("Revisions (step records)", lambda: revisions(f, P, pt))]
     out = {"case": name, "part_type": pt, "part_id": pid, "steps": []}
     for label, fn in steps:
         s0 = time.time()

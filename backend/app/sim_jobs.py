@@ -55,6 +55,9 @@ def start(part_id: int, kind: str, fn, user: str = "") -> dict:
         token = auth.set_current(job["_user"]) if job.get("_user") else None
         try:
             job["run_id"] = fn(progress)
+            if kind in ("flow", "fea"):          # stage 78b: the new Simulation 2 / FEA result is a step revision at once
+                from . import step_revs
+                step_revs.record_quiet(part_id)
             job["status"], job["pct"], job["text"] = "done", 100, "Done"
         except Exception as exc:  # shown to the user on the page
             job["status"], job["error"] = "failed", str(exc) or exc.__class__.__name__

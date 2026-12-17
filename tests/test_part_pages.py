@@ -16,6 +16,9 @@ FRONT = Path(__file__).resolve().parents[1] / "frontend"
 
 def test_tool_bom_lists_cost_lines_with_source_and_typed_changes_recalculate():
     pid = bracket(project("TB1"))
+    # stage 78b: this bracket's crack check is red (Simulation 1 Fail), so the Tool BOM is blocked until Go with risk
+    assert client.get(f"/api/parts/{pid}/tool-bom").status_code == 409
+    assert client.post(f"/api/parts/{pid}/steps/sim1/risk", json={"reason": "test: check the BOM lines"}).status_code == 200
     b = client.get(f"/api/parts/{pid}/tool-bom").json()
     assert b["cost"] and not b["is_assembly"]
     key = "blank|Die plate (cutting)"

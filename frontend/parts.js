@@ -721,7 +721,7 @@ function renderPart() {
     <div data-tab="gross">${rmBlock(p)}</div>
     <div data-tab="tool">${toolBlock(p)}</div>
     <div id="famOut" data-tab="tool"></div>
-    ${p.is_assembly ? window.AssyTab?.blocks() || "" : ""}
+    ${p.is_assembly ? window.AssyTab?.blocks() || "" : window.RevTab?.block() || ""}
     <div id="pieceBox" data-tab="costing">${pieceBlock(p)}</div>
     <div id="postBox" data-tab="costing" class="card"></div>
     <div data-tab="strip">${sheetBlock(p)}</div>
@@ -729,7 +729,7 @@ function renderPart() {
     <div data-tab="input">${insertsBlock(p)}</div>
     <div data-tab="input">${mouldedIntoBlock(p)}</div>
 
-    <div class="card" id="packBox" data-tab="pack"><h3 class="block-title" style="margin-top:0">Output packs · all outputs in one ZIP</h3><div id="packOut"><p class="note">Loading…</p></div><p class="status" id="runOut"></p><div id="resultsOut"></div></div>
+    <div class="card" id="packBox" data-tab="pack"><h3 class="block-title" style="margin-top:0">Output packs · all outputs in one ZIP</h3><div id="revPackBanner"></div><div id="packOut"><p class="note">Loading…</p></div><p class="status" id="runOut"></p><div id="resultsOut"></div></div>
 
     <details class="card" id="sfBox" data-tab="pack"><summary><b>Saved files</b> · every file made for this part, kept with its revisions
       (opens at once, also after a restart; made again only when its data changed)</summary><div id="sfOut"></div></details>
@@ -766,6 +766,10 @@ function renderPart() {
   applyVersus(part);
   window.PartTabs?.layout(true);
   postLoad(p);                 // stage 71c: post processes of the part (Part costing)
+  if (!p.is_assembly) {        // stage 78b: the steps and their revisions; the red banner of a failed check on the Output tab
+    window.RevTab?.load(p);
+    window.RevTab?.bannerInto(document.getElementById("revPackBanner"), p.id);
+  }
   window.AssyTab?.load(p);     // stage 72a: joints, line and landed cost of an assembly
 }
 

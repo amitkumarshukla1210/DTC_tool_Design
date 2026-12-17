@@ -308,6 +308,7 @@ def start(part_id: int, user: dict | None, auto: bool = False, force: bool = Fal
         return _public(latest)
     if latest and not force and latest["status"] == "done" and _same_auto(latest, st, auto_h):
         return _public(latest)
+    g = _gate(part_id, pt)                  # stage 78b: a failed check without Go with risk blocks the pack (step_revs.Blocked)
     items = [dict(x, status="waiting") for x in catalogue(pt)]
     d = _detail(part_id)
     with db.engine().begin() as conn:
@@ -315,7 +316,7 @@ def start(part_id: int, user: dict | None, auto: bool = False, force: bool = Fal
             part_id=part_id, rev_no=(latest["rev_no"] + 1) if latest else 0, status="queued", progress=0.0, step="Waiting to start",
             items=items, state=st, state_hash=full, auto_hash=auto_h, design_stage=d.get("status") or "",
             changed=saved_files.what_changed(latest.get("state") if latest else None, st) if latest else "first pack",
-            auto=bool(auto), part_type=pt, user_id=(user or {}).get("id"),
+            auto=bool(auto), part_type=pt, user_id=(user or {}).get("id"), gate=g, steps=_step_revs(part_id),
             created_by=(user or {}).get("username") or (user or {}).get("name") or "local user"))
         pid = res.inserted_primary_key[0]
         if not auto:                            # your click switches auto on for this part (switch it off on the panel)
@@ -327,6 +328,24 @@ def start(part_id: int, user: dict | None, auto: bool = False, force: bool = Fal
     _ensure_threads()
     _WAKE.set()
     return _public(get_pack(part_id, pid))
+
+
+def _gate(part_id: int, pt: str) -> dict | None:
+    """Stage 78b: the gate of the step revisions (raises step_revs.Blocked); assemblies and fin dies have no such checks."""
+    if pt in ("assembly", "fin"):
+        return None
+    from . import step_revs
+    return step_revs.require(part_id)
+
+
+def _step_revs(part_id: int) -> dict:
+    """Set revision (owner's decision 5): {step: its latest revision and result} this pack is made from."""
+    from . import step_revs
+    try:
+        rows = step_revs._rows(part_id)
+    except Exception:  # noqa: BLE001
+        return {}
+    return {k: {"rev": h[-1]["rev"], "result": h[-1]["result"]} for k, h in rows.items() if h}
 
 
 def stop(part_id: int, pack_id: int) -> dict:
@@ -661,6 +680,14 @@ def _run(pack_id: int) -> None:
             _update(pack_id, status="stopped", step="Stopped by you", items=items, finished_at=datetime.utcnow())
             return
         progress(step="Making the ZIP")
+        if (p["part_type"] or "") not in ("assembly", "fin"):    # stage 78b: the checks as they are after the pack's own runs
+            try:
+                from . import step_revs
+                step_revs.refresh(part_id, user="output pack")
+                g = step_revs.gate(part_id)
+                _update(pack_id, steps=_step_revs(part_id), gate=g)
+            except Exception:  # noqa: BLE001 - the pack is still made
+                pass
         zid, zname, zsize = _zip(part_id, pack_id, items)
         _st, full, auto_h = _states(part_id)
         n_ok = sum(1 for x in items if (x.get("status") == "done" and x["kind"] != "job") or x.get("files"))
@@ -816,6 +843,14 @@ def _zip(part_id: int, pack_id: int, items: list[dict], quick: bool = False) -> 
     lines = [f"Output pack {p['rev']} of {d['part_code']} · {d['name']}", f"Made {datetime.now():%Y-%m-%d %H:%M} by {p['created_by']}",
              f"Design stage: {p['design_stage']}; changed: {p['changed']}",
              *(["FIRST ZIP: the files only; simulation and FEA are still running (the full ZIP replaces this one)."] if quick else []), ""]
+    g = p.get("gate") or {}
+    if g.get("blocked"):                    # stage 78b: a check failed while this pack was made
+        lines[3:3] = ["!!! CHECK FAILED WHILE THIS PACK WAS MADE: " + g.get("message", ""), ""]
+    if g.get("warnings"):
+        lines[3:3] = ["CHECKS AND RISKS:", *[f"   ! {w}" for w in g["warnings"]], ""]
+    if p.get("steps"):
+        lines += ["Made from the step revisions (set revision " + p["rev"] + "):",
+                  *[f"   {k}: Rev{v['rev']:02d} {v['result']}" for k, v in p["steps"].items()], ""]
     used: set = set()
     with zipfile.ZipFile(bio, "w", zipfile.ZIP_DEFLATED) as z:
         for gi, (g, glab) in enumerate(GROUPS, 1):
@@ -842,6 +877,12 @@ def _zip(part_id: int, pack_id: int, items: list[dict], quick: bool = False) -> 
                                compress_type=zipfile.ZIP_STORED if name.lower().endswith(STORED) else zipfile.ZIP_DEFLATED)
                     lines.append(f"   ✓ {f.get('label') or it['label']}: {arc.split('/', 1)[1]}")
         z.writestr(f"{root}/00 Index.txt", "\n".join(lines) + "\n")
+        if not quick and (p.get("part_type") or "") not in ("assembly", "fin"):
+            try:                                                  # stage 78b: the Revisions tab as a PDF, risks in red
+                from . import step_report
+                z.writestr(f"{root}/00 Revisions and checks.pdf", step_report.pdf(part_id, pack_rev=p["rev"])[0])
+            except Exception:  # noqa: BLE001 - the pack is still made
+                pass
     content = bio.getvalue()
     name = f"{root}.zip"
     return _store(content, name), name, len(content)
@@ -952,7 +993,11 @@ def watch_once(now: float | None = None) -> list[int]:
             continue
         if now - seen[1] >= AUTO_DELAY_S:
             owner = {"id": ps[0].get("user_id"), "username": ps[0].get("created_by")}
-            start(part_id, owner, auto=True, force=True)
+            try:
+                start(part_id, owner, auto=True, force=True)
+            except Exception:  # noqa: BLE001 - stage 78b: blocked by a failed check (Fix or Go with risk first)
+                _PENDING.pop(part_id, None)
+                continue
             started.append(part_id)
     return started
 
