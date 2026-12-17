@@ -244,7 +244,7 @@ def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeyp
         register.update_part(pid, {"sheet_inputs": si}, refresh=False)
         register.compute_tool(pid, "test: shoe at its largest")
 
-    def check(shape, size, force_n, patch, strip, Rr, title=""):          # the shoe of the first die stays over the limit
+    def check(shape, size, force_n, patch, strip, Rr, title="", face_n=0.0):          # the shoe of the first die stays over the limit
         bad = title.endswith(c.name)
         return {"max_deflection_mm": 0.0558 if bad else 0.01, "max_von_mises_mpa": 250.0 if bad else 50.0,
                 "limit_deflection_mm": 0.05, "limit_stress_mpa": 300.0, "ok_deflection": not bad, "ok_stress": True, "ok": not bad,

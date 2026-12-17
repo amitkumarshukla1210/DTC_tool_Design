@@ -35,7 +35,7 @@ def _steps(pid) -> dict:
 
 def _fake_fea(monkeypatch, state):
     """FEA results without CalculiX (seconds instead of minutes): the B plate is over the limit while state['fail']."""
-    def check(shape, size, force_n, patch, strip, R, title=""):
+    def check(shape, size, force_n, patch, strip, R, title="", face_n=0.0):
         bad = state["fail"] and "B plate" in title
         return {"max_deflection_mm": 0.15 if bad else 0.01, "max_von_mises_mpa": 385.0 if bad else 50.0,
                 "limit_deflection_mm": 0.05, "limit_stress_mpa": 300.0, "ok_deflection": not bad, "ok_stress": not bad, "ok": not bad,

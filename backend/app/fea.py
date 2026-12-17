@@ -56,6 +56,8 @@ NUM = (("fea_e_mpa", 210000.0, "MPa", "FEA: Young's modulus of the tool steel"),
        ("fea_melt_load_factor", 1.2, "-", "FEA (moulds): safety factor on the melt load inside the part outline - the clamp force the "
         "flow simulation needs (Simulation 2, else the tool cost clamp) x this factor; the rest of the machine force is spread over "
         "the whole parting face of the B plate (stage 78c, owner's decision 'Real split')"))
+# stage 78c: not needed by every check (fins, press tools): missing = no split, the whole force on the part outline as before
+OPTIONAL = ("fea_melt_load_factor",)
 PARTS = {"sheet_metal": "Die plate, Bottom shoe", "forging": "Finisher top die, Finisher bottom die"}
 DEFAULT_PARTS = "Cavity insert, Core insert, B plate (core side)"
 SPANNING = ("b plate", "bottom shoe")
@@ -117,12 +119,13 @@ def seed() -> int:
 
 def rules(part_type: str) -> dict:
     r = mould_db.design_rules(part_type)
-    missing = [k for k, *_ in NUM if k not in r or r[k].get("value") in (None, "")] + ([] if "fea_parts" in r else ["fea_parts"])
+    has = lambda k: k in r and r[k].get("value") not in (None, "")
+    missing = [k for k, *_ in NUM if k not in OPTIONAL and not has(k)] + ([] if "fea_parts" in r else ["fea_parts"])
     if missing:
         raise FeaError(f"Mould & die database → Design rules has no {', '.join(missing)} for '{part_type}'.")
-    out = {k: float(r[k]["value"]) for k, *_ in NUM}
+    out = {k: float(r[k]["value"]) if has(k) else None for k, *_ in NUM}
     out["parts"] = [x.strip().lower() for x in str(r["fea_parts"].get("text") or "").split(",") if x.strip()]
-    out["is_example"] = any(bool(r[k].get("is_example")) for k in [*(n for n, *_ in NUM), "fea_parts"])
+    out["is_example"] = any(bool(r[k].get("is_example")) for k in [*(n for n, *_ in NUM), "fea_parts"] if k in r)
     return out
 
 
@@ -448,7 +451,7 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
     while start < len(ATTEMPTS):
         used = []
         try:
-            out = _check_part(shape, size, force_n, patch, strip, R, title, start, used, face_n)
+            out = _check_part(shape, size, force_n, patch, strip, R, title, start, used, **({"face_n": face_n} if face_n else {}))
             if stops:          # stage 77l: say that a finer mesh stopped the solver and the result is on a coarser one
                 n0, why = stops[0]
                 first = (f"CalculiX stopped on the finer mesh ({n0:,} elements, {why})" if why != TooSlow.why else
@@ -731,8 +734,8 @@ def _split(tr: dict, des: dict, basis: dict | None, R: dict, force: float, sourc
     where = "Simulation 2 clamp force"
     if not ct:
         ct, where = float((tr.get("trial") or {}).get("force_t") or 0), "tool cost clamp force"
-    k = float(R.get("fea_melt_load_factor") or 1.0)
-    if not ct or ct <= 0:
+    k = float(R.get("fea_melt_load_factor") or 0)
+    if not ct or ct <= 0 or not k:
         return None, source
     outline = min(force, float(ct) * k * 9806.65 / cav)
     rest = max(0.0, force - outline)
@@ -765,7 +768,7 @@ def _solve_one(job) -> dict:
     outline, face = _parts_of(c, force, R)
     t0 = time.time()
     try:
-        res = check_part(shape, c.size, outline, patch, strip, R, title, face)
+        res = check_part(shape, c.size, outline, patch, strip, R, title, **({"face_n": face} if face else {}))
     except FeaError as exc:
         if not str(exc).startswith("Gmsh could not mesh"):
             raise
@@ -775,7 +778,7 @@ def _solve_one(job) -> dict:
             layered, lnote = _layered(shape, LAYERS)
         if layered is None:
             raise
-        res = check_part(layered, c.size, outline, patch, strip, R, title, face)
+        res = check_part(layered, c.size, outline, patch, strip, R, title, **({"face_n": face} if face else {}))
         res["mesh_note"] = (lnote + " " + (res.get("mesh_note") or "")).strip()
     if note:
         res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()

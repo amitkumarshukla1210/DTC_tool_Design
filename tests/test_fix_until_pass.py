@@ -24,7 +24,7 @@ def _fake(monkeypatch, name: str, pass_from_mm: float):
     thinner than pass_from_mm."""
     seen = []
 
-    def check(shape, size, force_n, patch, strip, R, title=""):
+    def check(shape, size, force_n, patch, strip, R, title="", face_n=0.0):
         # a plate bends ~ 1 / thickness³: exactly at the 0.05 mm limit at pass_from_mm
         h = float(size[2])
         mine = name in title
