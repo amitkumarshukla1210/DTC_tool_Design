@@ -4662,8 +4662,14 @@ def part_fix_plan(part_id: int, ids: list[str] | None = None) -> dict:
         existing = [r for (r,) in conn.execute(select(db.revisions.c.rev).where(db.revisions.c.part_id == part_id))]
     note = "; ".join(f"{i['what']} {i['where']}: {i['now']} → {i['needed']}" for i in done[:4]) + (" …" if len(done) > 4 else "")
     chosen = {i["id"] for i in items if i["fixable"]} if ids is None else set(ids)
+    # an item the software tried and could not make (with every item ticked) is on the list for CAD only, never offered
+    failed = {i["id"] for i in (cad if ids is None else _part_fix_made(part_id, None)[6]) if i["kind"] != "simulation"} \
+        - {"fillet-left"}
+    if ids is not None:
+        cad = cad + [i for i in _part_fix_made(part_id, None)[6] if i["id"] in failed and i["id"] not in {c["id"] for c in cad}]
     return {"part_id": part_id, "part_code": d["part_code"], "rev": rev["rev"], "next_rev": _next_rev(existing),
-            "items": [x | {"ticked": x["id"] in chosen} for x in part_correct.public([i for i in items if i["fixable"]])],
+            "items": [x | {"ticked": x["id"] in chosen} for x in part_correct.public([i for i in items if i["fixable"]
+                                                                                       and i["id"] not in failed])],
             "done": part_correct.public(done), "cad": part_correct.public(cad),
             "change_note": f"Part 3D corrected after Simulation 1: {note}" if done else "",
             "cost": _part_fix_cost(part_id, old.Volume(), new.Volume()), "changed": bool(done)}

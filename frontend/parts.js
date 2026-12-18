@@ -1983,6 +1983,7 @@ async function partFixLoad(ids) {
   const box = $("fixBox");
   if (!box) return;
   window.PartTabs?.toActive(box);
+  box.closest("details")?.setAttribute("open", "");          // the panel is never left inside a folded section
   box.innerHTML = '<p class="status">Reading the 3D model and making the corrected draft…</p>';
   let r, hist = [];
   try {
@@ -2002,7 +2003,7 @@ async function partFixLoad(ids) {
     ${r.changed ? `<p><b>In the draft:</b> ${r.done.map((i) => esc(i.what) + (i.note ? ` (${esc(i.note)})` : "")).join(" · ")}</p>
       <p><b>Cost impact (estimate):</b> volume ${fmt(c.volume_before_cm3, 2)} → ${fmt(c.volume_after_cm3, 2)} cm³ (${fmt(c.volume_change_pct, 2)} %)
         ${c.weight_before_g != null ? ` · weight ${fmt(c.weight_before_g, 1)} → ${fmt(c.weight_after_g, 1)} g` : ""}
-        ${c.rm_cost_before_inr != null ? ` · RM cost ₹${fmt(c.rm_cost_before_inr, 2)} → ₹${fmt(c.rm_cost_after_inr, 2)} (${c.rm_cost_change_inr >= 0 ? "+" : ""}₹${fmt(c.rm_cost_change_inr, 2)})` : ""}
+        ${c.rm_cost_before_inr != null ? ` · RM cost ₹${fmt(c.rm_cost_before_inr, 2)} → ₹${fmt(c.rm_cost_after_inr, 2)} (${c.rm_cost_change_inr >= 0 ? "+" : "−"}₹${fmt(Math.abs(c.rm_cost_change_inr), 2)})` : ""}
         <br/><span class="note">${esc(c.basis || "")}</span></p>
       <img src="/api/parts/${part.id}/part-fix.png${q}${q ? "&" : "?"}t=${Date.now()}" alt="Now (grey) and corrected draft (blue)" style="max-width:100%;border:1px solid #ddd" />
       <p class="note">Left: rev ${esc(r.rev)} · right: corrected draft (top row from above, bottom row from below).
@@ -2028,11 +2029,15 @@ async function partFixApprove() {
   try {
     const r = await api(`/api/parts/${part.id}/part-fix`, { method: "POST", body: JSON.stringify({ ids, rev: f.rev.value, change_note: f.note.value }) });
     await openPart(part.id);
-    await search();
-    status($("loopStatus") || $("status"), `Revision ${r.approval.to_rev} made from the corrected 3D (approved by ${r.approval.by}, ${r.approval.at}). `
-      + "Simulation 1 and the later steps run again by themselves: see the Revisions tab.", "ok");
+    try { await search(); } catch { /* the part page has no parts list to refresh */ }
+    // the part is drawn again: the message goes where the page has a status line (part page: none outside the forms)
+    const msg = `Revision ${r.approval.to_rev} made from the corrected 3D (approved by ${r.approval.by}, ${r.approval.at}). `
+      + "Simulation 1 and the later steps run again by themselves: see the Revisions tab.";
+    const el = $("loopStatus") || $("status") || $("fixBox");
+    if (el?.id === "fixBox") el.innerHTML = `<p class="status ok">${esc(msg)}</p>`; else if (el) status(el, msg, "ok");
   } catch (err) {
-    status($("pfStatus"), err.message, "error");
+    const el = $("pfStatus") || $("status");
+    if (el) status(el, err.message, "error");
   }
 }
 

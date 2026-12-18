@@ -342,3 +342,18 @@ def test_approval_needs_a_login_on_the_server_and_starts_the_rerun(tmp_path, mon
     r = client.post(f"/api/parts/{pid}/part-fix", json={})
     assert r.status_code == 200, r.text
     assert started == [(pid, f"new part revision {r.json()['approval']['to_rev']} (part 3D correction)")]
+
+
+def test_an_item_the_software_cannot_make_is_not_offered_only_listed_for_cad(tmp_path, monkeypatch):
+    """Seen on the cover's rev B (R4 screenshots): draft and corner fillets were ticked although making them failed."""
+    pid = _add(tmp_path, _cover(), "R4X-1", "ABS", "injection_moulding")
+
+    def no_rib(*a, **k):
+        raise pc.CorrectError("rib face moved by an earlier correction")
+    monkeypatch.setattr(pc, "fix_rib", no_rib)
+    plan = _plan(pid)
+    assert "rib" not in {i["kind"] for i in plan["items"]}
+    rib = [c for c in plan["cad"] if c["kind"] == "rib"]
+    assert rib and "could not make it" in rib[0]["why_not"]
+    part = _plan(pid, [i["id"] for i in plan["items"]])            # ticked by hand: still only on the CAD list
+    assert "rib" not in {i["kind"] for i in part["items"]} and [c for c in part["cad"] if c["kind"] == "rib"]
