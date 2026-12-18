@@ -203,6 +203,7 @@ function render() {
     tile("Parts", fmt(d.parts_total), `${d.variants.length} variant${d.variants.length === 1 ? "" : "s"}`) +
     tile("File missing", fmt(d.file_missing), "parts without a 3D file", d.file_missing > 0) +
     tile("Open corrections", fmt(d.open_corrections), "from the design loop", d.open_corrections > 0) +
+    tile("Parts with open risks", fmt(d.open_risks?.parts || 0), "failed check, Go with risk accepted", (d.open_risks?.parts || 0) > 0) +
     tile("CAPEX budget", inr(d.capex.budget_inr), "tools, moulds & machines") +
     tile("Tool & mould CAPEX" + (d.capex.tool_is_example ? " •" : ""), inr(d.capex.tool_cost_inr),
       `${d.capex.tool_parts_costed} part${d.capex.tool_parts_costed === 1 ? "" : "s"} costed` +
@@ -216,6 +217,13 @@ function render() {
   $("exampleBanner").innerHTML = examples.length
     ? window.exampleBanner(`${examples.join(" and ").replace(/^./, (c) => c.toUpperCase())} uses EXAMPLE values (marked •).`) : "";
   $("toolNote").textContent = d.capex.tool_note || "";
+  // stage 78d: every part that goes ahead with an accepted risk; the link opens its Revisions tab
+  const rk = d.open_risks?.rows || [];
+  $("openRisks").innerHTML = rk.length ? `<h3 class="block-title">Parts with open risks (${fmt(d.open_risks.parts)})</h3>
+    <div class="table-wrap"><table class="cost-table"><thead><tr><th>Part</th><th>Failed check</th><th>Result</th><th>Reason</th><th>Accepted by</th></tr></thead><tbody>
+    ${rk.map((r) => `<tr><td><a class="link" href="/part?id=${r.part_id}&tab=revisions">${esc(r.part_code)}</a><br/><span class="note">${esc(r.name)}</span></td>
+      <td>${esc(r.step_label)} Rev${String(r.step_rev || 0).padStart(2, "0")}</td><td class="note">${esc(r.detail || "")}</td>
+      <td>${esc(r.reason)}</td><td>${esc(r.accepted_by)}<br/><span class="note">${esc(r.accepted_at)}</span></td></tr>`).join("")}</tbody></table></div>` : "";
 
   $("variants").innerHTML = `<thead><tr><th>Variant</th><th>Name</th><th class="num">Annual volume</th><th class="num">BOM lines</th>
     <th class="num">Unique parts</th><th class="num">Target BOM cost</th><th class="num">RM cost (raw material only)</th><th class="num">RM vs target</th><th class="num">Parts without RM</th><th></th></tr></thead><tbody>` +

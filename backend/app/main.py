@@ -1881,6 +1881,24 @@ def parts_fea_fix_apply(part_id: int, data: dict):
     return _design_error(lambda: m.apply(part_id, list(data.get("dies") or []), str(data.get("note") or "")))
 
 
+@app.get("/api/parts/{part_id}/fea/fix-until-pass")
+def parts_fea_fix_until_pass(part_id: int):
+    """Stage 78c R3: the approval screen of FEA Fix until pass: FEA state, the first correction (before / after, why), the tool
+    cost now, the default cost ceiling and the last run of it. Nothing is changed."""
+    from . import fix_until_pass
+    return _design_error(lambda: fix_until_pass.proposal(part_id))
+
+
+@app.post("/api/parts/{part_id}/fea/fix-until-pass")
+def parts_fea_fix_until_pass_start(part_id: int, data: dict):
+    """Stage 78c R3: one approval (any logged-in user; ceiling_pct, note), then fix → FEA → fix ... in the background until Pass,
+    no fix left, the cost ceiling or fix_max_steps. Returns the job (poll /api/sim-jobs or GET this path)."""
+    from . import fix_until_pass
+    gate = data.get("ceiling_pct")
+    return _design_error(lambda: fix_until_pass.start(part_id, None if gate in (None, "") else float(gate),
+                                                      str(data.get("note") or "")))
+
+
 def _support_module(part_id: int):
     """Stage 78a: bottom shoe of a sheet-metal die; stage 78c: B plate of a plastic / die-casting mould."""
     from . import die_support, mould_support, output_pack

@@ -2280,8 +2280,11 @@ def _tool_compute(part_id: int, country: str | None = None, cavities: int | None
     return _tool_compute_live(part_id, country, cavities, capture)
 
 
-def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None) -> dict:
+def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None,
+                       patch: dict | None = None) -> dict:
     d = part_detail(part_id, with_rm=False)
+    if patch:                                        # what-if (tool_cost_if): the part's inputs with these changed, nothing stored
+        d = d | patch
     why = tool_eligibility(d)
     if why:
         raise ToolNotApplicable(why)
@@ -2300,6 +2303,8 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
         t, _, _, d, rev = _geometry_trace(part_id)
     except RegisterError:
         raise ToolNotApplicable("This part has no 3D file yet, so the mould cannot be sized. Upload a revision.") from None
+    if patch:                                        # the part is read again with its geometry: the what-if changes again
+        d = d | patch
     if "weight" not in t.nodes:
         raise ToolNotApplicable("Set the part's material (with a density in Master data → Materials) to cost its tool.")
     g = rev["geometry"]
@@ -2434,6 +2439,9 @@ def _die_compute(part_id, d, rev, t, g, cap, volume, volume_note, typed, country
         sheet = sheet_tools_result(part_id)
     except (ToolNotApplicable, ValueError) as exc:
         raise ToolNotApplicable(f"Sheet-metal tools: {exc}") from None
+    ds = (d.get("sheet_inputs") or {}).get("die_support")
+    if ds != (sheet.get("typed") or {}).get("die_support"):    # a what-if (tool_cost_if): the shoe correction asked about
+        sheet = sheet | {"typed": dict(sheet.get("typed") or {}) | {"die_support": ds}}
     try:
         layout = sheet_layout_result(part_id)        # stage 75: also for stage tools (one bending die per bend group)
     except (ToolNotApplicable, ValueError):
@@ -2916,6 +2924,12 @@ def tool_summary(d: dict) -> dict:
         else:
             out["outdated"] = f"Inputs, volume, master data or formulas changed since tool cost version {latest['version']}."
     return out
+
+
+def tool_cost_if(part_id: int, patch: dict) -> float:
+    """Stage 78c R3 (owner 18 Dec 2026, "cheapest fix first"): the tool cost (INR) of the part if its inputs were changed by
+    `patch` (e.g. {"tool_inputs": ...} or {"sheet_inputs": ...}): the same calculation as the stored tool cost, nothing stored."""
+    return float(_tool_compute_live(part_id, patch=patch)["value_inr"])
 
 
 def compute_tool(part_id: int, reason: str = "calculated") -> dict:
@@ -3676,6 +3690,11 @@ def _rm_rollup(bom: list[dict]) -> dict:
             "rm_is_example": any(b["child_part_id"] in example and rm.get(b["child_part_id"]) is not None for b in lines)}
 
 
+def _step_label(step: str) -> str:
+    from . import step_revs
+    return step_revs.LABEL.get(step, step)
+
+
 def dashboard(project_id: int) -> dict:
     from . import scope
     project = get_project(project_id)
@@ -3699,6 +3718,13 @@ def dashboard(project_id: int) -> dict:
                                  .where(mine(db.parts.c.is_assembly.is_(False)))
                                  ).mappings().all()
         tool_example = _tool_example_parts(conn, [r["id"] for r in tool_rows if r["tool_capex_inr"] is not None])
+        # stage 78d (owner 17 Dec 2026): parts that go ahead with an accepted risk on a failed check (open until it passes)
+        ra = db.risk_acceptances
+        risks = [dict(r) for r in conn.execute(
+            select(ra.c.part_id, db.parts.c.part_code, db.parts.c.name, ra.c.step, ra.c.step_rev, ra.c.reason, ra.c.detail,
+                   ra.c.accepted_by, ra.c.accepted_at)
+            .select_from(ra.join(db.parts, db.parts.c.id == ra.c.part_id))
+            .where(mine(ra.c.closed_at.is_(None))).order_by(ra.c.accepted_at.desc())).mappings()]
     variants = []
     for v in project["variants"]:
         bom = [b for b in variant_bom(v["id"]) if sv["visible"] is None or b["child_part_id"] in sv["visible"]]
@@ -3728,6 +3754,8 @@ def dashboard(project_id: int) -> dict:
                   "tool_note": "Tool CAPEX = Σ over the project's parts of tool cost per tool × tools over the programme "
                                "(latest stored tool cost version; moulds, dies and patterns of every tool group: plastic, die casting, foundry, sheet metal, EPS, blow)."},
         "open_corrections": corrections,
+        "open_risks": {"parts": len({r["part_id"] for r in risks}), "rows": [
+            r | {"step_label": _step_label(r["step"]), "accepted_at": str(r["accepted_at"] or "")[:16]} for r in risks]},
         "scope": {"limited": sv["limited"], "hidden_parts": sv["hidden"], "note": sv["note"]},
         "parts_rm_costed": rm_costed,
         "rm_is_example": any(v.get("rm_is_example") for v in variants),
@@ -3820,7 +3848,8 @@ def _file_stamp(path) -> tuple:
 # strength check result wrote such a line and threw the kept tool design away, even in the middle of an output pack.
 RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_cost_calculated", "piece_cost_calculated",
                        "supplier_added", "supplier_changed", "supplier_removed", "tool_review",
-                       "step_revision", "risk_accepted", "fix_chosen")          # stage 78b: records of results / choices
+                       "step_revision", "risk_accepted", "fix_chosen",
+                       "fea_fix_approved", "fea_fix_until_pass")          # stage 78b: records of results / choices
 
 
 PART_RESULT_COLUMNS = ("rm_cost_id", "rm_cost_inr", "tool_cost_id", "tool_cost_inr", "tool_capex_inr", "piece_cost_inr",

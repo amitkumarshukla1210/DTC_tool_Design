@@ -280,6 +280,13 @@ class _Run:
             note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c)" if sup.get("pillars")
                     else "No FEA correction of the B plate (stage 78c)")
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": note})
+        elif name == "bplate_extra_mm":
+            sup = i.mould_support or {}
+            own = float(sz["base"].get("b_plate_mm") or 0)
+            value = max(0.0, float(sup.get("b_plate_mm") or 0) - own) if own else 0.0
+            note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c): B plate {own:g} → "
+                    f"{own + value:g} mm" if value else "No FEA correction of the B plate thickness (stage 78c)")
+            t.add_input(nid, "B plate made thicker by", float(value), "mm", {"type": "register", "note": note})
         elif name == "part_box_cm3":
             t.compute(nid, "Part bounding box", "part_l * part_w * part_h / 1000", "cm³",
                       names={k: self.var(k) for k in ("part_l", "part_w", "part_h")},
@@ -401,6 +408,7 @@ class _Run:
         # plate material of the base: Mould bases → material (C45, EN8, ...), or your choice; traced with weight and steel value
         grade = ov_base.get("grade") or b.get("material") or ""
         reason = "your choice" if ov_base.get("grade") else ("Mould bases → plate material" if grade else "")
+        self.plate_steel = grade                 # stage 78c R3: the tool design draws the plates / shoes of the steel chosen here
         bmat = materials.get(grade)
         steel_node = None
         if bmat:
@@ -438,6 +446,25 @@ class _Run:
                                    b["is_example"], ref=base_ref)
             self.trace.nodes[base_inr]["money"] = True
             base_cost = self.from_inr(base_inr, f"{base_label} price")
+            cat = materials.get(b.get("material") or "")
+            if steel_node and ov_base.get("grade") and cat and cat["code"] != grade:
+                # stage 78c R3 (owner 18 Dec 2026, "cheapest fix first"): the catalogue price is for the base in its catalogue
+                # plate steel; a stronger plate steel cost nothing more (C45 → EN19 die set: +₹0), so a steel change always looked
+                # free. The base now costs its catalogue price + the steel value difference (weight × (rate new - rate catalogue))
+                rate0 = self.rate(f"steel:{cat['code']}", f"Steel rate · {cat['code']}", "tool_material", cat["code"], optional=True)
+                if rate0:
+                    extra = f"{base_key}:steel_extra"
+                    t.compute(extra, f"{base_label} · plate steel {cat['code']} → {grade} (extra steel value)",
+                              "max(0, weight * (rate_new - rate_cat))", cur, money=True,
+                              names={"weight": self.var("base_weight_kg"),
+                                     "rate_new": self.rate(f"steel:{grade}", f"Steel rate · {grade}", "tool_material", grade),
+                                     "rate_cat": rate0},
+                              description="The catalogue price is for the catalogue plate steel; a stronger plate steel adds its "
+                                          "extra steel value (base weight × rate difference, never below 0).")
+                    total = f"{base_key}:with_steel"
+                    t.compute(total, f"{base_label} price in {grade}", "price + extra", cur, money=True,
+                              names={"price": base_cost, "extra": extra})
+                    base_cost = total
         lines = [{"key": base_key, "element": base_label, "category": "bought_out", "quantity": 1,
                   "material": grade, "grade": grade, "grade_reason": reason, "suggested_grade": b.get("material") or "",
                   "make": ov_base.get("make") or b.get("make") or "", "suggested_make": b.get("make") or "",
@@ -778,7 +805,9 @@ class _Run:
             "material": inp.material, "value": t.value(result), "value_inr": t.value("result:inr"),
             "capex": capex, "capex_inr": capex_inr, "capex_node": "calc:tool_capex" if capex is not None else None,
             "tools_count": inp.tools_count, "cavities": inp.cavities, "components": components,
-            "layout": self.sized["layout"], "base": self.sized["base"], "base_turned": self.sized["base_turned"],
+            "layout": self.sized["layout"], "base_turned": self.sized["base_turned"],
+            "base": self.sized["base"] | ({"material": self.plate_steel, "catalogue_material": self.sized["base"].get("material") or ""}
+                                         if getattr(self, "plate_steel", "") else {}),
             "sizing_rules_are_examples": self.sized["sizing_rules_are_examples"],
             "lines": lines, "groups": groups,
             "totals": {"material_cost": "sum:material", "bought_out_cost": "sum:bought_out", "process_cost": "sum:process",

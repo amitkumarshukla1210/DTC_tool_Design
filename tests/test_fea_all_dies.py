@@ -111,7 +111,7 @@ def _sheet_part(code):
 
 
 def _fake_check(fail_first=False, seen=None):
-    def check(shape, size, force_n, patch, strip, R, title=""):
+    def check(shape, size, force_n, patch, strip, R, title="", face_n=0.0):
         if seen is not None:
             seen.append(title)
             if fail_first and len(seen) == 1:

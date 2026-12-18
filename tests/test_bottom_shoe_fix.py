@@ -148,8 +148,9 @@ def test_fea_fail_then_correct_the_tool_design_until_the_check_passes():
     assert all(p_["out_of_date"] for t in tab["tools"] for p_ in t["parts"] if p_["run"])
     assert client.post(f"/api/parts/{pid}/fea/fix", json={}).status_code == 400       # nothing to correct before the new check
 
-    # Rev01 checked, corrected again while a shoe still fails (fix until pass), at most a few rounds
-    for _ in range(3):
+    # Rev01 checked, corrected again while a shoe still fails (fix until pass), at most a few rounds (R3: the shoe is now
+    # checked against the allowed stress of its own steel, so the stress may need a round more than the old 300 MPa did)
+    for _ in range(10):
         out = fea.run(pid)
         shoes = [r for r in out["runs"] if r["name"].startswith("Bottom shoe")]
         assert all(r["design_rev"] == tab["design_rev"] for r in out["runs"])
@@ -161,7 +162,9 @@ def test_fea_fail_then_correct_the_tool_design_until_the_check_passes():
         tab = client.get(f"/api/parts/{pid}/fea").json()
     assert all(r["ok"] for r in out["runs"]), [(r["name"], r["max_deflection_mm"], r["max_von_mises_mpa"]) for r in out["runs"]]
     final = next(r for r in out["runs"] if r["tool_key"] == die["key"] and r["name"].startswith("Bottom shoe"))
-    assert final["max_deflection_mm"] <= 0.05 and final["max_von_mises_mpa"] <= 300
+    assert final["max_deflection_mm"] <= 0.05 and final["max_von_mises_mpa"] <= final["limit_stress_mpa"]
+    # real solver: the C45 shoe got thicker until a step lowered the stress by less than 2 %, then a stronger plate steel
+    assert final["limit_stress_mpa"] == fea.steel_limit(final["steel"], fea.rules("sheet_metal"))[0]
     tab = client.get(f"/api/parts/{pid}/fea").json()
     assert not tab["fix_offered"] and not any(p_["out_of_date"] for t in tab["tools"] for p_ in t["parts"])
     assert tab["design_rev"] == len(tab["corrections"]) >= 1
@@ -205,7 +208,7 @@ function runJob() {} function toolReviewLoad() {} function feaFixShow() {}
     out = json.loads(r.stdout.strip().splitlines()[-1])
     fail, done = _text(out["fail"]), _text(out["after"])
     assert "Run strength check (rev 00) · tool design Rev00" in fail
-    assert "Strength check failed - choose the next step" in fail and "Correct the tool design → Rev01" in fail
+    assert "Strength check failed - choose the next step" in fail and "One correction only → Rev01" in fail and "Fix until pass" in fail
     assert "limits stay as they are" in fail
     assert "tool design Rev01" in done and "OUT OF DATE" in done and "checked on tool design Rev00: run the check again" in done
     assert "choose the next step" not in done
@@ -219,7 +222,8 @@ def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeyp
     """Real part SMBPT090 (stage dies): Die 2's bottom shoe reached shoe_max_mm (120 mm) at Rev02 and was still over the limit;
     corrections Rev03, Rev04 and Rev05 were offered and applied but changed nothing (same shoe, same 2 parallels, same result).
     Root cause: propose() only made the shoe thicker. Now: at shoe_max_mm it adds parallels (any shorter span); when no further
-    parallel fits, the die is listed as stopped with the reason, and applying says so instead of storing an empty revision."""
+    parallel fits, stage 78c R3 makes the shoe thicker up to shoe_fix_max_mm; after that the die is listed as stopped with the
+    reason, and applying says so instead of storing an empty revision."""
     pid = _sheet_part("SH9")
     _, _, designs = register.tool_designs(pid)
     des = designs[0][1]
@@ -235,15 +239,15 @@ def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeyp
     b3, s3 = die_support.place(450.0, [], (40.0, 410.0), R, more=True)
     assert len(b2) == 2 and len(b3) == 3 and s3 < s2
 
-    def store(bands, span):
-        sup = {"bands": [list(b) for b in bands], "axis": axis, "shoe_mm": R["shoe_max_mm"], "shoe_base_mm": float(c.size[2]),
+    def store(bands, span, shoe=None):
+        sup = {"bands": [list(b) for b in bands], "axis": axis, "shoe_mm": shoe or R["shoe_max_mm"], "shoe_base_mm": float(c.size[2]),
                "parallel_h_mm": R["shoe_support_parallel_h_mm"], "length_mm": length, "span_mm": span, "rev": 1}
         si = dict(register.part_detail(pid, with_rm=False).get("sheet_inputs") or {})
         si["die_support"] = {"rev": 1, "dies": {des["key"]: sup}, "history": []}
         register.update_part(pid, {"sheet_inputs": si}, refresh=False)
         register.compute_tool(pid, "test: shoe at its largest")
 
-    def check(shape, size, force_n, patch, strip, Rr, title=""):          # the shoe of the first die stays over the limit
+    def check(shape, size, force_n, patch, strip, Rr, title="", face_n=0.0):          # the shoe of the first die stays over the limit
         bad = title.endswith(c.name)
         return {"max_deflection_mm": 0.0558 if bad else 0.01, "max_von_mises_mpa": 250.0 if bad else 50.0,
                 "limit_deflection_mm": 0.05, "limit_stress_mpa": 300.0, "ok_deflection": not bad, "ok_stress": True, "ok": not bad,
@@ -252,8 +256,16 @@ def test_at_the_largest_shoe_more_parallels_then_nothing_more_is_offered(monkeyp
                 "_raw": (0.01, 50.0, 1.0, {1: (0, 0, 0)}, {1: (0, 0, 0.01)}, [1])}
     monkeypatch.setattr(fea, "check_part", check)
 
-    # every parallel that fits is there: nothing is offered for this die, and applying says why
+    # every parallel that fits is there at shoe_max_mm: stage 78c R3 (owner 17 Dec 2026, "thicker, then bigger") makes the
+    # shoe thicker beyond shoe_max_mm, up to shoe_fix_max_mm (a bigger die set does not help: its shoe is thinner)
     store(full, span_f)
+    fea.run(pid)
+    p = client.get(f"/api/parts/{pid}/fea/fix").json()
+    x = next(x for x in p["dies"] if x["key"] == des["key"])
+    assert R["shoe_max_mm"] < x["after"]["shoe_mm"] <= R["shoe_fix_max_mm"] and "beyond shoe_max_mm" in x["why"]
+    assert x["after"]["parallels"] == len(full)
+    # at shoe_fix_max_mm: nothing is offered for this die, and applying says why
+    store(full, span_f, R["shoe_fix_max_mm"])
     fea.run(pid)
     p = client.get(f"/api/parts/{pid}/fea/fix").json()
     assert des["key"] not in [x["key"] for x in p["dies"]]

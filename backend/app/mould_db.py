@@ -84,6 +84,7 @@ TABLES = {
         col("rate_per_kg", "First set-up rate / kg (copy, not used: live price → Price master)", "number"),
         col("hardness", "Hardness"),
         col("make", "Make / mill (suggested)", required=False),
+        col("allow_stress_mpa", "FEA allowed stress (MPa; blank = Design rules fea_allow_stress_mpa)", "number", required=False),
         col("is_example", "Example", "bool"),
         col("notes", "Notes"),
     ]},

@@ -191,3 +191,35 @@ def test_eps_simulation_2_from_the_fill_guns():
     _sim2(pid)
     b = process_basis.basis(pid, "eps", rev)
     assert b["source"] == "sim2" and b["machine"]["machine_id"] and "steam_s" in b["cycle_note"]
+
+
+def test_an_fea_correction_keeps_simulation_2_and_the_machine_force():
+    """Stage 78c R3 root cause (flow check, sample plastic_large): every FEA correction (support pillars, a thicker B plate, a
+    bigger mould base) is a new tool design revision, and the revision number was part of Simulation 2's design fingerprint.
+    So after the first correction Simulation 2 was 'out of date', the basis fell back to Simulation 1 and the FEA load jumped
+    from the machine's 1300 t to the 3513 t of the clamp formula. Now only a change of the gates makes it out of date."""
+    from backend.app import mould_support
+    pid = _cover("PB9")
+    _sim2(pid)
+    rev = register.part_detail(pid, with_rm=False)["rev"]
+    t = register.tool_trace(pid)
+    f0, s0 = fea._force_n(t, {"key": "mould", "name": "Mould"}, fea._basis(pid, t, register.tool_designs(pid)[1]))
+    assert process_basis.basis(pid, "plastic", rev)["source"] == "sim2" and "full force of the machine" in s0
+    _, _, designs = register.tool_designs(pid)
+    box = designs[0][1]["ejector_box"]
+    pts, span = mould_support.place(box, 1, mould_support.rules("plastic"), 20.0)
+    ti = dict(register.part_detail(pid, with_rm=False).get("tool_inputs") or {})
+    own = float(t["base"]["b_plate_mm"])
+    ti["mould_support"] = {"pillars": [list(p) for p in pts], "d_mm": 20.0, "h_mm": box["h"], "span_mm": span, "rows": 1, "rev": 2,
+                           "b_plate_mm": own + 10}
+    register.update_part(pid, {"tool_inputs": ti}, refresh=False)
+    register.compute_tool(pid, "test: FEA correction")
+    _, _, designs = register.tool_designs(pid)
+    assert designs[0][1]["design_rev"] == 2                                   # a new tool design revision ...
+    b = process_basis.basis(pid, "plastic", rev)
+    assert b["source"] == "sim2" and not b["provisional"]                    # ... and Simulation 2 still counts
+    t = register.tool_trace(pid)
+    f1, s1 = fea._force_n(t, {"key": "mould", "name": "Mould"}, fea._basis(pid, t, register.tool_designs(pid)[1]))
+    assert f1 == pytest.approx(f0) and s1 == s0                               # the same machine force on the corrected design
+    steps = {s["step"]: s for s in client.get(f"/api/parts/{pid}/steps").json()["steps"]}
+    assert steps["sim2"]["state"] != "Out of date"

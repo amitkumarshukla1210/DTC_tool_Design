@@ -454,7 +454,9 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
         "cool_circuits": float(len(cooling)) if part_type != "eps" else 2.0,
         "circuit_len_mm": max((c["len_mm"] for c in cooling), default=0.0)}
     systems = mould_systems.compute(part_type, facts, part.get("material") or "", part.get("mould_typed") or {})
-    cav_line, core_line = _line(lines, "Cavity insert"), _line(lines, "Core insert")
+    # stage 78c R3: a die-casting die names its inserts "Cover die insert" / "Ejector die insert" in the BOM - before, the
+    # design found no line, so its inserts carried no steel (and the FEA could not take the steel's allowed stress)
+    cav_line, core_line = _line(lines, "Cavity insert", "Cover die insert"), _line(lines, "Core insert", "Ejector die insert")
     cm, ch = _mat(rules, cav_line, "")
     km, kh = _mat(rules, core_line, cm)
     finish = rules.text("finish_cavity", "")
@@ -473,6 +475,13 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     # ----- mould base plates -----
     L, W = float(b["length_mm"]), float(b["width_mm"])
     ta, tb = float(b.get("a_plate_mm") or ha), float(b.get("b_plate_mm") or hb)
+    # stage 78c R3: the FEA correction made the B plate thicker (downwards: the parting face stays, everything under it moves)
+    tb_fix = float((((part.get("tool_inputs") or {}).get("mould_support") or {}).get("b_plate_mm")) or 0)
+    if part_type in ("plastic", "die_casting") and tb_fix > tb + 1e-6:
+        notes.append(f"B plate made {tb_fix - tb:g} mm thicker than the mould base's ({tb:g} → {tb_fix:g} mm) by the FEA correction "
+                     f"(tool design Rev{int(((part.get('tool_inputs') or {}).get('mould_support') or {}).get('rev') or 0):02d}); "
+                     "shut height grows by the same.")
+        tb = tb_fix
     tc, ts = float(b.get("clamp_plates_mm") or 0), float(b.get("support_plate_mm") or 0)
     tsp, tej = float(b.get("spacer_block_mm") or 0), float(b.get("ejector_plates_mm") or 0)
     if tsp and tej and part_type in ("plastic", "die_casting"):

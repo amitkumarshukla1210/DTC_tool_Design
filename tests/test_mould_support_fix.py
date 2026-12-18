@@ -130,10 +130,28 @@ def test_pillars_in_and_still_over_then_the_rules_allow_no_more_and_say_so(monke
            "support": "two spacer-block strips + pillars"}
     monkeypatch.setattr(fea, "latest", lambda part_id, rev: {(des["key"], b.no): run})
     monkeypatch.setattr(mould_support, "place", lambda *a, **k: ([], 0.0))      # nothing better fits between the pins
+    # stage 78c R3 (owner 17 Dec 2026, "thicker, then bigger"): the B plate is made thicker next ...
+    own = float(register.tool_trace(pid)["base"]["b_plate_mm"])
+    R = mould_support.rules(des["part_type"])
+    p = client.get(f"/api/parts/{pid}/fea/fix").json()
+    x = p["dies"][0]
+    assert x["lever"] == "b_plate" and own < x["after"]["b_plate_mm"] <= own + R["mould_b_plate_max_add_mm"], x
+    assert "pillars help no more" in x["why"] and x["support"]["pillars"] == [list(p_) for p_ in pts]
+    # ... then, at its thickest, the next bigger mould base (with a thicker B plate of its own) ...
+    ti["mould_support"]["b_plate_mm"] = own + R["mould_b_plate_max_add_mm"]
+    register.update_part(pid, {"tool_inputs": ti}, refresh=False)
+    _, _, designs = register.tool_designs(pid)
+    assert float(mould_support.b_plate_of(designs[0][1]).size[2]) == own + R["mould_b_plate_max_add_mm"]   # the design follows
+    p = client.get(f"/api/parts/{pid}/fea/fix").json()
+    x = p["dies"][0]
+    assert x["lever"] == "base" and x["after"]["b_plate_mm"] > own + R["mould_b_plate_max_add_mm"], x
+    # ... and when there is no bigger base, the rules allow no further correction, and it says why
+    monkeypatch.setattr(mould_support, "_base_rows", lambda pt: [])
     p = client.get(f"/api/parts/{pid}/fea/fix").json()
     assert p["dies"] == [] and len(p["stopped"]) == 1
     why = p["stopped"][0]["why"]
     assert f"already rests on {len(pts)} support pillars" in why and "0.058 mm" in why and "Go with risk" in why
+    assert "no bigger mould base" in why
     r = client.post(f"/api/parts/{pid}/fea/fix", json={"note": "again"})
     assert r.status_code == 400 and "No further correction within the design rules" in r.text and "no clear place" not in r.text
     assert mould_support.current(register.part_detail(pid, with_rm=False).get("tool_inputs"))["rev"] == 1   # nothing changed

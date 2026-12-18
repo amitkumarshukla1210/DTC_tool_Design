@@ -686,8 +686,9 @@ FIX = {"sim1": ("simulation", "Fix part 3D: the Simulation page offers the 3D co
                                "corrected part revision."),
        "sim2": ("simulation", "Fix the mould design (overflow, vent, gate, cooling; stage 80) or the part 3D, then run Simulation 2 "
                                "again."),
-       "fea": ("fea", "Fix the tool design: the FEA page offers the correction (parallels / pillars, thicker plate) as tool design "
-                      "Rev n+1; the FEA then runs again.")}
+       "fea": ("fea", "Fix the tool design: on the FEA page press 'Fix until pass' - one approval (with a cost ceiling), then "
+                      "the corrections (parallels / pillars, thicker plate or shoe, bigger mould base) run as tool design Rev n+1, "
+                      "n+2 ... with the FEA after each, until it passes.")}
 
 
 def fix(part_id: int, step: str, note: str, user: dict | None) -> dict:

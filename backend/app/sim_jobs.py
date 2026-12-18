@@ -17,7 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 _POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="dtc-sim")
 _JOBS: dict[str, dict] = {}
-_LOCK = threading.Lock()
+# RLock: start() holds the lock and gives back the job already queued / running through _public(), which takes the lock too.
+# With a plain Lock that second start of the same part and kind (e.g. the FEA asked for while the auto re-run of out-of-date
+# steps had queued it) waited for itself for ever, and every later job with it (stage 78c R3 flow check, since stage 39)
+_LOCK = threading.RLock()
 KEEP_S = 6 * 3600
 
 
@@ -55,7 +58,7 @@ def start(part_id: int, kind: str, fn, user: str = "") -> dict:
         token = auth.set_current(job["_user"]) if job.get("_user") else None
         try:
             job["run_id"] = fn(progress)
-            if kind in ("flow", "fea"):          # stage 78b: the new Simulation 2 / FEA result is a step revision at once
+            if kind in ("flow", "fea", "fea_fix"):          # stage 78b: the new Simulation 2 / FEA result is a step revision at once
                 from . import step_revs
                 step_revs.record_quiet(part_id)
             job["status"], job["pct"], job["text"] = "done", 100, "Done"
