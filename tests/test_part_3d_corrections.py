@@ -323,3 +323,22 @@ def test_part_page_offers_fix_part_3d_and_the_step_fix_names_it():
     assert js.count('id="pfOpen"') == 3                       # moulded / cast, sheet metal, forging
     assert "/part-fix/cad.pdf" in js and "/part-fix/cad.xlsx" in js and "Approve: make revision" in js
     assert "Fix part 3D" in step_revs.FIX["sim1"][1]
+
+
+def test_approval_needs_a_login_on_the_server_and_starts_the_rerun(tmp_path, monkeypatch):
+    """Decision 2: any logged-in user - no login, no approval. Decision 5: the approval starts the run of the later steps."""
+    from backend.app import auth, step_runner
+    pid = _add(tmp_path, _cover(), "R4L-1", "ABS", "injection_moulding")
+    with monkeypatch.context() as m:                        # the test's other patches (fresh databases) stay
+        m.setattr(auth, "server_mode", lambda: True)
+        m.setattr(auth, "current", lambda: None)
+        r = client.post(f"/api/parts/{pid}/part-fix", json={})
+        assert r.status_code == 401                         # the server's login gate refuses it before the approval code
+        with pytest.raises(register.RegisterError, match="Log in"):   # and the approval itself refuses it too
+            register.part_fix_approve(pid, None)
+    assert len(register.part_detail(pid, with_rm=False)["revisions"]) == 1
+    started = []
+    monkeypatch.setattr(step_runner, "start", lambda part_id, why="", **k: started.append((part_id, why)) or {})
+    r = client.post(f"/api/parts/{pid}/part-fix", json={})
+    assert r.status_code == 200, r.text
+    assert started == [(pid, f"new part revision {r.json()['approval']['to_rev']} (part 3D correction)")]
