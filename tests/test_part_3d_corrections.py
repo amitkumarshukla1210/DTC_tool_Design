@@ -380,3 +380,41 @@ def test_sharp_bend_red_in_the_crack_check_is_offered_and_fixed_end_to_end(tmp_p
     after = client.get(f"/api/parts/{pid}/crack-check").json()
     assert after["rev"] == "B" and after["counts"]["red"] == 0, after["rows"]
     assert _plan(pid)["items"] == []
+
+
+@pytest.mark.skipif(not __import__("backend.app.fea", fromlist=["x"]).available()["available"],
+                    reason="Gmsh and CalculiX are needed for a real strength check")
+def test_core_insert_of_the_filleted_part_is_still_strength_checked(tmp_path, monkeypatch):
+    """Flow check sample insert_moulding: after Fix part 3D (draft + fillets, rev B) the FEA of the core insert failed:
+    "Gmsh took more than 5 minutes". Root cause (real geometry, rev B core insert): where three fillets meet, the corner patch
+    has a zero-length edge and Gmsh never finished meshing it (rev A core insert: 0.6 s). Fix: like a part Gmsh cannot mesh,
+    a part Gmsh is too slow on is checked on the flat-layer shape (only less steel: the safe side). Mesh time limited to 20 s
+    here so the test is quick; on the old code the check of this insert raises."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    from backend.app import fea
+    src = Path(__file__).resolve().parents[1] / "samples" / "insert_moulded_housing.step"
+    p = project("R4I")
+    with open(src, "rb") as fh:
+        m = client.post("/api/import/step", files={"file": (src.name, fh)}).json()
+    key = next(k for k, v in m["defs"].items() if not v["is_assembly"] and (v.get("suggestion") or {}).get("process") == "insert_moulding")
+    r = client.post(f"/api/import/{m['token']}/commit", json={"project_id": p["id"], "items": {key: {
+        "material": "PA66 GF30", "process": "insert_moulding", "part_code": "R4I-1"}}})
+    assert r.status_code == 200, r.text
+    pid = next(x["id"] for x in client.get("/api/parts", params={"q": "R4I-1"}).json()["rows"] if x["part_code"] == "R4I-1")
+    client.put(f"/api/parts/{pid}", json={"annual_volume": 100000})
+    s = client.get(f"/api/parts/{pid}/simulation")
+    assert s.status_code == 200, s.text
+    kinds = {i["kind"] for i in _plan(pid)["items"]}
+    assert "fillet" in kinds
+    assert client.post(f"/api/parts/{pid}/part-fix", json={}).status_code == 200
+    _, rev, designs = register.tool_designs(pid)
+    assert rev["rev"] == "B"
+    des = designs[0][1]
+    c = next(c for c in fea.targets(des, des["part_type"]) if c.name.lower().startswith("core insert"))
+    monkeypatch.setattr(fea, "MESH_SECONDS", 20)
+    R = fea.rules(des["part_type"])
+    job = (des, c, 800000.0, "test", None, (1e9, 1e9), R, "core insert rev B", c.shape, "", "k", None)
+    res = fea._solve_one(job)
+    assert not res.get("failed") and res["max_von_mises_mpa"] > 0
+    assert "flat layers" in res["mesh_note"]
