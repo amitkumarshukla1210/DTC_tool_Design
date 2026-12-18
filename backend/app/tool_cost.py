@@ -446,6 +446,25 @@ class _Run:
                                    b["is_example"], ref=base_ref)
             self.trace.nodes[base_inr]["money"] = True
             base_cost = self.from_inr(base_inr, f"{base_label} price")
+            cat = materials.get(b.get("material") or "")
+            if steel_node and ov_base.get("grade") and cat and cat["code"] != grade:
+                # stage 78c R3 (owner 18 Dec 2026, "cheapest fix first"): the catalogue price is for the base in its catalogue
+                # plate steel; a stronger plate steel cost nothing more (C45 → EN19 die set: +₹0), so a steel change always looked
+                # free. The base now costs its catalogue price + the steel value difference (weight × (rate new - rate catalogue))
+                rate0 = self.rate(f"steel:{cat['code']}", f"Steel rate · {cat['code']}", "tool_material", cat["code"], optional=True)
+                if rate0:
+                    extra = f"{base_key}:steel_extra"
+                    t.compute(extra, f"{base_label} · plate steel {cat['code']} → {grade} (extra steel value)",
+                              "max(0, weight * (rate_new - rate_cat))", cur, money=True,
+                              names={"weight": self.var("base_weight_kg"),
+                                     "rate_new": self.rate(f"steel:{grade}", f"Steel rate · {grade}", "tool_material", grade),
+                                     "rate_cat": rate0},
+                              description="The catalogue price is for the catalogue plate steel; a stronger plate steel adds its "
+                                          "extra steel value (base weight × rate difference, never below 0).")
+                    total = f"{base_key}:with_steel"
+                    t.compute(total, f"{base_label} price in {grade}", "price + extra", cur, money=True,
+                              names={"price": base_cost, "extra": extra})
+                    base_cost = total
         lines = [{"key": base_key, "element": base_label, "category": "bought_out", "quantity": 1,
                   "material": grade, "grade": grade, "grade_reason": reason, "suggested_grade": b.get("material") or "",
                   "make": ov_base.get("make") or b.get("make") or "", "suggested_make": b.get("make") or "",

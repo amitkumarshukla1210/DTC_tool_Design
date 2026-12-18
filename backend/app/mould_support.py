@@ -288,27 +288,14 @@ def propose(part_id: int) -> dict:
             # owner "1+2": thicker first - unless the last thicker step lowered the stress by less than 2 % (stress only)
             no_help = thickness_no_help(hpts) and run.get("ok_deflection", True)
             step = None if no_help else _plate_step(part_id, des, c, run, R, lim, cur)
-            if step:
-                out.append(step)
+            stx = _b_steel(des, c, run, R, lim, cur, step)
+            if step and stx:
+                # owner 18 Dec 2026, "cheapest fix first": thicker plate / bigger base or a stronger plate steel, the cheaper one
+                from .die_support import cheaper
+                step = cheaper(part_id, step, stx, lambda x: {"tool_inputs": _with(dict(d.get("tool_inputs") or {}), x, cur)})
+            if step or stx:
+                out.append(step or stx)
                 continue
-            if not run.get("ok_stress", True) and run.get("ok_deflection", True):
-                # stage 78c R3 (owner 17 Dec 2026, "1+2"): thicker plate and bigger base used up, the B plate bends little but is
-                # over its steel's stress: the mould base plate steel is made stronger (the cheapest plate steel that holds it)
-                code = run.get("steel") or getattr(c, "material", "") or ""
-                s0, allow = float(run["max_von_mises_mpa"]), float(lim["fea_allow_stress_mpa"])
-                now, nxt = stronger_steel(code, s0, R["mould_fix_target"])
-                if nxt:
-                    a1 = float(nxt["allow_stress_mpa"])
-                    out.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"], "lever": "grade",
-                                "line_key": "__base__", "before": {"steel": code, "stress_mpa": s0, "allow_mpa": allow,
-                                                                   "deflection_mm": float(run["max_deflection_mm"])},
-                                "after": {"steel": nxt["code"], "allow_mpa": a1},
-                                "support": {k: v for k, v in cur.items() if k not in ("rev", "history")},
-                                "why": (f"B plate at its thickest, no bigger mould base: deflection {float(run['max_deflection_mm']):.3f} mm is within the limit, stress {s0:.0f} MPa "
-                                        f"is over the {allow:g} MPa allowed for steel {code}: mould base plate steel {code} → {nxt['code']} "
-                                        f"(allowed {a1:g} MPa). A stronger steel does not bend less: stress only."),
-                                "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": allow}})
-                    continue
             # stage 78c (sample plastic_large): pillars are in and the plate is still over a limit, but no more rows and no
             # larger pillar would do better - the rules allow no further correction (not "no clear place for pillars")
             stopped.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
@@ -430,6 +417,49 @@ def _base_rows(part_type: str) -> list:
                   key=lambda b: (float(b["length_mm"]) * float(b["width_mm"]), float(b.get("cost") or 0)))
 
 
+def _b_steel(des: dict, c, run: dict, R: dict, lim: dict, cur: dict, instead: dict | None = None) -> dict | None:
+    """Stage 78c R3 (owner "1+2", then 18 Dec 2026 "cheapest fix first"): the B plate bends little but is over its steel's stress:
+    the mould base plate steel made stronger (the cheapest plate steel that holds it). None when it bends too much or no stronger
+    plate steel is known. `instead`: the thicker-plate / bigger-base step it is weighed against."""
+    if run.get("ok_stress", True) or not run.get("ok_deflection", True):
+        return None
+    code = run.get("steel") or getattr(c, "material", "") or ""
+    s0, allow = float(run["max_von_mises_mpa"]), float(lim["fea_allow_stress_mpa"])
+    now, nxt = stronger_steel(code, s0, R["mould_fix_target"])
+    if not nxt:
+        return None
+    a1 = float(nxt["allow_stress_mpa"])
+    lead = (f"B plate {float(c.size[2]):g} mm: instead of {'a thicker B plate' if instead.get('lever') == 'b_plate' else 'a bigger mould base'}"
+            if instead else "B plate at its thickest, no bigger mould base")
+    return {"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"], "lever": "grade",
+            "line_key": "__base__", "before": {"steel": code, "stress_mpa": s0, "allow_mpa": allow,
+                                               "deflection_mm": float(run["max_deflection_mm"])},
+            "after": {"steel": nxt["code"], "allow_mpa": a1},
+            "support": {k: v for k, v in cur.items() if k not in ("rev", "history")},
+            "why": (f"{lead}: deflection {float(run['max_deflection_mm']):.3f} mm is within the limit, stress {s0:.0f} MPa "
+                    f"is over the {allow:g} MPa allowed for steel {code}: mould base plate steel {code} → {nxt['code']} "
+                    f"(allowed {a1:g} MPa). A stronger steel does not bend less: stress only."),
+            "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": allow}}
+
+
+def _with(ti: dict, x: dict, cur: dict, by: str = "", note: str = "") -> dict:
+    """The tool inputs with correction `x` stored as the next tool design revision (as apply() stores it)."""
+    new_rev = cur["rev"] + 1
+    hist = cur["history"] + [{"rev": new_rev, "by": by, "note": note.strip(),
+                              "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
+                                        "after": x["after"], "why": x["why"]}]}]
+    ti = dict(ti)
+    ti["mould_support"] = x["support"] | {"rev": new_rev, "history": hist}
+    if x.get("lever") in ("grade", "base"):
+        # the steel / the mould base you would pick on the Tool BOM page (tool cost → line grade / __base__ base)
+        bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
+        bom[x.get("line_key") or "__base__"] = (dict(bom.get(x.get("line_key") or "__base__") or {})
+                                                | ({"grade": x["after"]["steel"]} if x.get("lever") == "grade"
+                                                   else {"base": x["support"]["base"]}))
+        ti["bom"] = bom
+    return ti
+
+
 def _plate_step(part_id: int, des: dict, c, run: dict, R: dict, lim: dict, cur: dict) -> dict | None:
     """Stage 78c R3: the next step when pillars no longer help: the B plate thicker (in mould_b_plate_step_mm steps, at most
     mould_b_plate_max_add_mm over the base's own B plate; deflection ~ 1 / thickness^n, n learned from the earlier steps),
@@ -496,22 +526,9 @@ def apply(part_id: int, note: str = "") -> dict:
     ti = dict(d.get("tool_inputs") or {})
     cur = current(ti)
     new_rev = cur["rev"] + 1
-    hist = cur["history"] + [{"rev": new_rev, "by": register.user(), "note": note.strip(),
-                              "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
-                                        "after": x["after"], "why": x["why"]}]}]
-    ti["mould_support"] = x["support"] | {"rev": new_rev, "history": hist}
+    ti = _with(ti, x, cur, register.user(), note)
     what = {"b_plate": "B plate made thicker", "base": "next bigger mould base",
             "grade": f"stronger steel {x.get('after', {}).get('steel', '')}"}.get(x.get("lever"), "support pillars")
-    if x.get("lever") == "grade":
-        # the steel you would pick on the Tool BOM page for this insert line (tool cost → line grade)
-        bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
-        bom[x["line_key"]] = dict(bom.get(x["line_key"]) or {}) | {"grade": x["after"]["steel"]}
-        ti["bom"] = bom
-    if x.get("lever") == "base":
-        # the mould base you would pick on the Tool BOM page (tool cost → __base__): the next size, priced from Mould bases
-        bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
-        bom["__base__"] = dict(bom.get("__base__") or {}) | {"base": x["support"]["base"]}
-        ti["bom"] = bom
     register.update_part(part_id, {"tool_inputs": ti}, refresh=False)
     part_ = ("the B plate" if x.get("line_key") == "__base__" else "an insert") if x.get("lever") == "grade" else "the B plate"
     cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of {part_} ({what})")

@@ -445,7 +445,7 @@ def propose(part_id: int) -> dict:
                 h1, how_h = thickness(H, span1, span_m, float(run["max_deflection_mm"]), float(run["max_von_mises_mpa"]), R, lim)
                 bands, span0, span1 = more, span1, span_m
         base_h = float(old.get("shoe_base_mm") or H)
-        out.append({"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
+        cand = {"key": des["key"], "name": des["name"], "item": c.no, "run_id": run["id"],
                     "before": {"shoe_mm": H, "support": run.get("support"), "span_mm": round(span0, 1),
                                "deflection_mm": run["max_deflection_mm"], "stress_mpa": run["max_von_mises_mpa"]},
                     "after": {"shoe_mm": h1, "parallels": len(bands), "span_mm": round(span1, 1),
@@ -454,12 +454,53 @@ def propose(part_id: int) -> dict:
                                 "shoe_base_mm": base_h, "parallel_h_mm": R["shoe_support_parallel_h_mm"], "length_mm": length,
                                 "span_mm": round(span1, 1)},
                     "why": f"{how_b}; {how_h}.",
-                    "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}})
+                    "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}}
+        if old.get("bands") and len(bands) == len(old["bands"]) and h1 > H:
+            # a thicker shoe on the same parallels: when the shoe is over its stress only, a stronger steel may cost less
+            st_ = _steel_step(des, c, run, R, lim, old, lead=f"bottom shoe {H:g} mm: instead of a thicker shoe ({H:g} → {h1:g} mm)")
+            if st_:
+                cand = cheaper(part_id, cand, st_, lambda x: _patch(d, cur, x))
+        out.append(cand)
     return {"part_id": part_id, "rev": rev["rev"], "design_rev": cur["rev"], "next_rev": cur["rev"] + 1, "dies": out,
             "stopped": stopped, "rules_are_examples": R["is_example"]}
 
 
-def _steel_step(des: dict, c, run: dict, R: dict, lim: dict, old: dict, used_up: str = "") -> dict | None:
+def _patch(d: dict, cur: dict, x: dict) -> dict:
+    """The part's inputs with correction `x` applied, as apply() stores them (for a what-if tool cost)."""
+    si = dict(d.get("sheet_inputs") or {})
+    dies = dict(cur["dies"])
+    if not (x.get("lever") == "grade" and not x["support"]):
+        dies[x["key"]] = x["support"] | {"rev": cur["rev"] + 1}
+    si["die_support"] = {"rev": cur["rev"] + 1, "dies": dies, "history": cur["history"]}
+    out = {"sheet_inputs": si}
+    if x.get("lever") == "grade":
+        ti = dict(d.get("tool_inputs") or {})
+        bom = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
+        bom[x["line_key"]] = dict(bom.get(x["line_key"]) or {}) | {"grade": x["after"]["steel"]}
+        out["tool_inputs"] = ti | {"bom": bom}
+    return out
+
+
+def cheaper(part_id: int, thick: dict, steel: dict, patch_of) -> dict:
+    """Stage 78c R3 (owner 18 Dec 2026, "cheapest fix first"): a plate / shoe over its steel's stress only (it bends little) can
+    be made thicker or of a stronger steel; the one that costs less is offered. Both are priced by the same tool cost
+    calculation as the stored tool cost (nothing stored); on a tie, or when one cannot be priced, thicker (owner "1+2")."""
+    from . import register
+    try:
+        now = register.tool_cost_if(part_id, {})
+        c_t = register.tool_cost_if(part_id, patch_of(thick)) - now
+        c_s = register.tool_cost_if(part_id, patch_of(steel)) - now
+    except Exception:  # noqa: BLE001 - not priced: keep the order "thicker first"
+        return thick
+    t_lab, s_lab = "thicker", f"stronger steel {steel['after']['steel']}"
+    if c_s < c_t - 0.5:
+        pick, note = steel, f" Cheapest fix first: {s_lab} +₹{c_s:,.0f} on the tool cost, against {t_lab} +₹{c_t:,.0f}."
+    else:
+        pick, note = thick, f" Cheapest fix first: {t_lab} +₹{c_t:,.0f} on the tool cost, against {s_lab} +₹{c_s:,.0f}."
+    return pick | {"why": pick["why"] + note, "cost_options": {"thicker_inr": round(c_t, 2), "steel_inr": round(c_s, 2)}}
+
+
+def _steel_step(des: dict, c, run: dict, R: dict, lim: dict, old: dict, used_up: str = "", lead: str = "") -> dict | None:
     """Stage 78c R3 (owner 17 Dec 2026, "1+2"): the shoe is at its thickest (shoe_fix_max_mm) and no further parallel fits, but
     it is still over its steel's allowed stress: the die set plate steel is made stronger (the cheapest plate steel of the same
     kind that holds the stress). Bending is not helped by a stronger steel: only when the deflection is within its limit."""
@@ -479,9 +520,9 @@ def _steel_step(des: dict, c, run: dict, R: dict, lim: dict, old: dict, used_up:
                        "span_mm": float(old.get("span_mm") or 0)},
             "after": {"steel": nxt["code"], "allow_mpa": a1},
             "support": dict(old),
-            "why": ((f"bottom shoe {float(c.size[2]):g} mm: thicker helps no more - {used_up}" if used_up else
+            "why": ((lead or (f"bottom shoe {float(c.size[2]):g} mm: thicker helps no more - {used_up}" if used_up else
                      f"bottom shoe at its thickest ({float(c.size[2]):g} mm, shoe_fix_max_mm {R['shoe_fix_max_mm']:g}) with no further "
-                     "parallel") + f"; deflection {float(run['max_deflection_mm']):.3f} mm is within the limit, stress {s0:.0f} MPa is over the "
+                     "parallel")) + f"; deflection {float(run['max_deflection_mm']):.3f} mm is within the limit, stress {s0:.0f} MPa is over the "
                     f"{allow:g} MPa allowed for steel {code}: die set plate steel {code} → {nxt['code']} (allowed {a1:g} MPa, "
                     f"{nxt.get('rate_per_kg') or 0:g} ₹/kg against {(now or {}).get('rate_per_kg') or 0:g} ₹/kg)"
                     + ("" if a1 * R["shoe_fix_target"] >= s0 else " - the strongest plate steel, still short: check again")

@@ -2280,8 +2280,11 @@ def _tool_compute(part_id: int, country: str | None = None, cavities: int | None
     return _tool_compute_live(part_id, country, cavities, capture)
 
 
-def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None) -> dict:
+def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None,
+                       patch: dict | None = None) -> dict:
     d = part_detail(part_id, with_rm=False)
+    if patch:                                        # what-if (tool_cost_if): the part's inputs with these changed, nothing stored
+        d = d | patch
     why = tool_eligibility(d)
     if why:
         raise ToolNotApplicable(why)
@@ -2300,6 +2303,8 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
         t, _, _, d, rev = _geometry_trace(part_id)
     except RegisterError:
         raise ToolNotApplicable("This part has no 3D file yet, so the mould cannot be sized. Upload a revision.") from None
+    if patch:                                        # the part is read again with its geometry: the what-if changes again
+        d = d | patch
     if "weight" not in t.nodes:
         raise ToolNotApplicable("Set the part's material (with a density in Master data → Materials) to cost its tool.")
     g = rev["geometry"]
@@ -2434,6 +2439,9 @@ def _die_compute(part_id, d, rev, t, g, cap, volume, volume_note, typed, country
         sheet = sheet_tools_result(part_id)
     except (ToolNotApplicable, ValueError) as exc:
         raise ToolNotApplicable(f"Sheet-metal tools: {exc}") from None
+    ds = (d.get("sheet_inputs") or {}).get("die_support")
+    if ds != (sheet.get("typed") or {}).get("die_support"):    # a what-if (tool_cost_if): the shoe correction asked about
+        sheet = sheet | {"typed": dict(sheet.get("typed") or {}) | {"die_support": ds}}
     try:
         layout = sheet_layout_result(part_id)        # stage 75: also for stage tools (one bending die per bend group)
     except (ToolNotApplicable, ValueError):
@@ -2916,6 +2924,12 @@ def tool_summary(d: dict) -> dict:
         else:
             out["outdated"] = f"Inputs, volume, master data or formulas changed since tool cost version {latest['version']}."
     return out
+
+
+def tool_cost_if(part_id: int, patch: dict) -> float:
+    """Stage 78c R3 (owner 18 Dec 2026, "cheapest fix first"): the tool cost (INR) of the part if its inputs were changed by
+    `patch` (e.g. {"tool_inputs": ...} or {"sheet_inputs": ...}): the same calculation as the stored tool cost, nothing stored."""
+    return float(_tool_compute_live(part_id, patch=patch)["value_inr"])
 
 
 def compute_tool(part_id: int, reason: str = "calculated") -> dict:

@@ -351,10 +351,11 @@ def _fake_stress(monkeypatch, name: str, stress: float):
     return seen
 
 
-def test_sheet_shoe_over_its_steel_gets_thicker_first_then_a_stronger_plate_steel(monkeypatch):
-    """Owner's decision "1+2": a C45 shoe over its 120 MPa (131 MPa, as the real test die) is first made thicker up to
-    shoe_fix_max_mm, or until a thicker step lowers the stress by less than 2 % (thickness helps no more: the stress sits
-    where the shoe rests on its parallels); only then the die set plate steel is made stronger (C45 → a 220 MPa plate steel)."""
+def test_sheet_shoe_over_its_steel_takes_the_cheaper_of_thicker_and_stronger_steel(monkeypatch):
+    """Owner 18 Dec 2026, "cheapest fix first" (replaces "thicker first" for plates / shoes): a C45 shoe over its 120 MPa that bends
+    little (131 MPa, as the real test die) can be made thicker or of a stronger plate steel; each step prices both with the real
+    tool cost calculation and takes the cheaper one. Here a 5 mm thicker shoe (+₹ a few hundred) is cheaper than a 4140 die set
+    (+₹ a few thousand), so thicker is taken while it helps; when thickness helps no more the steel is changed and the FEA passes."""
     from backend.app import die_support, mould_db
     pid = _sheet_part("FU11")
     seen = _fake_stress(monkeypatch, "Bottom shoe", 131.0)
@@ -365,19 +366,89 @@ def test_sheet_shoe_over_its_steel_gets_thicker_first_then_a_stronger_plate_stee
     last = _run(pid, ceiling_pct=500)["last"]
     assert last["result"] == "Pass", last
     levers = [s["lever"] for s in last["steps"]]
-    assert levers[-1] == "grade" and "grade" not in levers[:-1] and len(levers) >= 2, levers    # thicker first, steel last
-    steel_step = last["steps"][-1]
-    assert "thicker helps no more" in steel_step["what"] and "C45 / S50C →" in steel_step["what"]
+    assert levers[-1] == "grade" and "grade" not in levers[:-1] and len(levers) <= 4, levers
+    # the thicker step on the same parallels says both prices and took the cheaper (thicker)
+    cmp_ = [s["what"] for s in last["steps"] if "Cheapest fix first" in s["what"]]
+    assert cmp_ and "Cheapest fix first: thicker +₹" in cmp_[0], cmp_
+    t_inr, s_inr = (float(x.split("+₹")[1].split(" ")[0].replace(",", "")) for x in cmp_[0].split("Cheapest fix first:")[1].split("against"))
+    assert 0 < t_inr < s_inr
+    assert "C45 / S50C →" in last["steps"][-1]["what"]
     thick, steel, allow = seen[-1]
     assert R["shoe_fix_max_mm"] >= thick > seen[0][0] and steel != "C45 / S50C" and allow == 220.0
-    assert len(levers) <= 4                                   # no steps wasted on thickness that does not help
     rows = {r["code"]: r for r in mould_db.tables()["tool_materials"]}
     assert rows[steel]["material_type"] == rows["C45 / S50C"]["material_type"] and "pin" not in steel.lower()
-    # the Tool BOM die set line carries the new steel, and the design's shoes are drawn of it
+    # the Tool BOM die set line carries the new steel, priced higher, and the design's shoes are drawn of it
     ti = register.part_detail(pid, with_rm=False)["tool_inputs"]
     assert any(k.endswith("|__base__") and v.get("grade") == steel for k, v in (ti.get("bom") or {}).items())
     _, _, designs = register.tool_designs(pid)
     assert any(c.material == steel for _, des in designs for c in des["components"] if c.name.startswith("Bottom shoe"))
+
+
+def test_cheapest_fix_first_takes_the_stronger_steel_when_it_costs_less(monkeypatch):
+    """The same C45 shoe, but here the stronger steel prices below the thicker shoe: after the parallels the steel is changed at
+    once (no thicker steps), and the FEA passes. The step says both prices."""
+    from backend.app import die_support
+    pid = _sheet_part("FU13")
+    _fake_stress(monkeypatch, "Bottom shoe", 131.0)
+    monkeypatch.setattr(die_support, "rules", _rules_small)
+    real = register.tool_cost_if
+
+    def priced(part_id, patch):
+        v = real(part_id, patch)
+        bom = (patch.get("tool_inputs") or {}).get("bom") or {}
+        thick = any((x or {}).get("shoe_mm", 0) > (x or {}).get("shoe_base_mm", 1e9)
+                    for x in ((patch.get("sheet_inputs") or {}).get("die_support") or {}).get("dies", {}).values())
+        return v + (50000.0 if thick and not any(k.endswith("|__base__") for k in bom) else 0.0)   # thicker made dearer
+    monkeypatch.setattr(register, "tool_cost_if", priced)
+    fea.run(pid)
+    last = _run(pid, ceiling_pct=500)["last"]
+    assert last["result"] == "Pass", last
+    levers = [s["lever"] for s in last["steps"]]
+    assert levers == ["support", "grade"], levers                  # parallels, then the cheaper stronger steel at once
+    w = last["steps"][-1]["what"]
+    assert "Cheapest fix first: stronger steel" in w and "instead of a thicker shoe" in w, w
+
+
+def test_mould_b_plate_over_its_steel_takes_the_cheaper_of_thicker_and_stronger_steel(monkeypatch):
+    """Moulds, the same rule: the B plate rests on pillars (no more help) and is over its steel's stress only; each step prices a
+    thicker B plate / bigger base against a stronger mould base plate steel and takes the cheaper; the FEA passes."""
+    pid, own = _mould_with_pillars_used_up("FU15", monkeypatch)
+    fea.run(pid)     # the B plate's own steel and limit
+    lim = next(r for r in fea.latest(pid, register.tool_designs(pid)[1]["rev"]).values() if r["name"].startswith("B plate"))
+    seen = _fake_stress(monkeypatch, "B plate", float(lim["limit_stress_mpa"]) + 15)
+    fea.run(pid)
+    last = _run(pid, ceiling_pct=500)["last"]
+    assert last["result"] == "Pass", last
+    assert last["steps"][-1]["lever"] == "grade" and "mould base plate steel" in last["steps"][-1]["what"]
+    assert any("Cheapest fix first" in s["what"] for s in last["steps"]), [s["what"] for s in last["steps"]]
+    assert seen[-1][1] != lim["steel"] and seen[-1][2] > float(lim["limit_stress_mpa"])
+    ti = register.part_detail(pid, with_rm=False)["tool_inputs"]
+    assert (ti.get("bom") or {}).get("__base__", {}).get("grade") == seen[-1][1]
+
+
+def test_die_set_in_a_stronger_plate_steel_costs_its_extra_steel_value():
+    """Root cause found for "cheapest fix first": a die set / mould base has a catalogue price for its catalogue plate steel, and
+    a stronger steel chosen on the Tool BOM cost nothing more (C45 → EN19 die set: +₹0), so a steel change always looked free.
+    Now it costs the catalogue price + base weight × (rate of the new steel - rate of the catalogue steel)."""
+    from backend.app import rates
+    pid = _sheet_part("FU14")
+    register.compute_tool(pid, "test")
+    tr0 = register.tool_trace(pid)
+    line0 = next(x for x in tr0["lines"] if x.get("is_base"))
+    key, cat = line0["key"], line0["grade"]
+    assert cat == "C45 / S50C"
+    r = client.put(f"/api/parts/{pid}/tool-bom/grade", json={"keys": [key], "grade": "EN19 (42CrMo4) plates"})   # Tool BOM page
+    assert r.status_code == 200, r.text
+    register.compute_tool(pid, "test: EN19 die set")
+    tr1 = register.tool_trace(pid)
+    line1 = next(x for x in tr1["lines"] if x["key"] == key)
+    country, as_of = tr1["country"], tr1["as_of"]
+    r_new = rates.lookup("tool_material", "EN19 (42CrMo4) plates", country, as_of)["value"]
+    r_cat = rates.lookup("tool_material", cat, country, as_of)["value"]
+    extra = line0["weight_each_kg"] * (r_new - r_cat)
+    assert extra > 0 and line1["grade"].startswith("EN19")
+    assert abs(line1["total"] - (line0["total"] + extra)) < 1.0, (line0["total"], line1["total"], extra)
+    assert tr1["value_inr"] > tr0["value_inr"]
 
 
 def test_forging_dies_keep_the_forging_design_rule_not_the_steel_limit(monkeypatch):
