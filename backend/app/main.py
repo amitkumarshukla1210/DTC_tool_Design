@@ -1672,6 +1672,64 @@ def parts_correction_release(part_id: int, data: dict):
         raise HTTPException(400, str(exc)) from None
 
 
+# ---------- part 3D corrections from Simulation 1 (roadmap stage 79) ----------
+
+def _fix_ids(ids: Optional[str]):
+    """'a,b' -> ['a', 'b']; missing -> None (every item the software can make); '' -> [] (nothing ticked)."""
+    return None if ids is None else [x for x in ids.split(",") if x]
+
+
+@app.get("/api/parts/{part_id}/part-fix")
+def parts_part_fix(part_id: int, ids: Optional[str] = None):
+    """Fix part 3D: every problem found, the draft with the ticked items, the list for CAD and the cost impact."""
+    try:
+        return register.part_fix_plan(part_id, _fix_ids(ids))
+    except (register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/part-fix/history")
+def parts_part_fix_history(part_id: int):
+    return register.part_fix_history(part_id)
+
+
+@app.get("/api/parts/{part_id}/part-fix/cad")
+def parts_part_fix_cad(part_id: int):
+    try:
+        return register.part_fix_cad(part_id)
+    except (register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/part-fix/cad.{kind}")
+def parts_part_fix_cad_file(part_id: int, kind: str):
+    try:
+        data, media, name = register.part_fix_cad_file(part_id, kind)
+    except (register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(data, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/parts/{part_id}/part-fix.{kind}")
+def parts_part_fix_file(part_id: int, kind: str, ids: Optional[str] = None):
+    try:
+        data, media, name = register.part_fix_file(part_id, kind, _fix_ids(ids))
+    except (register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+    return Response(data, media_type=media, headers={"Content-Disposition": f'{"inline" if kind == "png" else "attachment"}; filename="{name}"'})
+
+
+@app.post("/api/parts/{part_id}/part-fix")
+def parts_part_fix_approve(part_id: int, data: dict):
+    """Approve the draft: {ids?: [..] (missing = every item), rev?, change_note?} -> a new part revision."""
+    ids = data.get("ids")
+    try:
+        return register.part_fix_approve(part_id, None if ids is None else [str(x) for x in ids], data.get("rev") or "",
+                                         data.get("change_note") or "")
+    except (register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 # ---------- detailed tool design: 3D, drawings, release pack (roadmap stage 27) ----------
 
 def _design_error(fn):
