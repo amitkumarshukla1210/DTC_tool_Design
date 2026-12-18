@@ -357,3 +357,26 @@ def test_an_item_the_software_cannot_make_is_not_offered_only_listed_for_cad(tmp
     assert rib and "could not make it" in rib[0]["why_not"]
     part = _plan(pid, [i["id"] for i in plan["items"]])            # ticked by hand: still only on the CAD list
     assert "rib" not in {i["kind"] for i in part["items"]} and [c for c in part["cad"] if c["kind"] == "rib"]
+
+
+def test_sharp_bend_red_in_the_crack_check_is_offered_and_fixed_end_to_end(tmp_path):
+    """Flow check sample sheet_progressive_high (sheet_metal_bracket.step, 2 mm CRCA, sharp R0 bend): the design rule read the
+    default radius (1 x t, passed) while Simulation 1 read R0 from the flat pattern (100 % strain, red). Root cause: the plan
+    offered a bend radius only when the design rule failed. Now a red bend in the crack check is offered too, at the larger of
+    min_bend_r_factor x t and the smallest radius the crack rule passes; after the approval no bend is red."""
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[1] / "samples" / "sheet_metal_bracket.step"
+    s = cq.importers.importStep(str(src)).val()
+    pid = _add(tmp_path, s, "R4B-1", "Mild steel CRCA / HR", "sheet_metal_progressive")
+    before = client.get(f"/api/parts/{pid}/crack-check").json()["rows"]
+    assert [r["status"] for r in before if r["feature"] == "bend"] == ["red"]
+    plan = _plan(pid)
+    bend = [i for i in plan["items"] if i["kind"] == "bend_radius"]
+    assert len(bend) == 1 and bend[0]["now"] == "R0" and bend[0]["needed"].startswith("R2 "), bend
+    need = pc.radius_needed("bend", "R", 0.0, {"t": 2.0, "angle_deg": 90.0}, "Mild steel CRCA / HR", 0.5, 20)
+    assert need is not None and need <= 2.0
+    r = client.post(f"/api/parts/{pid}/part-fix", json={})
+    assert r.status_code == 200, r.text
+    after = client.get(f"/api/parts/{pid}/crack-check").json()
+    assert after["rev"] == "B" and after["counts"]["red"] == 0, after["rows"]
+    assert _plan(pid)["items"] == []

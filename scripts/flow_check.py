@@ -142,7 +142,16 @@ def simulation_1(f, P, pt):
             # Fix part 3D, as on the Simulation page: the correction the software offers becomes the next part revision
             st, cor = f.get(f"{P}/correction")
             if st != 200 or not cor.get("changes"):
-                return _v("Fail", f"crack check: {c.get('red')} red, no 3D correction offered (stage 79)", **c)
+                # stage 79 (R4): the Fix part 3D draft also corrects what the crack check finds (e.g. a sharp bend)
+                st, plan = f.get(f"{P}/part-fix")
+                if st != 200 or not plan.get("changed"):
+                    return _v("Fail", f"crack check: {c.get('red')} red, no 3D correction offered (stage 79)", **c)
+                st, ap = f.post(f"{P}/part-fix", {})
+                if st != 200:
+                    return _v("Fail", "Fix part 3D approval: " + _detail(ap), **c)
+                a = ap["approval"]
+                fixes.append(f"Rev {a['from_rev']} → {a['to_rev']}: " + ", ".join(f"{x['what']} {x['now']} → {x['needed']}" for x in a["done"]))
+                continue
             dflt = cor.get("defaults") or {}
             what = {ch.get("what", "") for ch in cor["changes"]}           # release only what the page offers to change
             body = {"change_note": cor.get("change_note") or "flow check"}

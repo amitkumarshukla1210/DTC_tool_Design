@@ -437,22 +437,27 @@ def fix_box_corner(shape, b: dict, new_r: float, t: float):
     return _one_solid(s, shape.Volume(), 0.2)
 
 
-def corner_radius_needed(r_now: float, depth: float, t: float, material: str, step: float, r_max: float) -> float | None:
-    """Smallest inside corner radius (in steps) for which the crack check of the corner passes; None if none below r_max."""
+def radius_needed(feature: str, var: str, r_now: float, extra: dict, material: str, step: float, r_max: float) -> float | None:
+    """Smallest radius `var` (in steps above r_now) for which the crack rule of `feature` passes; None if none up to r_max."""
     from . import crack_check, formula, mould_db
     params = {k: float(v) for k, v in master_data.parameters("sheet_metal").items() if isinstance(v, (int, float))}
     menv, _, _ = crack_check.material_env(material)
-    rule = next((r for r in mould_db.tables().get("crack_rules") or [] if r["feature"] == "corner"), None)
+    rule = next((r for r in mould_db.tables().get("crack_rules") or [] if r["feature"] == feature), None)
     if rule is None:
         return None
-    env = params | menv | {"t": t, "draw_depth": depth}
+    env = params | menv | extra
     r = math.ceil((r_now + 1e-6) / step) * step
     while r <= r_max + 1e-9:
-        e = env | {"corner_r": r}
+        e = env | {var: r}
         if float(formula.evaluate(rule["value_formula"], e)) <= float(formula.evaluate(rule["limit_formula"], e)):
             return round(r, 3)
         r += step
     return None
+
+
+def corner_radius_needed(r_now: float, depth: float, t: float, material: str, step: float, r_max: float) -> float | None:
+    """Smallest inside corner radius (in steps) for which the crack check of the corner passes; None if none below r_max."""
+    return radius_needed("corner", "corner_r", r_now, {"t": t, "draw_depth": depth}, material, step, r_max)
 
 
 # ---------- 4/5. ribs and walls: pairs of parallel flat faces with the material between them ----------
@@ -760,9 +765,29 @@ def find(shape, ctx: dict) -> list[dict]:
                                  "Deeper than one draw can make: cracks at the punch radius", False,
                                  "suggested only (roadmap stage 79): the depth is a product decision - change it in CAD, or plan a redraw"))
         failed = set(ctx.get("failed") or [])
-        if "bend_radius" in failed:
-            out.append(_item("bend_radius", "bend_radius", "Bend radius", "bends below the minimum", f"R{R:g}",
-                             f"R{ctx['radius_mm']:g} (min_bend_r_factor × t)", "Cracks on the outside of the bend"))
+        red_bend = [r for r in ctx.get("crack_rows") or [] if r["feature"] == "bend" and r["status"] == "red"]
+        if "bend_radius" in failed or red_bend:
+            # the design rule reads the radius typed / found on bend cylinders (a sharp bend has none: the default radius
+            # is used there), Simulation 1 reads the flat pattern; a red crack row on a bend is corrected the same way.
+            from . import part_fix
+            geo = [b["r"] for b in part_fix.bends(shape, t)]
+            r_now = min(geo) if geo else R
+            need, how = float(ctx["radius_mm"]), "min_bend_r_factor × t"
+            if red_bend:
+                r_max = max(10 * t, need)
+                crack = radius_needed("bend", "R", r_now, {"t": t, "angle_deg": 90.0}, ctx["material"],
+                                      param(pt, "fix_corner_step_mm"), r_max)
+                if crack is None:
+                    out.append(_item("bend_radius", "bend_radius", "Bend radius", f"{len(geo) or 'all'} bend(s)", f"R{r_now:g}",
+                                     "-", red_bend[0]["message"], False,
+                                     f"no inside radius up to R{r_max:g} passes the crack check: another material or "
+                                     "thickness (CAD / product decision)"))
+                elif crack > need:
+                    need, how = crack, "smallest radius the crack check passes"
+            if not red_bend or crack is not None:
+                out.append(_item("bend_radius", "bend_radius", "Bend radius", "bends below the minimum", f"R{r_now:g}",
+                                 f"R{need:g} ({how})", (red_bend[0]["message"] if red_bend else "Cracks on the outside of the bend"),
+                                 data={"r": need}))
         if "hole_diameter" in failed:
             out.append(_item("small_holes", "small_holes", "Hole too small", "holes below the minimum", "-",
                              f"Ø{ctx['hole_mm']:g} (min_hole_factor × t)", "The punch breaks or the hole tears"))
@@ -840,7 +865,8 @@ def apply(shape, items: list[dict], chosen: set[str], ctx: dict):
                     s = fix_box_corner(s, b, d["r"], float(ctx["t"]))
             elif k == "bend_radius":
                 from . import part_fix
-                s, _ = part_fix.fix_bend_radius(s, float(ctx["t"]), float(ctx["radius_mm"]), only_below=float(ctx["radius_mm"]))
+                r = float((d or {}).get("r") or ctx["radius_mm"])
+                s, _ = part_fix.fix_bend_radius(s, float(ctx["t"]), r, only_below=r)
             elif k == "small_holes":
                 from . import part_fix
                 s, _ = part_fix.fix_small_holes(s, float(ctx["t"]), float(ctx["hole_mm"]))
