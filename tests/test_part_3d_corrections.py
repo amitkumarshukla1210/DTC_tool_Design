@@ -254,3 +254,72 @@ def test_other_processes_are_refused_with_the_reason(tmp_path):
     pid = add_part(project("R4M"), "machined_block.step", "C45 (EN8) bar", "machined", "R4M-1")
     r = client.get(f"/api/parts/{pid}/part-fix")
     assert r.status_code == 400 and "moulded and cast parts" in r.json()["detail"]
+
+
+def test_drawn_tray_corner_end_to_end_crack_check_passes_after(tmp_path):
+    """EDD tray 300 x 200 x 80, 1 mm, inside corner R5: the crack check is red at the corners; the draft raises the corner to
+    the smallest radius that passes; after the approval the crack check of the new revision has no red corner."""
+    s = cq.Workplane("XY").box(300, 200, 80).edges("|Z").fillet(6).faces("<Z").edges().fillet(5).faces(">Z").shell(-1.0).val()
+    pid = _add(tmp_path, s, "R4T-1", "CRCA D513 EDD (deep drawing)", "sheet_metal_multistage")
+    before = client.get(f"/api/parts/{pid}/crack-check").json()["rows"]
+    assert [r["status"] for r in before if r["feature"] == "corner"] == ["red"]
+    plan = _plan(pid)
+    corner = [i for i in plan["items"] if i["kind"] == "box_corner"]
+    assert len(corner) == 1 and corner[0]["now"] == "R5 (inside)"
+    need = float(corner[0]["needed"].split()[0][1:])
+    assert need == pc.corner_radius_needed(5.0, 79.0, 1.0, "CRCA D513 EDD (deep drawing)", 0.5, 1e9)
+    r = client.post(f"/api/parts/{pid}/part-fix", json={"ids": ["box_corner"]})
+    assert r.status_code == 200, r.text
+    after = client.get(f"/api/parts/{pid}/crack-check").json()["rows"]
+    corners = [r for r in after if r["feature"] == "corner"]
+    assert corners and all(r["status"] != "red" for r in corners), corners
+    assert sorted(round(b["r"], 2) for b in pc.box_corners(_current_shape(pid), 1.0, 79)) == [need] * 4
+
+
+def test_forging_inside_corner_gets_the_forging_fillet_end_to_end(tmp_path):
+    """Forging rule: inside corners R3 (fix_fillet_min_mm, forging), no wall factor."""
+    hub = cq.Workplane("XY").circle(60).extrude(15).faces(">Z").workplane().circle(30).extrude(25)
+    pid = _add(tmp_path, hub.val(), "R4F-1", "C45 (EN8) forging steel", "forging_hot_closed")
+    plan = _plan(pid)
+    f = [i for i in plan["items"] if i["kind"] == "fillet"]
+    assert len(f) == 1 and f[0]["where"] == "1 edge(s)" and f[0]["needed"].startswith("R3.00 mm")
+    assert client.post(f"/api/parts/{pid}/part-fix", json={"ids": ["fillet"]}).status_code == 200
+    s = _current_shape(pid)
+    assert pc.sharp_edges(s, 20) == []
+    # the R3 fillet ring round the hub: area (1 - π/4) R², its centroid R (10 - 3π) / (12 - 3π) out from the corner (Pappus)
+    ring = (1 - np.pi / 4) * 9 * 2 * np.pi * (30 + 3 * (10 - 3 * np.pi) / (12 - 3 * np.pi))
+    assert s.Volume() - hub.val().Volume() == pytest.approx(ring, rel=1e-3)
+
+
+def test_die_casting_rib_rule_is_0_8_of_the_wall():
+    s = pc.solid(cq.Workplane("XY").box(120, 80, 30).faces(">Z").shell(-3.0)
+                 .union(cq.Workplane("XY").workplane(offset=-12).rect(3, 70).extrude(15)).val())
+    assert [x["target"] for x in pc.ribs(s, 3.0, pc.param("die_casting", "fix_rib_wall_ratio"))] == [2.4]
+    assert pc.ribs(s, 3.0, 1.0) == []                     # a 3 mm rib is not thicker than 1.0 x 3 mm
+
+
+def test_thin_wall_made_thicker_inside_outside_kept():
+    outer = cq.Workplane("XY").box(120, 80, 30)
+    inner = cq.Workplane("XY").box(120 - 2.5 - 1.0, 75, 30).translate(((2.5 - 1.0) / 2, 0, 2.5))   # +X wall 1.0 mm
+    s = pc.solid(outer.cut(inner).val())
+    w = pc.walls(s, 2.5, 0.5, 1.6, 4, np.array([0, 0, 1.0]))
+    assert [(round(x["gap"], 3), x["kind"]) for x in w] == [(1.0, "thin")]
+    new = pc.fix_wall(s, w[0], 2.5)
+    assert new.Volume() - s.Volume() == pytest.approx(1.5 * 75 * 27.5, rel=1e-4)
+    assert new.BoundingBox().xmax == pytest.approx(60) and pc.walls(new, 2.5, 0.5, 1.6, 4, np.array([0, 0, 1.0])) == []
+
+
+def test_output_pack_holds_the_list_for_cad():
+    from backend.app import output_pack
+    for pt in ("plastic", "die_casting", "sheet_metal", "forging"):
+        paths = {x.get("path") for x in output_pack.catalogue(pt)}
+        assert {"part-fix/cad.pdf", "part-fix/cad.xlsx"} <= paths, pt
+
+
+def test_part_page_offers_fix_part_3d_and_the_step_fix_names_it():
+    from pathlib import Path
+    from backend.app import step_revs
+    js = (Path(__file__).resolve().parents[1] / "frontend" / "parts.js").read_text()
+    assert js.count('id="pfOpen"') == 3                       # moulded / cast, sheet metal, forging
+    assert "/part-fix/cad.pdf" in js and "/part-fix/cad.xlsx" in js and "Approve: make revision" in js
+    assert "Fix part 3D" in step_revs.FIX["sim1"][1]

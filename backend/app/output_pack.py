@@ -70,6 +70,9 @@ COSTS = [_get("tool_cost", "tool-cost/export.xlsx", "Tool cost (Excel)"), _get("
          _get("part_cost", "vs-country/export.xlsx", "Part / tool / RM cost by country, line by line (Excel)"),
          _get("part_cost", "vs-country/export.pdf", "Part / tool / RM cost by country, line by line (PDF)")]
 PART_2D = [_get("2d", "drawing.pdf", "Part drawing (PDF)"), _get("2d", "drawing.dxf", "Part drawing (DXF)")]
+# stage 79 (R4, owner's decision 6): what the part 3D correction rules do not change, for the CAD team
+CAD_LIST = [_get("sim", "part-fix/cad.pdf", "List for CAD: part problems the rules do not change (PDF)"),
+            _get("sim", "part-fix/cad.xlsx", "List for CAD: part problems the rules do not change (Excel)")]
 
 CATALOGUE = {
     "mould": [_job("sim", "flow-simulation", "Flow simulation", {"gate_from": "design", "video": True}),
@@ -82,7 +85,7 @@ CATALOGUE = {
               _get("3d", "tool-design.html", "3D viewer (HTML)", 2),
               _get("3d", "shot.step", "Shot 3D: parts of every cavity + sprue, runner, gates, overflows / risers (STEP)", 2),
               _get("sim", "simulation/report.pdf", "Simulation report (PDF)", 2), _get("sim", "simulation/video", "Simulation video", 2),
-              _get("sim", "process-parameters.pdf", "Process parameters, first trial (PDF)"),
+              _get("sim", "process-parameters.pdf", "Process parameters, first trial (PDF)"), *CAD_LIST,
               _get("sim", "process-parameters.xlsx", "Process parameters, first trial (Excel)"),
               {"group": "sim", "kind": "runs", "label": "Saved simulation runs (PDF, video)", "weight": 1.0},
               {"group": "fea", "kind": "fea", "path": "fea", "label": "FEA results (Excel, pictures)", "weight": 1.0},
@@ -96,6 +99,7 @@ CATALOGUE = {
                     _get("3d", "tool-design.html", "3D viewer (HTML)", 2),
                     _get("strip", "sheet-layout/strip.dxf", "Strip layout (DXF)"), _get("strip", "sheet-layout/blank.dxf", "Developed blank (DXF)"),
                     _get("sim", "forming-simulation.pdf", "Forming simulation (PDF)", 2), _get("sim", "forming-simulation.video", "Forming simulation video", 2),
+                    *CAD_LIST,
                     {"group": "fea", "kind": "fea", "path": "fea", "label": "FEA results (Excel, pictures)", "weight": 1.0},
                     *COSTS, _get("po", "po-pack.zip", "PO pack (ZIP)", 2), _get("po", "production-data.xlsx", "Production data (Excel)"),
                     _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],
@@ -118,7 +122,7 @@ CATALOGUE = {
                 _get("2d", "forging/drawing.pdf", "Forging drawing (PDF)"), _get("2d", "forging/sequence.pdf", "Forging sequence (PDF)"), *PART_2D,
                 _get("3d", "tool-design.step", "3D finisher die (STEP)", 2), _get("3d", "tool-design.stl", "3D finisher die (STL)", 2),
                 _get("3d", "tool-design.html", "3D viewer (HTML)", 2),
-                _get("sim", "forging/fill.pdf", "Fill check (PDF)"), _get("sim", "forging/fill.video", "Fill check video", 2),
+                _get("sim", "forging/fill.pdf", "Fill check (PDF)"), _get("sim", "forging/fill.video", "Fill check video", 2), *CAD_LIST,
                 {"group": "fea", "kind": "fea", "path": "fea", "label": "FEA results (Excel, pictures)", "weight": 1.0},
                 *COSTS, _get("po", "po-pack.zip", "PO pack (ZIP)", 2), _get("po", "production-data.xlsx", "Production data (Excel)"),
                 _get("po", "drawing-data.xlsx", "Drawing data (Excel)")],

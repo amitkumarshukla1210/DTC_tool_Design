@@ -474,8 +474,9 @@ function forgingBlock(p) {
         <a class="link" href="/api/parts/${p.id}/forging/sequence.pdf">⬇ Sequence drawing (PDF)</a> ·
         <a class="link" href="/api/parts/${p.id}/forging/fill.pdf">⬇ Fill check (PDF)</a> ·
         <a class="link" href="/api/parts/${p.id}/forging/fill.video">⬇ Fill check video</a>
-        <button type="button" class="btn btn-outline small" id="fgFill">Show the fill check</button></p>
-      <div id="fgFillOut"></div></div>
+        <button type="button" class="btn btn-outline small" id="fgFill">Show the fill check</button>
+        <button type="button" class="btn btn-primary small" id="pfOpen">Fix part 3D</button></p>
+      <div id="fgFillOut"></div><div id="fixBox"></div></div>
     <details class="card add-insert" id="tdBox" data-tab="design"><summary class="btn btn-outline small">Forging die design: 3D die set, drawings (PDF / DXF), FEA</summary>
       <p class="note">Finisher (impression, flash land and gutter), blocker / fuller when the part needs one, trim &amp; pierce die and die holders,
         designed in 3D with the die block sizes of the die cost above; a drawing of every made part, release pack, die stress FEA.
@@ -1194,7 +1195,7 @@ ROOT.addEventListener("click", async (e) => {
         <ul>${r.corrections.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
         ${part.loop ? `<button type="button" class="btn btn-outline small" id="simToLoop" data-status="${r.corrections.length ? "corrections_required" : "simulation_ok"}"
           data-comment="${esc(r.corrections.join(" "))}">Put this result in the Design loop form</button>` : ""}
-        ${m.draft_low_cm2 > 0 ? `<button type="button" class="btn btn-primary small" id="fixOpen">Correct the 3D model (draft)</button>` : ""}
+        <button type="button" class="btn btn-primary small" id="pfOpen">Fix part 3D</button>
         <div id="fixBox"></div>
         <p>Opening ${esc(r.opening_axis.toUpperCase())} · wall ${fmt(r.wall_mm, 2)} mm · low draft ${fmt(m.draft_low_cm2, 1)} cm² · sink risk ${fmt(m.sink_risk_cm2, 1)} cm² ·
           thin ${fmt(m.thin_cm2, 1)} cm² · undercut ${fmt(m.undercut_cm2, 1)} cm²${r.sampled ? " (faces sampled)" : ""}<br/>
@@ -1258,8 +1259,9 @@ ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "fgFill") return forgingFillLoad();
   if (e.target.id === "tdCavities") return cavitiesForm(false);
   if (e.target.id === "tdMachine") return machineForm(false);
-  if (e.target.id === "fixOpen") return fixPreview(true);
-  if (e.target.id === "fixRefresh") return fixPreview(false);
+  if (e.target.id === "pfOpen") return partFixLoad(null);
+  if (e.target.id === "pfRefresh") return partFixLoad(partFixTicked());
+  if (e.target.id === "pfApprove") return partFixApprove();
   if (e.target.id === "simToLoop") {
     const { status: target, comment } = e.target.dataset;
     // not yet at Simulation (e.g. still Uploaded / Concept tool): move there first, step by step, then fill the form
@@ -1953,8 +1955,7 @@ function simResultBox(p) {
       data-comment="${esc(comment)}">Put this result in the Design loop form</button>` : ""}
     <p class="note downloads"><b>Simulation report</b>: <a class="link" href="/api/parts/${p.id}/forming-simulation.pdf">⬇ PDF</a> ·
       <a class="link" href="/api/parts/${p.id}/forming-simulation.video" title="Takes about 15 s to make">▶ Video (MP4)</a>
-      ${s.problems.some((x) => ["bend_radius", "hole_diameter"].includes(x.check)) ?
-        ` · <button type="button" class="btn btn-primary small" id="fixOpen">Correct the 3D model</button>` : ""}</p>
+      · <button type="button" class="btn btn-primary small" id="pfOpen">Fix part 3D</button></p>
     <div id="fixBox"></div>
     <span class="note">Details: <i>Sheet-metal tools</i> below (operations, forces, strip layout, blank DXF).</span>
     ${processBox(p)}</div>`;
@@ -1970,43 +1971,68 @@ function processBox(p) {
     <span class="status" id="ppStatus"></span><div id="ppOut"></div></details>`;
 }
 
-// 3D correction after the simulation: preview, download, release as a new revision (stage 27)
-function fixQuery() {
-  const f = $("fixForm");
-  const q = new URLSearchParams();
-  if (f?.elements.radius?.value) q.set("radius", f.elements.radius.value);
-  if (f?.elements.hole?.value) q.set("hole", f.elements.hole.value);
-  if (f?.elements.draft?.value) q.set("draft", f.elements.draft.value);
-  return q.toString();
+// Fix part 3D (stage 79, R4): every problem Simulation 1 and the design rules find, one draft with ticks, the list for CAD,
+// approval by any logged-in user (name and date kept) = one new part revision; the later steps then run again by themselves
+function partFixTicked() {
+  return [...document.querySelectorAll("#pfForm input[name=pf]:checked")].map((x) => x.value);
 }
-async function fixPreview(first) {
+function partFixIds(ids) {
+  return ids === null ? "" : `?ids=${encodeURIComponent(ids.join(","))}`;
+}
+async function partFixLoad(ids) {
   const box = $("fixBox");
+  if (!box) return;
+  window.PartTabs?.toActive(box);
+  box.innerHTML = '<p class="status">Reading the 3D model and making the corrected draft…</p>';
+  let r, hist = [];
   try {
-    const r = await api(`/api/parts/${part.id}/correction${first ? "" : "?" + fixQuery()}`);
-    const q = first ? "" : fixQuery();
-    if (first) {
-      box.innerHTML = `<form id="fixForm" class="card grid2">
-        <p class="span2 note">The software changes the 3D model; the outside dimensions stay, holes and other features are kept.
-          Check the picture, download the STEP if you want, then release it as a new revision (old revisions stay).</p>
-        ${r.defaults.kind === "mould" ? `<label>Draft on the walls (°) <input name="draft" type="number" step="0.1" min="0.1" value="${r.defaults.draft_deg}" /></label>
-          <p class="note">Walls along the opening direction ${esc(String(r.defaults.axis).toUpperCase())} get the draft about the parting side; wall thickness kept.
-            Thick sections, ribs and thin walls: in CAD.</p>` : `
-        <label>New inside bend radius (mm) <input name="radius" type="number" step="0.1" min="0" value="${r.changes.some((c) => c.what === "inside bend radius") ? r.defaults.radius_mm : ""}" /></label>
-        <label>Smallest hole (mm) <input name="hole" type="number" step="0.1" min="0" value="${r.changes.some((c) => c.what === "hole diameter") ? r.defaults.hole_mm : ""}" /></label>`}
-        <label>New revision <input name="rev" value="${esc(r.next_rev)}" /></label>
-        <label>What changed <input name="note" value="${esc(r.change_note)}" /></label>
-        <div class="span2" id="fixOut"></div>
-        <div class="span2 dialog-actions"><button type="button" class="btn btn-outline small" id="fixRefresh">Preview again</button>
-          <button type="submit" class="btn btn-primary small">Release as new revision</button></div>
-        <p class="status span2" id="fixStatus"></p></form>`;
-    }
-    $("fixOut").innerHTML = `<p><b>Changes:</b> ${r.changes.map((c) => c.what.startsWith("draft") ? `${esc(c.what)}: ${fmt(c.to_mm, 1)}° on ${c.faces} face(s)`
-      : `${esc(c.what)} ${fmt(c.from_mm, 2)} → ${fmt(c.to_mm, 2)} mm`).join(" · ")}
-        · volume ${fmt(r.volume_before_cm3, 2)} → ${fmt(r.volume_after_cm3, 2)} cm³</p>
-      <img src="/api/parts/${part.id}/correction.png?${q}&t=${Date.now()}" alt="Before (grey) and after (blue)" style="max-width:100%;border:1px solid #ddd" />
-      <p class="note">Left: rev ${esc(r.rev)} · right: corrected. <a class="link" href="/api/parts/${part.id}/correction.step?${q}">⬇ Corrected STEP</a></p>`;
+    [r, hist] = await Promise.all([api(`/api/parts/${part.id}/part-fix${partFixIds(ids)}`), api(`/api/parts/${part.id}/part-fix/history`)]);
+  } catch (err) { box.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  const q = partFixIds(ids);
+  const c = r.cost || {};
+  const row = (i, tick) => `<tr>${tick ? `<td><input type="checkbox" name="pf" value="${esc(i.id)}" ${i.ticked ? "checked" : ""} /></td>` : ""}
+    <td><b>${esc(i.what)}</b></td><td>${esc(i.where)}</td><td>${esc(i.now)}</td><td>${esc(i.needed)}</td><td>${esc(tick ? i.reason : i.why_not || i.reason)}</td></tr>`;
+  box.innerHTML = `<form id="pfForm" class="card"><h4>Fix part 3D · rev ${esc(r.rev)} → draft</h4>
+    <p class="note">The software changes the 3D model by the design rules (Master data → Parameters, <b>EXAMPLE</b> sizes until you replace them).
+      Untick what you do not want, press <i>Preview again</i>, check the picture, then approve. One approval makes one new part revision;
+      Simulation 1 and the later steps then run again by themselves. A problem left after that is shown, never changed without you.</p>
+    ${r.items.length ? `<div class="table-wrap"><table class="cost-table"><thead><tr><th></th><th>Problem</th><th>Where</th><th>Now</th><th>Corrected to</th><th>Why</th></tr></thead>
+      <tbody>${r.items.map((i) => row(i, true)).join("")}</tbody></table></div>` : '<p class="status">Nothing the software can correct in 3D on this revision.</p>'}
+    ${r.items.length ? `<p class="dialog-actions"><button type="button" class="btn btn-outline small" id="pfRefresh">Preview again</button></p>` : ""}
+    ${r.changed ? `<p><b>In the draft:</b> ${r.done.map((i) => esc(i.what) + (i.note ? ` (${esc(i.note)})` : "")).join(" · ")}</p>
+      <p><b>Cost impact (estimate):</b> volume ${fmt(c.volume_before_cm3, 2)} → ${fmt(c.volume_after_cm3, 2)} cm³ (${fmt(c.volume_change_pct, 2)} %)
+        ${c.weight_before_g != null ? ` · weight ${fmt(c.weight_before_g, 1)} → ${fmt(c.weight_after_g, 1)} g` : ""}
+        ${c.rm_cost_before_inr != null ? ` · RM cost ₹${fmt(c.rm_cost_before_inr, 2)} → ₹${fmt(c.rm_cost_after_inr, 2)} (${c.rm_cost_change_inr >= 0 ? "+" : ""}₹${fmt(c.rm_cost_change_inr, 2)})` : ""}
+        <br/><span class="note">${esc(c.basis || "")}</span></p>
+      <img src="/api/parts/${part.id}/part-fix.png${q}${q ? "&" : "?"}t=${Date.now()}" alt="Now (grey) and corrected draft (blue)" style="max-width:100%;border:1px solid #ddd" />
+      <p class="note">Left: rev ${esc(r.rev)} · right: corrected draft (top row from above, bottom row from below).
+        <a class="link" href="/api/parts/${part.id}/part-fix.step${q}">⬇ Corrected STEP</a></p>
+      <div class="grid2"><label>New revision <input name="rev" value="${esc(r.next_rev)}" /></label>
+        <label>What changed <input name="note" value="${esc(r.change_note)}" /></label></div>
+      <p class="dialog-actions"><button type="button" class="btn btn-primary small" id="pfApprove">Approve: make revision ${esc(r.next_rev)}</button></p>
+      <p class="note">Your name and the date are kept with the approval for ever.</p>` : ""}
+    <p class="status" id="pfStatus"></p>
+    <h4>List for CAD (${r.cad.length})</h4>
+    ${r.cad.length ? `<div class="table-wrap"><table class="cost-table"><thead><tr><th>Problem</th><th>Where</th><th>Now</th><th>Needed</th><th>Why the software does not change it</th></tr></thead>
+      <tbody>${r.cad.map((i) => row(i, false)).join("")}</tbody></table></div>` : '<p class="note">Nothing: every problem found can be corrected by the software.</p>'}
+    <p class="downloads"><a class="link" href="/api/parts/${part.id}/part-fix/cad.pdf">⬇ List for CAD (PDF)</a> ·
+      <a class="link" href="/api/parts/${part.id}/part-fix/cad.xlsx">⬇ List for CAD (Excel)</a></p>
+    ${hist.length ? `<details><summary>Approved corrections (${hist.length})</summary><ul>${hist.map((h) =>
+      `<li>${esc(h.at)} · ${esc(h.by)} · rev ${esc(h.from_rev)} → <b>${esc(h.to_rev)}</b> · ${h.done.map((x) => esc(x.what)).join(", ")}</li>`).join("")}</ul></details>` : ""}
+    </form>`;
+}
+async function partFixApprove() {
+  const f = $("pfForm").elements;
+  const ids = partFixTicked();
+  status($("pfStatus"), "Making the new revision and working the costs out again…");
+  try {
+    const r = await api(`/api/parts/${part.id}/part-fix`, { method: "POST", body: JSON.stringify({ ids, rev: f.rev.value, change_note: f.note.value }) });
+    await openPart(part.id);
+    await search();
+    status($("loopStatus") || $("status"), `Revision ${r.approval.to_rev} made from the corrected 3D (approved by ${r.approval.by}, ${r.approval.at}). `
+      + "Simulation 1 and the later steps run again by themselves: see the Revisions tab.", "ok");
   } catch (err) {
-    box.innerHTML = `<p class="status error">${esc(err.message)}</p>`;
+    status($("pfStatus"), err.message, "error");
   }
 }
 
@@ -2654,23 +2680,6 @@ function loopBlock(p) {
 }
 
 ROOT.addEventListener("submit", async (e) => {
-  if (e.target.id === "fixForm") {
-    e.preventDefault();
-    const f = e.target.elements;
-    status($("fixStatus"), "Releasing the corrected model…");
-    try {
-      await api(`/api/parts/${part.id}/correction`, { method: "POST", body: JSON.stringify({
-        radius_mm: f.radius?.value ? Number(f.radius.value) : null, hole_mm: f.hole?.value ? Number(f.hole.value) : null,
-        draft_deg: f.draft?.value ? Number(f.draft.value) : null, rev: f.rev.value, change_note: f.note.value }) });
-      await openPart(part.id);
-      await search();
-      status($("loopStatus") || $("status"), `Revision ${f.rev.value} released with the corrected 3D model; costs recalculated. `
-        + "Move to Simulation to check it.", "ok");
-    } catch (err) {
-      status($("fixStatus"), err.message, "error");
-    }
-    return;
-  }
   if (e.target.id !== "loopForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
