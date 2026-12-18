@@ -1055,7 +1055,10 @@ def run(part_id: int, progress=None) -> dict:
                 if des.get("support_bands") and c.name.lower().startswith("bottom shoe"):
                     strip = tuple(tuple(float(v) for v in b) for b in des["support_bands"])     # stage 78a: on its parallels
             title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
-            lim_s, lim_from = steel_limit(getattr(c, "material", "") or "", R)
+            # owner 18 Dec 2026: forging dies keep their own Design rule (700 MPa EXAMPLE) - the steel limits (about yield / 3)
+            # are for moulds and press tools; found by the flow check (finisher dies 1.2714 at 496 MPa passed before, failed at 370)
+            lim_s, lim_from = (steel_limit(getattr(c, "material", "") or "", R) if pt != "forging"
+                               else (float(R["fea_allow_stress_mpa"]), "Design rules fea_allow_stress_mpa (forging dies)"))
             Rc = dict(R, fea_allow_stress_mpa=lim_s, _steel=getattr(c, "material", "") or "", _limit_from=lim_from)
             shape = note = key = err = None
             try:

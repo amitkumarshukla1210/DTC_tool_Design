@@ -378,3 +378,18 @@ def test_sheet_shoe_over_its_steel_gets_thicker_first_then_a_stronger_plate_stee
     assert any(k.endswith("|__base__") and v.get("grade") == steel for k, v in (ti.get("bom") or {}).items())
     _, _, designs = register.tool_designs(pid)
     assert any(c.material == steel for _, des in designs for c in des["components"] if c.name.startswith("Bottom shoe"))
+
+
+def test_forging_dies_keep_the_forging_design_rule_not_the_steel_limit(monkeypatch):
+    """Owner 18 Dec 2026: the flow check found the forging finisher dies (steel 1.2714, 496 MPa) failing against the steel's
+    370 MPa; before R3 they were checked against the forging Design rule (700 MPa EXAMPLE). Forging keeps its own rule."""
+    seen = _fake_stress(monkeypatch, "Finisher", 496.0)
+    pid = add_part(project("FU12"), "forged_flange.step", "C45 (EN8) forging steel", "forging_hot_closed", "FU12-1")
+    client.put(f"/api/parts/{pid}", json={"annual_volume": 50000})
+    register.compute_tool(pid, "test")
+    out = fea.run(pid)
+    fin = [r for r in out["runs"] if r["name"].startswith("Finisher")]
+    R = fea.rules("forging")
+    assert fin and all(r["ok"] and r["limit_stress_mpa"] == R["fea_allow_stress_mpa"] for r in fin), fin
+    assert R["fea_allow_stress_mpa"] > 496 and all(x[2] == R["fea_allow_stress_mpa"] for x in seen)
+    assert fea.steel_limit("1.2714 (55NiCrMoV7) die block", R)[0] == 370.0        # the steel's own value is still there
