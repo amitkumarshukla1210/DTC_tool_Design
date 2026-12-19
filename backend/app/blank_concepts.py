@@ -22,6 +22,7 @@ shoe corrections (sheet_inputs.die_support.concepts) so both share one tool desi
 
 from __future__ import annotations
 
+import copy
 import threading
 import time
 
@@ -339,7 +340,11 @@ def _preview_one(part_id: int, key: str, item: str) -> dict:
     from .die_support import current as ds_current
     d, rev, designs = register.tool_designs(part_id, key)
     sup = ds_current(d.get("sheet_inputs"))
-    designs = [(k, apply_design(des, "blank_return", sup["dies"].get(key))) for k, des in designs]
+    # a copy of each part: apply_design cuts / closes the parts in place, and `designs` shares them with the kept tool design
+    # (flow check R5, sheet_drawn_large: after this preview the kept design had the closed shoe, so the FEA correction offered
+    # parallels again and the three concepts were gone)
+    designs = [(k, apply_design(dict(des, components=[copy.copy(c) for c in des["components"]], notes=list(des.get("notes") or [])),
+                                "blank_return", sup["dies"].get(key))) for k, des in designs]
     tr = register.tool_trace(part_id)
     jobs = fea.make_jobs(part_id, d, rev, designs, tr, only=lambda des, c: des["key"] == key and c.name.lower().startswith("bottom shoe"))
     if not jobs:

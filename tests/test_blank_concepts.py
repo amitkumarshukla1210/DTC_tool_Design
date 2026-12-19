@@ -125,6 +125,12 @@ def test_preview_then_approve_blank_returned_on_top(monkeypatch):
     assert r.status_code == 200, r.text
     job = sim_jobs.wait(r.json()["job"]["id"], 600)
     assert job["status"] == "done", job
+    # flow check R5 (sheet_drawn_large): the preview closed the opening in the KEPT tool design, so the FEA correction saw room
+    # for parallels again and the three concepts were gone. The preview must leave the kept design as it was.
+    _, _, kept = register.tool_designs(pid)
+    shoe0 = next(c for c in next(x for _, x in kept if x["key"] == "blank")["components"] if c.name.lower().startswith("bottom shoe"))
+    assert [o for o in shoe0.openings if o["label"] == "Slug escape"]
+    assert "blank" in [s["key"] for s in die_support.propose(pid)["stopped"]]
     plan = _plan(pid)
     a = _con(plan, "blank", "blank_return")
     assert a["fea_state"] == "Fail" and a["fea"]["deflection_mm"] == 0.06             # the fake shoe still bends 0.06
