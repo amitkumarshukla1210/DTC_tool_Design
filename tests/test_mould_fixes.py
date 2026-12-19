@@ -1,0 +1,254 @@
+"""Stage 80 (R5) - Fix mould design from Simulation 2.
+
+Root cause (flow check R4, samples plastic_low / diecast_low / eps): Simulation 2 listed sink marks, shrinkage porosity, air
+traps and weak welds as warnings only; Simulation 2 passed while the part would be scrap, nothing offered a mould fix, and
+the simulation did not know vents, overflows, coolers or squeeze pins (only the designed gate points).
+
+Owner's decisions (19 Dec 2026): 1 the defects are a Fail too (block the Tool BOM / cost until fixed or Go with risk);
+2 all five fix types (overflow + vent, vacuum valve, bubbler / jet cooler, squeeze pin, gate added); 3 each fix is modelled in
+the simulation (gate = a real gate; overflow fills last; cooler = colder steel, cooling time worked out again; vent / vacuum /
+squeeze pin clear the defect within a reach of Flow rules, EXAMPLE); 4 one draft with ticks and its cost, one approval by any
+logged-in user = tool design Rev n+1, Simulation 2 runs again, a defect left is shown; 6 EPS walls too thin: no mould fix.
+
+The solver tests run the real fill / cooling solver on small CadQuery parts (a few seconds each); the API tests run the real
+tool design, Simulation 2 and tool cost of the sample plastic_cover.step."""
+
+from __future__ import annotations
+
+import cadquery as cq
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from backend.app import flow_sim, mould_db, mould_fix, process_params, register, sim_jobs, step_revs
+from backend.app.main import app
+from tests.test_rm_cost import add_part, project
+
+client = TestClient(app)
+
+
+# ---------------------------------------------------------------- the solver ----------
+
+def _run(shape, pt, mat, gate, fixes=None, wall=2.5):
+    v, t = shape.tessellate(0.1, 0.3)
+    bb = shape.BoundingBox()
+    facts = {"wall_mm": wall, "part_l": bb.xlen, "part_w": bb.ylen, "part_h": bb.zlen, "volume_cm3": shape.Volume() / 1000,
+             "part_weight_g": shape.Volume() / 1000 * 2.6, "cavities": 1, "projected_area_cm2": bb.xlen * bb.ylen / 100,
+             "density_g_cm3": 2.6}
+    return flow_sim.run([(p.x, p.y, p.z) for p in v], [list(x) for x in t], pt, flow_sim.material(mat), process_params.window(mat),
+                        facts, "z", 1, gate, fixes=fixes)
+
+
+def _area_near(r, kind, at, reach):
+    return sum(c["area_cm2"] for c in r["clusters"].get(kind) or []
+               if np.linalg.norm(np.asarray(c["centre_mm"]) - np.asarray(at)) <= reach)
+
+
+RING = cq.Workplane("XY").circle(100).circle(85).extrude(1.0).val()          # plastic: weak weld + short shot opposite the gate
+FAR = cq.Workplane("XY").box(200, 40, 3).union(cq.Workplane("XY").center(90, 0).rect(20, 40).extrude(-1.0).translate((0, 0, -1.5))).val()
+CUP = cq.Workplane("XY").box(150, 60, 30).faces(">Z").shell(-2.5).val()
+
+
+def test_fix_rules_are_shipped_as_examples():
+    fr = {(r["part_type"], r["name"]): r for r in mould_db.tables()["flow_rules"]}
+    for pt, name in (("plastic", "fix_vent_reach_mm"), ("plastic", "fix_cooler_drop_c"), ("die_casting", "fix_squeeze_reach_mm"),
+                     ("die_casting", "fix_overflow_reach_mm"), ("die_casting", "fix_vacuum_reach_mm"), ("eps", "fix_vent_reach_mm")):
+        assert fr[(pt, name)]["is_example"], (pt, name)
+    dr = mould_db.design_rules("die_casting")
+    assert dr["fix_squeeze_max_cm2"]["is_example"] and dr["fix_vacuum_min_cm2"]["is_example"]
+    els = {(e["part_type"], e["element"]) for e in mould_db.tables()["bom_elements"]}
+    for pt, el in (("plastic", "Bubbler (mould fix)"), ("plastic", "Vent plug (mould fix)"),
+                   ("die_casting", "Vacuum valve / chill block (mould fix)"), ("die_casting", "Overflow & vent machining (mould fix)")):
+        assert (pt, el) in els
+    assert mould_fix.seed() == {"added": 0} and flow_sim.seed()["rules"] == 0                 # idempotent
+
+
+def test_vent_clears_the_weak_weld_within_its_reach():
+    gate = [-99.0, 0.0, 0.5]
+    r0 = _run(RING, "plastic", "ABS", gate, wall=1.1)
+    ww = r0["clusters"]["weak_weld"]
+    assert ww, "the ring has a weak weld opposite the gate"
+    at = ww[0]["centre_mm"]
+    r1 = _run(RING, "plastic", "ABS", gate, fixes=[{"kind": "vent", "at_mm": at}], wall=1.1)
+    reach = r1["fixes"][0]["reach_mm"]
+    assert reach == pytest.approx(max(6.0, 3 * 1.1), abs=0.05)                            # Flow rules fix_vent_reach_mm
+    assert r1["fix_cleared"]["weak_weld_cm2"] > 0
+    assert _area_near(r1, "weak_weld", at, reach) == 0 < _area_near(r0, "weak_weld", at, reach)
+
+
+def test_vent_and_vacuum_take_the_trapped_air_out():
+    """The last-to-fill faces (no neighbour fills later) are the air traps; small ones are below min_defect_cm2 and not listed,
+    so the raw face map is compared. A vent clears them within fix_vent_reach_mm; a vacuum valve (die casting) within
+    fix_vacuum_reach_mm (10000 mm, EXAMPLE: the whole cavity)."""
+    gate = [-74.0, 0.0, 0.0]
+    r0 = _run(CUP, "plastic", "ABS", gate)
+    trap0 = r0["_faces"]["air_trap"]
+    assert trap0.sum() >= 1
+    cen = np.asarray(r0["_faces"]["tri"]).mean(axis=1) if np.asarray(r0["_faces"]["tri"]).ndim == 3 else None
+    i = int(np.nonzero(trap0)[0][0])
+    at = [float(x) for x in cen[i]] if cen is not None else None
+    assert at is not None
+    r1 = _run(CUP, "plastic", "ABS", gate, fixes=[{"kind": "vent", "at_mm": at}])
+    assert r1["fix_cleared"]["air_trap_cm2"] > 0 and r1["_faces"]["air_trap"].sum() < trap0.sum()
+    d0 = _run(CUP, "die_casting", "Aluminium ADC12 / A383", gate)
+    assert d0["_faces"]["air_trap"].sum() >= 1
+    d1 = _run(CUP, "die_casting", "Aluminium ADC12 / A383", gate, fixes=[{"kind": "vacuum", "at_mm": [0.0, 0.0, 0.0]}])
+    assert d1["_faces"]["air_trap"].sum() == 0 and d1["fix_cleared"]["air_trap_cm2"] > 0
+
+
+def test_added_gate_fills_the_short_shot():
+    gate = [-99.0, 0.0, 0.5]
+    r0 = _run(RING, "plastic", "ABS", gate, wall=1.1)
+    ss = r0["clusters"]["short_shot"]
+    assert ss and ss[0]["area_cm2"] > 1
+    at = ss[0]["centre_mm"]
+    r1 = _run(RING, "plastic", "ABS", [gate, at], fixes=[{"kind": "gate", "at_mm": at}], wall=1.1)
+    assert sum(c["area_cm2"] for c in r1["clusters"]["short_shot"]) < sum(c["area_cm2"] for c in ss)
+
+
+def test_squeeze_pin_feeds_the_porosity_under_it_only():
+    gate = [-99.0, 0.0, 1.0]
+    r0 = _run(FAR, "die_casting", "Aluminium ADC12 / A383", gate)
+    por = r0["clusters"]["porosity"]
+    assert por and por[0]["area_cm2"] > 5
+    at = por[0]["centre_mm"]
+    r1 = _run(FAR, "die_casting", "Aluminium ADC12 / A383", gate, fixes=[{"kind": "squeeze", "at_mm": at}])
+    reach = r1["fixes"][0]["reach_mm"]
+    assert reach == pytest.approx(max(6.0, 3 * 2.5), abs=0.05)
+    assert r1["fix_cleared"]["porosity_cm2"] > 0
+    left = sum(c["area_cm2"] for c in r1["clusters"]["porosity"])
+    assert 0 < left < sum(c["area_cm2"] for c in por)          # a cluster larger than the reach: what is left is shown
+
+
+def test_bubbler_shortens_the_cooling_of_the_hot_spot():
+    gate = [-74.0, 0.0, -14.5]
+    r0 = _run(CUP, "plastic", "ABS", gate)
+    por = r0["clusters"]["porosity"]
+    assert por
+    at = por[0]["centre_mm"]
+    r1 = _run(CUP, "plastic", "ABS", gate, fixes=[{"kind": "cooler", "at_mm": at}])
+    f = r1["fixes"][0]
+    assert f["kind"] == "cooler" and f["drop_c"] == 25 and f["time_after_s"] < f["time_before_s"]
+    assert sum(c["area_cm2"] for c in r1["clusters"]["porosity"]) <= sum(c["area_cm2"] for c in por)
+
+
+def test_no_fixes_gives_the_same_result_as_before():
+    gate = [-99.0, 0.0, 0.5]
+    a = _run(RING, "plastic", "ABS", gate, wall=1.1)
+    b = _run(RING, "plastic", "ABS", gate, fixes=[], wall=1.1)
+    assert a["results"] == b["results"] and a["clusters"] == b["clusters"] and b["fixes"] == [] and b["fix_cleared"] == {}
+
+
+# ---------------------------------------------------------------- the defects are a Fail ----------
+
+def test_a_defect_alone_makes_simulation_2_a_fail():
+    for text in ("Sink mark / void risk on 8.1 cm² (...)", "Air traps on 0.4 cm² (...)", "Gas porosity / blow-hole risk at ...",
+                 "Shrinkage porosity on 6.0 cm² (...)", "Cold-shut risk where the metal fronts meet ...", "Weak / visible weld lines on 1 cm²"):
+        assert text.startswith(step_revs.SIM2_HARD + step_revs.SIM2_DEFECTS), text
+    assert not "Weld lines on 10.1 cm²".startswith(step_revs.SIM2_HARD + step_revs.SIM2_DEFECTS)   # hot welds stay a Watch
+
+
+# ---------------------------------------------------------------- the page: draft, cost, approval ----------
+
+def _part(code, material="ABS", process="injection_moulding", volume=20000):
+    pid = add_part(project(code), material=material, process=process, code=f"{code}-1")
+    client.put(f"/api/parts/{pid}", json={"annual_volume": volume})
+    register.compute_tool(pid, "test")
+    return pid
+
+
+def _sim2(pid):
+    r = client.post(f"/api/parts/{pid}/flow-simulation", json={"gate_from": "design", "video": False})
+    assert r.status_code == 200, r.text
+    j = sim_jobs.wait(r.json()["id"], 1200)
+    assert j["status"] == "done", j
+    return j
+
+
+def _sim2_step(pid):
+    return {s["step"]: s for s in client.get(f"/api/parts/{pid}/steps").json()["steps"]}["sim2"]
+
+
+def test_plastic_sink_draft_approval_rev01_and_simulation_2_again():
+    pid = _part("MF1")
+    _sim2(pid)
+    s = _sim2_step(pid)
+    assert s["state"] == "Fail" and "Sink mark" in s["latest"]["detail"]                 # decision 1: a defect is a Fail
+    assert client.get(f"/api/parts/{pid}/tool-bom").status_code == 409
+    r = client.get(f"/api/parts/{pid}/mould-fix")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["items"] and all(i["kind"] == "cooler" for i in d["items"]) and d["changed"]
+    c = d["cost"]
+    assert c["tool_after_inr"] > c["tool_before_inr"] and c["tool_change_inr"] == pytest.approx(c["tool_after_inr"] - c["tool_before_inr"], abs=0.01)
+    # untick one: the cost is worked out again for the ticked ones only
+    keep = [i["id"] for i in d["items"]][:1]
+    one = client.get(f"/api/parts/{pid}/mould-fix", params={"ids": ",".join(keep)}).json()
+    assert 0 < one["cost"]["tool_change_inr"] < c["tool_change_inr"]
+    a = client.post(f"/api/parts/{pid}/mould-fix", json={"note": "test"})
+    assert a.status_code == 200, a.text
+    ap = a.json()["approval"]
+    assert ap["design_rev"] == d["design_rev"] + 1 and ap["by"] and ap["at"] and len(ap["fixes"]) == len(d["items"])
+    assert register.part_detail(pid, with_rm=False)["tool_cost_inr"] == pytest.approx(c["tool_after_inr"], abs=0.01)
+    hist = client.get(f"/api/parts/{pid}/mould-fix/history").json()
+    assert hist[-1]["design_rev"] == ap["design_rev"]
+    # the mould design draws the bubblers; the BOM has them; Simulation 2 is out of date and models them when run again
+    lines = {l["element"]: l for l in register.tool_trace(pid)["lines"]}
+    assert lines["Bubbler (mould fix)"]["quantity"] == len(d["items"])
+    _, _, designs = register.tool_designs(pid)
+    des = designs[0][1]
+    assert len([f for f in des["mould_fixes"] if f["kind"] == "cooler"]) == len(d["items"]) and des["design_rev"] == ap["design_rev"]
+    j = _sim2(pid)
+    run = register.sim_run(pid, j["run_id"])
+    summ = run.get("summary") or run
+    assert summ["fixes"] and all(f["time_after_s"] < f["time_before_s"] for f in summ["fixes"] if f["kind"] == "cooler")
+    # owner's decision 4: a defect left is shown, never fixed again without the user
+    s = _sim2_step(pid)
+    if s["state"] == "Fail":
+        again = client.get(f"/api/parts/{pid}/mould-fix").json()
+        assert again["design_rev"] == ap["design_rev"]
+
+
+def test_eps_walls_too_thin_get_no_mould_fix():
+    pid = _part("MF2", "EPS bead grade S (20 kg/m3)", "eps_moulding", 100000)
+    _sim2(pid)
+    d = client.get(f"/api/parts/{pid}/mould-fix").json()
+    assert not d["items"] and any("thin" in x["why"].lower() or "thin" in x["what"].lower() for x in d["not_mould"])
+    r = client.post(f"/api/parts/{pid}/mould-fix", json={})
+    assert r.status_code == 400
+
+
+def test_every_fix_kind_is_drawn_costed_and_reaches_simulation_2():
+    pid = _part("MF3", "Aluminium ADC12 / A383", "die_casting", 10000)
+    j = _sim2(pid)
+    run = register.sim_run(pid, j["run_id"])
+    trap = [30.0, 10.0, -15.0]          # the placing is what this test checks; the air-trap clearing: test_vent_and_vacuum_*
+    items = [{"id": "vent-air_trap-1", "kind": "vent", "defect": "air_trap", "at_mm": trap},
+             {"id": "overflow-weak_weld-1", "kind": "overflow", "defect": "weak_weld", "at_mm": [59.0, 20.0, 10.0]},
+             {"id": "vacuum-air_trap-1", "kind": "vacuum", "defect": "air_trap", "at_mm": [0.0, 39.0, 0.0]},
+             {"id": "gate-short_shot-1", "kind": "gate", "defect": "short_shot", "at_mm": [0.0, -39.0, 10.0]}]
+    r = client.put(f"/api/parts/{pid}", json={"tool_inputs": {"mould_fix": {"rev": 1, "items": items}}})
+    assert r.status_code == 200, r.text
+    _, _, designs = register.tool_designs(pid)
+    des = designs[0][1]
+    drawn = {f["kind"] for f in des["mould_fixes"]}
+    assert {"vent", "overflow", "vacuum"} <= drawn, (drawn, des.get("mould_fix_unplaced"))
+    assert any(g.get("kind") == "added edge (mould fix)" for g in des["gates"])
+    pts = register.design_gates(pid)
+    assert len(pts["points"]) >= 2 and {f["kind"] for f in pts["fixes"]} >= {"vent", "overflow", "vacuum"}
+    register.compute_tool(pid, "test")
+    lines = {l["element"]: l for l in register.tool_trace(pid)["lines"]}
+    for el in ("Vent plug (mould fix)", "Overflow & vent machining (mould fix)", "Vacuum valve / chill block (mould fix)",
+               "Added gate & runner machining (mould fix)"):
+        assert lines[el]["quantity"] >= 1, el
+    j = _sim2(pid)
+    run = register.sim_run(pid, j["run_id"])
+    summ = run.get("summary") or run
+    assert {f["kind"] for f in summ["fixes"]} >= {"vent", "overflow", "vacuum"}
+    assert set(summ["fix_cleared"]) == {"air_trap_cm2", "porosity_cm2", "weak_weld_cm2"}
+
+
+def test_simulation_page_has_the_fix_mould_design_button():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "frontend/parts.js").read_text()
+    assert "Fix mould design" in js and "/mould-fix" in js

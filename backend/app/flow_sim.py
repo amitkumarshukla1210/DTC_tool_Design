@@ -668,6 +668,7 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
             t_solid = solid
         fixed.append({"kind": "cooler", "at_mm": f["at_mm"], "reach_mm": round(r, 1), "drop_c": drop, "faces": int(k.sum()),
                       "time_before_s": round(before, 2), "time_after_s": round(float(solid[k].max()) if k.any() else 0.0, 2)})
+    weak_front0 = weak_front.copy()                                    # before the fixes (what they cleared is reported)
     for f in fx:                                                       # an overflow flushes the cold front at its mouth
         if f["kind"] == "overflow":
             weak_front = weak_front & ~near(f, fix_reach("fix_overflow_reach_mm"))
@@ -736,13 +737,16 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
     grad[b[jump]] = True
     stress = corner | grad | (weld & weak_front)
     # stage 80: the mould fixes that take the air out / feed the hot spot (what each one cleared is kept for the report)
-    trap0, por0, weak0 = trap.copy(), porosity.copy(), (weld & weak_front)
+    trap0, por0, weak0 = trap.copy(), porosity.copy(), (weld & weak_front0)
     for f in fx:
         kind = f["kind"]
         if kind in ("vent", "overflow", "vacuum"):
             r = fix_reach({"vent": "fix_vent_reach_mm", "overflow": "fix_overflow_reach_mm", "vacuum": "fix_vacuum_reach_mm"}[kind])
             k = near(f, r)
             trap = trap & ~k
+            # owner's decision 3 (R5): a vent / vacuum clears the defect it is set for within its reach - the air at a weak
+            # weld leaves through it, so the fronts meet without a gas cushion (plastic: Fix mould design sets a vent there)
+            weak_front = weak_front & ~k
             fixed.append({"kind": kind, "at_mm": f["at_mm"], "reach_mm": round(r, 1), "faces": int(k.sum())})
         elif kind == "squeeze":
             r = fix_reach("fix_squeeze_reach_mm")
@@ -751,6 +755,8 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
             fixed.append({"kind": kind, "at_mm": f["at_mm"], "reach_mm": round(r, 1), "faces": int(k.sum())})
         elif kind == "gate":
             fixed.append({"kind": kind, "at_mm": f["at_mm"], "faces": 0})
+    if fx:
+        stress = corner | grad | (weld & weak_front)
     fix_cleared = {"air_trap_cm2": float(area[trap0 & ~trap].sum()) / 100, "porosity_cm2": float(area[por0 & ~porosity].sum()) / 100,
                    "weak_weld_cm2": float(area[weak0 & ~(weld & weak_front)].sum()) / 100}
     say(75, "Machine")
