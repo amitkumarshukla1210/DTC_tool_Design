@@ -1262,6 +1262,10 @@ ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "pfOpen") return partFixLoad(null);
   if (e.target.id === "pfRefresh") return partFixLoad(partFixTicked());
   if (e.target.id === "pfApprove") return partFixApprove();
+  if (e.target.id === "mfOpen") return mouldFixLoad(null);
+  if (e.target.id === "mfRefresh") return mouldFixLoad(mouldFixTicked());
+  if (e.target.id === "mfApprove") return mouldFixApprove();
+  if (e.target.id === "mfFea") return mouldFixFea();
   if (e.target.id === "simToLoop") {
     const { status: target, comment } = e.target.dataset;
     // not yet at Simulation (e.g. still Uploaded / Concept tool): move there first, step by step, then fill the form
@@ -2041,6 +2045,86 @@ async function partFixApprove() {
   }
 }
 
+// Fix mould design (stage 80, R5): one fix per defect of the latest Simulation 2 (vent, overflow, vacuum valve, bubbler /
+// jet cooler, squeeze pin, added gate), one draft with ticks and the tool cost before / after; approval by any logged-in user
+// = tool design Rev n+1; Simulation 2 and the later steps then run again by themselves; a defect left is shown
+function mouldFixTicked() {
+  return [...document.querySelectorAll("#mfForm input[name=mf]:checked")].map((x) => x.value);
+}
+async function mouldFixLoad(ids) {
+  const box = $("mfBox");
+  if (!box) return;
+  box.closest("details")?.setAttribute("open", "");
+  box.innerHTML = '<p class="status">Reading Simulation 2 and working out the fixes and their cost…</p>';
+  let r, hist = [];
+  try {
+    [r, hist] = await Promise.all([api(`/api/parts/${part.id}/mould-fix${partFixIds(ids)}`), api(`/api/parts/${part.id}/mould-fix/history`)]);
+  } catch (err) { box.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  const c = r.cost || {};
+  const fc = r.fea_check || { status: "not run" };
+  const sign = (v) => (v >= 0 ? "+" : "−") + "₹" + fmt(Math.abs(v), 0);
+  box.innerHTML = `<form id="mfForm" class="card"><h4>Fix mould design · tool design Rev${String(r.design_rev).padStart(2, "0")} → draft
+      Rev${String(r.next_design_rev).padStart(2, "0")}</h4>
+    <p class="note">From Simulation 2 run #${esc(r.run.id)}${r.run.current ? "" : " (made on an older design: run Simulation 2 again to be sure)"}.
+      Sizes: Mould &amp; die database → Design rules (fix_…), prices: BOM elements (<b>EXAMPLE</b> until you replace them). Untick what you do
+      not want and press <i>Work out again</i>. One approval makes the next tool design revision; Simulation 2 and the later steps then run
+      again by themselves. A defect still there afterwards is shown, never fixed again without you.</p>
+    ${r.items.length ? `<div class="table-wrap"><table class="cost-table"><thead><tr><th></th><th>Defect</th><th>Where</th><th>Fix</th><th>Why</th></tr></thead>
+      <tbody>${r.items.map((i) => `<tr><td><input type="checkbox" name="mf" value="${esc(i.id)}" ${i.ticked ? "checked" : ""} /></td>
+        <td><b>${esc(i.label)}</b></td><td>${esc(i.where)}</td><td>${esc(i.fix)}</td><td>${esc(i.why)}</td></tr>`).join("")}</tbody></table></div>
+      <p class="dialog-actions"><button type="button" class="btn btn-outline small" id="mfRefresh">Work out again</button></p>`
+      : '<p class="status">No mould fix to offer on this Simulation 2.</p>'}
+    ${fc.status !== "not run" || fc.needed ? `<p class="${fc.result && !fc.result.ok ? "example-banner" : "note"}">${esc(fc.text || ("FEA of the squeeze pins: " + fc.status))}
+      ${fc.error ? " " + esc(fc.error) : ""}</p>` : ""}
+    ${fc.needed && fc.status !== "running" ? `<p class="dialog-actions"><button type="button" class="btn btn-outline small" id="mfFea">Check the FEA
+      of the squeeze pins</button></p>` : ""}
+    ${r.changed ? `<p><b>Tool cost:</b> ${c.tool_before_inr != null ? `₹${fmt(c.tool_before_inr, 0)} → ₹${fmt(c.tool_after_inr, 0)}
+        (${sign(c.tool_change_inr)}, ${fmt(c.tool_change_pct, 1)} %)` : esc(c.error || "worked out after the approval")}
+        <br/><span class="note">${esc(c.basis || "")}</span></p>
+      <label>Note <input name="note" size="40" placeholder="optional" /></label>
+      <p class="dialog-actions"><button type="button" class="btn btn-primary small" id="mfApprove" ${fc.needed ? "disabled" : ""}>Approve: make tool design
+        Rev${String(r.next_design_rev).padStart(2, "0")}</button></p>
+      <p class="note">Your name and the date are kept with the approval for ever.</p>` : ""}
+    <p class="status" id="mfStatus"></p>
+    ${r.left.length ? `<h4>Still there after an earlier fix (${r.left.length})</h4><ul>${r.left.map((x) =>
+      `<li><b>${esc(x.defect)}</b> ${esc(x.where)} · ${esc(x.fix)} · ${esc(x.why)}</li>`).join("")}</ul>` : ""}
+    ${r.not_mould.length ? `<h4>Not fixed by the mould (${r.not_mould.length})</h4><ul>${r.not_mould.map((x) =>
+      `<li><b>${esc(x.what)}</b>: ${esc(x.why)}</li>`).join("")}</ul>` : ""}
+    ${hist.length ? `<details><summary>Approved mould fixes (${hist.length})</summary><ul>${hist.map((h) =>
+      `<li>${esc(h.at)} · ${esc(h.by)} · Rev${String(h.from_design_rev).padStart(2, "0")} → <b>Rev${String(h.design_rev).padStart(2, "0")}</b> ·
+        ${h.fixes.map((x) => esc(x.fix) + " (" + esc(x.label) + ")").join(", ")}</li>`).join("")}</ul></details>` : ""}
+    </form>`;
+}
+// decision 8 (R5): a ticked squeeze pin needs the FEA of the core insert with its bores; a failing one comes back as a jet cooler
+async function mouldFixFea() {
+  const pid = part.id, ids = mouldFixTicked();
+  $("mfFea").disabled = true;
+  status($("mfStatus"), "FEA of the core insert with the squeeze pin bores running…");
+  try {
+    let j = (await api(`/api/parts/${pid}/mould-fix/fea-check`, { method: "POST", body: JSON.stringify({ ids }) })).job;
+    while (j && (j.status === "queued" || j.status === "running")) {
+      if ($("mfStatus")) $("mfStatus").textContent = `FEA of the squeeze pins: ${j.text || ""} ${j.pct || 0}%`;
+      await new Promise((res) => setTimeout(res, 3000));
+      if (part?.id !== pid) return;
+      j = await api(`/api/parts/${pid}/sim-jobs/${j.id}`);
+    }
+    if (j && j.status === "failed") throw new Error(j.error || "the FEA of the squeeze pins stopped");
+    mouldFixLoad(ids);
+  } catch (err) { status($("mfStatus"), err.message, "error"); if ($("mfFea")) $("mfFea").disabled = false; }
+}
+async function mouldFixApprove() {
+  const f = $("mfForm").elements;
+  status($("mfStatus"), "Making the next tool design revision and working the tool cost out again…");
+  try {
+    const r = await api(`/api/parts/${part.id}/mould-fix`, { method: "POST", body: JSON.stringify({ ids: mouldFixTicked(), note: f.note.value }) });
+    const a = r.approval;
+    $("mfBox").innerHTML = `<p class="status ok">Tool design Rev${String(a.design_rev).padStart(2, "0")} made with ${a.fixes.length} fix(es)
+      (approved by ${esc(a.by)}, ${esc(a.at)}). Simulation 2 and the later steps run again by themselves: see the Revisions tab.</p>`;
+  } catch (err) {
+    status($("mfStatus"), err.message, "error");
+  }
+}
+
 // cavities of the mould (stage 46): asked before the first mould design, then the production machine
 async function cavitiesFirst() {
   let c = null;
@@ -2437,8 +2521,15 @@ async function feaFixShow(pid) {
   try { r = await api(`/api/parts/${pid}/fea/fix`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
   if (part?.id !== pid || !$("feFixOut")) return;
   // stage 78c: a die whose correction has run out of design rules is listed, not offered again
-  const stopped = (r.stopped || []).length ? `<p class="status error">No further correction within the design rules: ${(r.stopped || []).map((x) => `${esc(x.name)}: ${esc(x.why)}`).join("; ")}.</p>` : "";
-  if (!r.dies.length) { out.innerHTML = stopped || '<p class="note">Nothing to correct on the current tool design: run the strength check first.</p>'; return; }
+  const stopped = (r.stopped || []).length ? `<p class="status error">No further correction within the design rules: ${(r.stopped || []).map((x) => `${esc(x.name)}: ${esc(x.why)}`).join("; ")}.</p>
+    ${r.kind === "mould" ? "" : `<p><button type="button" class="btn btn-primary small" id="bcShow" data-blank-concepts>Show the 3 large-blank choices…</button>
+      <span class="note">Blank returned on top · shear / blanking line · shoe bend limit by span - each with its FEA result and cost; you pick one.</span></p>
+    <div id="bcOut"></div>`}` : "";
+  if (!r.dies.length) {
+    out.innerHTML = stopped || '<p class="note">Nothing to correct on the current tool design: run the strength check first.</p>';
+    $("bcShow")?.addEventListener("click", () => blankConceptsShow(pid));
+    return;
+  }
   const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
   const mould = r.kind === "mould";      // stage 78c: support pillars under the B plate of a mould
   out.innerHTML = `<p>Tool design <b>${rev(r.design_rev)} → ${rev(r.next_rev)}</b>${r.rules_are_examples ? ' <span class="badge example">EXAMPLE rules</span>' : ""}
@@ -2462,6 +2553,7 @@ async function feaFixShow(pid) {
     <p><button type="button" class="btn btn-primary small" id="feFixApply">Apply → tool design ${rev(r.next_rev)}</button>
       <span class="note">${mould ? "The support pillars go" : "The parallels and the extra shoe steel go"} into the tool BOM and tool cost; then run the strength check again.</span></p>
     <p class="status" id="feFixStatus"></p>${stopped}`;
+  $("bcShow")?.addEventListener("click", () => blankConceptsShow(pid));
   $("feFixApply").addEventListener("click", async () => {
     const dies = [...document.querySelectorAll(".feFixDie:checked")].map((c) => c.value);
     if (!dies.length) { $("feFixStatus").textContent = "Tick at least one die."; return; }
@@ -2477,6 +2569,71 @@ async function feaFixShow(pid) {
       $("feFixStatus").textContent = err.message;
     }
   });
+}
+
+// stage 80 R5 (owner 19 Dec 2026, "Show all 3, I pick"): a bottom shoe the correction cannot fix any more (large blank) -
+// three concepts side by side, each with its FEA result and cost impact; one tick, one approval = tool design Rev n+1
+async function blankConceptsShow(pid, again) {
+  const out = $("bcOut");
+  if (!out) return;
+  out.innerHTML = '<p class="status">Working out the three choices and their cost…</p>';
+  let r;
+  try { r = await api(`/api/parts/${pid}/fea/blank-concepts`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  if (part?.id !== pid || !$("bcOut")) return;
+  const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
+  const sign = (v) => (v >= 0 ? "+" : "−") + "₹" + fmt(Math.abs(v), 0);
+  const badge = (s) => s ? `<span class="badge ${s === "Pass" ? "status" : s === "Fail" ? "missing" : "edited"}">${esc(s)}</span>` : "";
+  const needPreview = r.dies.some((d) => d.concepts.some((c) => c.kind === "blank_return" && c.offered && !c.fea));
+  out.innerHTML = `<div class="card" data-blank-concepts-table><p>Tool design <b>${rev(r.design_rev)} → ${rev(r.next_rev)}</b>
+      ${r.rules_are_examples ? '<span class="badge example">EXAMPLE rules</span>' : ""}
+      <span class="note">(Mould &amp; die database → Design rules <code>blank_return_min_mm</code>, <code>blank_ejector_*</code>,
+      <code>shoe_bend_span_ratio</code>; Post processes <code>shear_blank</code>, Rates <i>Post: Shear line blank (per stroke)</i>)</span></p>
+    ${needPreview ? `<p><button type="button" class="btn btn-outline small" id="bcPreview">Work out the FEA of (a)</button>
+      <span class="note">A real FEA of the bottom shoe with the blank's opening closed (a few minutes, in the background; nothing is changed).</span></p>` : ""}
+    ${r.dies.map((d) => `<h4>${esc(d.name)} · span ${fmt(d.span_mm, 0)} mm</h4><p class="note">${esc(d.why_stopped)}</p>
+      <div class="table-wrap"><table class="cost-table"><thead><tr><th>Pick</th>${d.concepts.map((c) => `<th>${esc(c.title)}</th>`).join("")}</tr></thead><tbody>
+      <tr><td></td>${d.concepts.map((c) => `<td>${c.offered ? `<label><input type="radio" name="bcPick" value="${esc(d.key)}|${esc(c.kind)}" /> choose</label>`
+        : `<span class="note">Not offered</span>`}</td>`).join("")}</tr>
+      <tr><td><b>What</b></td>${d.concepts.map((c) => `<td class="note">${esc(c.offered ? c.what || "" : c.why || "")}</td>`).join("")}</tr>
+      <tr><td><b>FEA</b></td>${d.concepts.map((c) => `<td>${c.offered ? `${badge(c.fea_state)}<br/>${esc((c.fea || {}).text || "")}` : ""}</td>`).join("")}</tr>
+      <tr><td><b>Tool cost</b></td>${d.concepts.map((c) => { const k = c.cost || {};
+        return `<td>${!c.offered ? "" : k.tool_after_inr != null ? `₹${fmt(k.tool_before_inr, 0)} → ₹${fmt(k.tool_after_inr, 0)} (${sign(k.tool_change_inr)}, ${fmt(k.tool_change_pct, 1)} %)`
+          : esc(k.error || "")}${c.shear ? `<br/><span class="note">${c.shear.error ? esc(c.shear.error) : `Part cost: + shear line ${esc(c.shear.currency)} ${fmt(c.shear.rate, 2)} per stroke${c.shear.is_example ? " (EXAMPLE)" : ""};
+          press strokes per part ${esc(c.shear.strokes_before)} → ${esc(c.shear.strokes_after)}`}</span>` : ""}</td>`; }).join("")}</tr>
+      </tbody></table></div>`).join("")}
+    <label>Note (optional) <input id="bcNote" maxlength="200" /></label>
+    <p><button type="button" class="btn btn-primary small" id="bcApprove">Approve the ticked choice → tool design ${rev(r.next_rev)}</button>
+      <span class="note">Your name and the date are kept with the approval. The tool and part cost are worked out again; then run the strength check again.</span></p>
+    <p class="status" id="bcStatus"></p></div>`;
+  $("bcPreview")?.addEventListener("click", async () => {
+    $("bcPreview").disabled = true;
+    $("bcStatus").textContent = "FEA of (a) running…";
+    try {
+      let j = (await api(`/api/parts/${pid}/fea/blank-concepts/preview`, { method: "POST" })).job;
+      while (j && (j.status === "queued" || j.status === "running")) {
+        if ($("bcStatus")) $("bcStatus").textContent = `FEA of (a): ${j.text || ""} ${j.pct || 0}%`;
+        await new Promise((res) => setTimeout(res, 3000));
+        if (part?.id !== pid) return;
+        j = await api(`/api/parts/${pid}/sim-jobs/${j.id}`);
+      }
+      if (j && j.status === "failed") throw new Error(j.error || "the FEA of (a) stopped");
+      blankConceptsShow(pid, true);
+    } catch (err) { if ($("bcStatus")) { $("bcStatus").textContent = err.message; $("bcPreview").disabled = false; } }
+  });
+  $("bcApprove").addEventListener("click", async () => {
+    const pick = document.querySelector('input[name="bcPick"]:checked');
+    if (!pick) { $("bcStatus").textContent = "Tick one choice."; return; }
+    const [die, concept] = pick.value.split("|");
+    $("bcApprove").disabled = true;
+    $("bcStatus").textContent = "Saving the choice and working the cost out again…";
+    try {
+      const a = await api(`/api/parts/${pid}/fea/blank-concepts`, { method: "POST", body: JSON.stringify({ die, concept, note: $("bcNote").value }) });
+      if (part?.id !== pid) return;
+      $("bcStatus").textContent = `Tool design ${rev(a.design_rev)} saved (${a.record.title}, approved by ${a.record.by} ${a.record.at})${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
+      setTimeout(() => { feaLoad(); }, 1500);
+    } catch (err) { $("bcApprove").disabled = false; $("bcStatus").textContent = err.message; }
+  });
+  void again;
 }
 
 // stage 78c R3 (owner 17 Dec 2026): FEA "Fix until pass" - one approval with a cost ceiling (default from Design rules,
@@ -2748,6 +2905,9 @@ function flowBox(p) {
       <button type="submit" class="btn btn-primary small">Run flow simulation</button>
     </form>
     <div id="flowJob"></div><div id="flowOut"></div>
+    <p class="downloads"><button type="button" class="btn btn-primary small" id="mfOpen">Fix mould design</button>
+      <span class="note">Simulation 2 Fail (defect or hard limit): one draft of mould fixes to approve as the next tool design revision.</span></p>
+    <div id="mfBox"></div>
     <h4>Shot 3D (Simulation 2)</h4>
     <p class="downloads"><a class="btn btn-primary small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(`/api/parts/${part.id}/shot.step`)}&type=step&name=${encodeURIComponent(`${part.part_code} shot (parts + feed system)`)}">🧊 View shot 3D</a>
       <a class="link" href="/api/parts/${part.id}/shot.step">⬇ Shot 3D (STEP)</a></p>

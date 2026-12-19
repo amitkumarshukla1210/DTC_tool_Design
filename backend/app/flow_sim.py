@@ -172,7 +172,23 @@ SEED_RULES = [
     ("blow", "thin_ratio", "0.6", "-", "Thin = thinner than this × the average wall"),
     ("blow", "sharp_corner_deg", "60", "°", "Corner sharper than this = thin, stressed corner (rounded base and shoulder)"),
     ("blow", "clamp_safety_pct", "20", "%", "Clamp force safety margin"),
+    # stage 80: how far each mould fix of 'Fix mould design' acts in the simulation (EXAMPLE - replace with your practice)
+    ("plastic", "fix_vent_reach_mm", "max(6, 3 * wall_mm)", "mm", "Mould fix (stage 80): air leaves through a vent within this distance"),
+    ("plastic", "fix_cooler_drop_c", "25", "°C", "Mould fix (stage 80): a bubbler makes the steel round it this much colder"),
+    ("plastic", "fix_cooler_reach_mm", "max(8, 4 * wall_mm)", "mm", "Mould fix (stage 80): a bubbler cools the faces within this distance"),
+    ("die_casting", "fix_vent_reach_mm", "max(5, 2 * wall_mm)", "mm", "Mould fix (stage 80): gas leaves through a vent within this distance"),
+    ("die_casting", "fix_overflow_reach_mm", "max(10, 5 * wall_mm)", "mm", "Mould fix (stage 80): an overflow takes the last (cold, gassy) "
+     "metal of the faces within this distance from its mouth"),
+    ("die_casting", "fix_vacuum_reach_mm", "10000", "mm", "Mould fix (stage 80): a vacuum valve empties the cavity of air within this distance (whole cavity)"),
+    ("die_casting", "fix_cooler_drop_c", "80", "°C", "Mould fix (stage 80): a jet cooler makes the die steel round it this much colder"),
+    ("die_casting", "fix_cooler_reach_mm", "max(8, 4 * wall_mm)", "mm", "Mould fix (stage 80): a jet cooler cools the faces within this distance"),
+    ("die_casting", "fix_squeeze_reach_mm", "max(6, 3 * wall_mm)", "mm", "Mould fix (stage 80): a squeeze pin feeds the hot spot within this distance"),
+    ("eps", "fix_vent_reach_mm", "max(10, 4 * wall_mm)", "mm", "Mould fix (stage 80): air leaves through a steam vent within this distance"),
 ]
+# stage 80: the reach of a fix when its row is missing in your Flow rules (same values as the seed)
+FIX_DEFAULTS = {"fix_vent_reach_mm": lambda w: max(6, 3 * w), "fix_cooler_drop_c": lambda w: 25.0,
+                "fix_cooler_reach_mm": lambda w: max(8, 4 * w), "fix_overflow_reach_mm": lambda w: max(10, 5 * w),
+                "fix_vacuum_reach_mm": lambda w: 10000.0, "fix_squeeze_reach_mm": lambda w: max(6, 3 * w)}
 RULE_VARS = {
     "volume_cm3": "Part volume (cm³)", "shot_volume_cm3": "Shot volume = (part + runner / overflow) × cavities (cm³)",
     "part_weight_g": "Part weight (g)", "wall_mm": "Main wall (mm)", "part_l": "Part length across the opening (mm)",
@@ -439,11 +455,15 @@ def _clusters(flag: np.ndarray, a: np.ndarray, b: np.ndarray, cen: np.ndarray, a
 
 @timing.timed("Flow simulation", lambda a, k: {"part_type": a[2] if len(a) > 2 else k.get("part_type")})
 def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dict, opening_axis: str, gates: int = 1,
-        gate_point: list | None = None, progress=None, gate_design: dict | None = None) -> dict:
+        gate_point: list | None = None, progress=None, gate_design: dict | None = None, fixes: list | None = None) -> dict:
     """Flow simulation of one part (see the module text). facts: wall_mm, part_l / part_w / part_h, volume_cm3, part_weight_g,
     cavities, projected_area_cm2, density_g_cm3; window: melt_c, mould_c, eject_c (Process windows).
     gate_point: one point [x, y, z] or several [[x, y, z], ...] (stage 46: the gates of the mould design); gate_design:
-    {source, thk_mm, width_mm, per_cavity, freeze_share} - the designed gate size, checked for shear and freezing."""
+    {source, thk_mm, width_mm, per_cavity, freeze_share} - the designed gate size, checked for shear and freezing.
+    fixes (stage 80, 'Fix mould design'): [{kind, at_mm, ...}] of the mould design, modelled here - vent / vacuum (air leaves:
+    no air trap within the reach), overflow (its mouth fills after the faces round it: neither last to fill nor a cold
+    meeting front there), cooler (bubbler / jet cooler: colder steel, the cooling / solidification time worked out again),
+    squeeze pin (the hot spot under it is fed). An added gate comes in as a gate point. Reaches: Flow rules fix_*."""
     say = progress or (lambda pct, text: None)
     if part_type not in PART_TYPES:
         raise FlowError(f"No flow simulation for {part_type.replace('_', ' ')} parts (plastic, die casting, foundry, EPS, blow moulding).")
@@ -618,6 +638,40 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
         T_front = np.full(m, np.nan)
         weak_front = np.zeros(m, bool)
         solid = t_cool
+    typical = float(np.median(solid))                                  # before a fix: the hot-spot yardstick stays the same
+    fx = [f for f in (fixes or []) if f.get("at_mm") is not None]
+    fixed = []
+
+    def fix_reach(name):
+        v = env.get(name)
+        return float(v) if v is not None else float(FIX_DEFAULTS[name](wall))
+
+    def near(f, r):
+        return np.linalg.norm(cen - np.asarray(f["at_mm"], float), axis=1) <= r
+    for f in fx:
+        if f["kind"] != "cooler":
+            continue
+        r = fix_reach("fix_cooler_reach_mm")
+        k = near(f, r)
+        drop = fix_reach("fix_cooler_drop_c")
+        before = float(solid[k].max()) if k.any() else 0.0
+        solid = solid.copy()
+        if part_type == "plastic":
+            tw2 = Tw - drop
+            solid[k] = (hf[k] ** 2 / (math.pi ** 2 * max(env["diffusivity_mm2_s"], 1e-6))
+                        * math.log(max(4 / math.pi * (Tm - tw2) / max(Te - tw2, 1e-6), 1.0001)))
+        else:                                                          # heat out ∝ (solidus − die): colder die, faster
+            ts = env.get("solidus_c", Tm) if is_metal else Te
+            solid[k] = solid[k] * max(ts - Tw, 1.0) / max(ts - Tw + drop, 1.0)
+        t_cool = solid
+        if is_metal:
+            t_solid = solid
+        fixed.append({"kind": "cooler", "at_mm": f["at_mm"], "reach_mm": round(r, 1), "drop_c": drop, "faces": int(k.sum()),
+                      "time_before_s": round(before, 2), "time_after_s": round(float(solid[k].max()) if k.any() else 0.0, 2)})
+    weak_front0 = weak_front.copy()                                    # before the fixes (what they cleared is reported)
+    for f in fx:                                                       # an overflow flushes the cold front at its mouth
+        if f["kind"] == "overflow":
+            weak_front = weak_front & ~near(f, fix_reach("fix_overflow_reach_mm"))
     say(65, "Defects")
     # weld lines: neighbours not on each other's flow path whose flow directions meet head-on
     anc = pp.copy()                                                    # flow direction over ~6 faces of the path (less noise)
@@ -664,7 +718,6 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
         short |= reach & (tt >= np.nanquantile(np.where(reach, tt, np.nan), 0.97))
     short |= ~reach
     # hot spots and feeding (sink marks / voids, shrinkage porosity)
-    typical = float(np.median(solid))
     hot = solid > env["hot_spot_ratio"] * typical
     porosity = np.zeros(m, bool)
     if env.get("feed_tolerance", 0) > 0 and hot.any():
@@ -683,6 +736,29 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
     grad[a[jump]] = True
     grad[b[jump]] = True
     stress = corner | grad | (weld & weak_front)
+    # stage 80: the mould fixes that take the air out / feed the hot spot (what each one cleared is kept for the report)
+    trap0, por0, weak0 = trap.copy(), porosity.copy(), (weld & weak_front0)
+    for f in fx:
+        kind = f["kind"]
+        if kind in ("vent", "overflow", "vacuum"):
+            r = fix_reach({"vent": "fix_vent_reach_mm", "overflow": "fix_overflow_reach_mm", "vacuum": "fix_vacuum_reach_mm"}[kind])
+            k = near(f, r)
+            trap = trap & ~k
+            # owner's decision 3 (R5): a vent / vacuum clears the defect it is set for within its reach - the air at a weak
+            # weld leaves through it, so the fronts meet without a gas cushion (plastic: Fix mould design sets a vent there)
+            weak_front = weak_front & ~k
+            fixed.append({"kind": kind, "at_mm": f["at_mm"], "reach_mm": round(r, 1), "faces": int(k.sum())})
+        elif kind == "squeeze":
+            r = fix_reach("fix_squeeze_reach_mm")
+            k = near(f, r)
+            porosity = porosity & ~k
+            fixed.append({"kind": kind, "at_mm": f["at_mm"], "reach_mm": round(r, 1), "faces": int(k.sum())})
+        elif kind == "gate":
+            fixed.append({"kind": kind, "at_mm": f["at_mm"], "faces": 0})
+    if fx:
+        stress = corner | grad | (weld & weak_front)
+    fix_cleared = {"air_trap_cm2": float(area[trap0 & ~trap].sum()) / 100, "porosity_cm2": float(area[por0 & ~porosity].sum()) / 100,
+                   "weak_weld_cm2": float(area[weak0 & ~(weld & weak_front)].sum()) / 100}
     say(75, "Machine")
     A_proj = float(facts.get("projected_area_cm2") or 0)
     cav = max(int(env["cavities"] or 1), 1)
@@ -732,7 +808,7 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
                              min_faces=2 if k in lines else 1) for k, f in maps.items()}
     out |= {"gates": [{"face": g, "at_mm": [round(float(x), 1) for x in cen[g]]} for g in gate_faces], "gate_note": gate_note,
             "results": res, "machine": machine, "risers": risers, "areas_cm2": {k: float(area[f].sum()) / 100 for k, f in maps.items()},
-            "clusters": clusters,
+            "clusters": clusters, "fixes": fixed, "fix_cleared": fix_cleared if fx else {},
             "_faces": {"tri": tri, "pred": pred, "geo": geo_len, "h": hf, "t": t, "p": p_end, "T": T_front, "solid": solid, "shear": gamma, **maps}}
     out["corrections"] = _corrections(part_type, out, env)
     if gate_design and part_type in ("plastic", "die_casting") and gate_design.get("thk_mm") and gate_design.get("width_mm"):

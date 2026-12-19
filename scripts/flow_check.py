@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import audit_e2e as A          # noqa: E402  (same sample cases and file checks as the audit)
 
-STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Fix part 3D (stage 79)", "Tool design", "Simulation 2 (mould / die)",
+STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Fix part 3D (stage 79)", "Tool design", "Simulation 2 (mould / die)", "Fix mould design (stage 80)",
          "Process parameters", "FEA", "Tool BOM", "Tool cost", "Output (Tool / Mould pack)", "Revisions (step records)"]
 FLOW_CASES = ["plastic_low", "plastic_large", "insert_moulding", "diecast_low", "foundry", "eps", "blow",
               "sheet_multistage", "sheet_progressive_high", "sheet_drawn_large", "sheet_channel_large", "forging_hot_flange"]
@@ -251,15 +251,76 @@ def simulation_2(f, P, pt):
         s3, steps = f.get(f"{P}/steps")                  # stage 78b: the same verdict as the gate (a hard limit = Fail)
         rec = {s["step"]: s for s in (steps or {}).get("steps") or []}.get("sim2") if s3 == 200 else None
         if rec and rec.get("state") == "Fail":
-            return _v("Fail", "hard limit: " + ((rec.get("latest") or {}).get("detail") or "")[:300],
+            return _v("Fail", "Fail (hard limit or defect, stage 80): " + ((rec.get("latest") or {}).get("detail") or "")[:300],
                       shot_cm3=round(sh["shot_cm3"], 3))
         return _v("Watch", f"flow simulation on the mould gates runs; shot 3D {sh['shot_cm3']:.1f} cm³ = {sh['cavities']} × "
                            f"{sh['part_cm3']:.1f} + feed {sh['feed_cm3']:.2f} cm³; gross weight {before.get('gross') or 0:g} g "
                            f"(formula) → {after.get('gross') or 0:g} g (shot 3D), RM ₹{before.get('rm_inr') or 0:,.2f} → "
-                           f"₹{after.get('rm_inr') or 0:,.2f}; defect verdict (blow hole, porosity) per mould is stage 80",
+                           f"₹{after.get('rm_inr') or 0:,.2f}",
                   shot_cm3=round(sh["shot_cm3"], 3), feed_cm3=round(sh["feed_cm3"], 3), gross_formula=before.get("gross"),
                   gross_shot=after.get("gross"), rm_formula=before.get("rm_inr"), rm_shot=after.get("rm_inr"))
     return _v("Not built", "simulation of this mould type with its design: stage 80")
+
+
+def _sim2_state(f, P):
+    s3, steps = f.get(f"{P}/steps")
+    rec = {s["step"]: s for s in (steps or {}).get("steps") or []}.get("sim2") if s3 == 200 else None
+    return (rec or {}).get("state"), ((rec or {}).get("latest") or {}).get("detail") or ""
+
+
+def fix_mould(f, P, pt):
+    """Stage 80 (R5): Fix mould design as on the Simulation page - when Simulation 2 fails, the draft of mould fixes is approved
+    once (tool design Rev n+1) and Simulation 2 runs again on it (as the background re-run does in the app). A defect still
+    there is shown (owner's decision: stop and show)."""
+    if pt not in ("plastic", "die_casting", "eps"):
+        return _v("N/A", "mould fixes are for plastic, die-casting and EPS moulds")
+    state, _ = _sim2_state(f, P)
+    if state != "Fail":
+        return _v("Pass", f"Simulation 2 {state or 'not run'}: nothing to fix")
+    st, d = f.get(f"{P}/mould-fix")
+    if st != 200:
+        return _v("Fail", "Fix mould design: " + _detail(d))
+    if not d.get("items"):
+        why = "; ".join(f"{x['what']}: {x['why']}" for x in d.get("not_mould") or [])[:300]
+        return _v("Fail", "no mould fix offered" + (f" - not fixed by the mould: {why}" if why else ""), offered=0)
+    fea_txt = ""
+    if (d.get("fea_check") or {}).get("needed"):          # R5 decision 8: squeeze pins get the core insert FEA in the draft
+        st, fj = f.post(f"{P}/mould-fix/fea-check", {})
+        if st != 200:
+            return _v("Fail", "FEA of the squeeze pins: " + _detail(fj))
+        from backend.app import sim_jobs
+        fj = sim_jobs.wait(fj["job"]["id"], 1800) or {}
+        if fj.get("status") != "done":
+            return _v("Fail", f"FEA of the squeeze pins {fj.get('status')}: {fj.get('error', '')}"[:300])
+        st, d = f.get(f"{P}/mould-fix")
+        if st != 200:
+            return _v("Fail", "Fix mould design after its FEA: " + _detail(d))
+        fea_txt = (d.get("fea_check") or {}).get("text") or ""
+    st, ap = f.post(f"{P}/mould-fix", {})
+    if st != 200:
+        return _v("Fail", "approval: " + _detail(ap))
+    a = ap["approval"]
+    st, j = f.post(f"{P}/flow-simulation", {"gate_from": "design", "video": False})
+    if st != 200:
+        return _v("Fail", "Simulation 2 again: " + _detail(j))
+    from backend.app import sim_jobs
+    j = sim_jobs.wait(j["id"], 1200) or {}
+    if j.get("status") != "done":
+        return _v("Fail", f"Simulation 2 again {j.get('status')}: {j.get('error', '')}"[:300])
+    st, run = f.get(f"{P}/sim-runs/{j.get('result') or j.get('run_id')}") if (j.get("result") or j.get("run_id")) else (0, {})
+    cleared = ((run or {}).get("summary") or run or {}).get("fix_cleared") if st == 200 else None
+    after, det = _sim2_state(f, P)
+    gross_weight(f, P, pt)                                # the RM cost on the new shot 3D, as the page does after Simulation 2
+    cost = (d.get("cost") or {})
+    made = (f"Rev{a['from_design_rev']:02d} → Rev{a['design_rev']:02d}: " + ", ".join(f"{x['fix']} ({x['label']})" for x in a["fixes"][:6])
+            + (f"; tool cost {cost['tool_change_pct']:+.1f}%" if cost.get("tool_change_pct") is not None else ""))
+    if fea_txt:
+        made += f"; draft {fea_txt}"
+    num = dict(fixes=len(a["fixes"]), design_rev=a["design_rev"], tool_change_pct=cost.get("tool_change_pct"), cleared=cleared,
+               sim2_after=after, fea_check=d.get("fea_check"))
+    if after == "Fail":
+        return _v("Fail", f"{made}; Simulation 2 after the fix still Fail (shown, not fixed again): {det[:220]}", **num)
+    return _v("Pass", f"{made}; Simulation 2 after the fix: {after}", **num)
 
 
 def process_parameters(f, P, pt):
@@ -317,16 +378,65 @@ def fea(f, P, pt, pid):
     s, runs, bad = state()
     cost = (f"; tool cost {steps[-1]['cost_change_pct']:+.1f}% (ceiling {last['approval']['ceiling_pct']:g}%)"
             if steps and steps[-1].get("cost_change_pct") is not None else "")
+    concepts = None
+    if last.get("result") == "No fix left" and bad and pt == "sheet_metal":
+        concepts = _blank_concepts(f, P, state)
+        if concepts.get("approved"):
+            s, runs, bad = state()
+            if not bad:
+                return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d} after Fix until pass "
+                                  f"and the large-blank concept {concepts['approved']}{cost}", revisions=steps, concepts=concepts)
     if last.get("result") == "Pass" and not bad:
         return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d} after Fix until pass "
                           f"({len(steps)} step(s): {', '.join(x['lever'] for x in steps)}){cost}", revisions=steps)
     over = "; over the limit: " + ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad) if bad else ""
+    con = f"; large-blank concepts: {concepts['text']}" if concepts else ""
     return _v("Fail", f"Fix until pass: {last.get('result') or j.get('status')}: {(last.get('message') or j.get('error') or '')[:300]}{cost}"
-                      f"{over}", revisions=steps, loads=[{"part": pn, "force_t": round(float(r.get("force_n") or 0) / 9806.65, 1),
+                      f"{over}{con}", revisions=steps, concepts=concepts, loads=[{"part": pn, "force_t": round(float(r.get("force_n") or 0) / 9806.65, 1),
                                                          "outline_t": round(float(r.get("outline_force_n") or 0) / 9806.65, 1),
                                                          "face_t": round(float(r.get("face_force_n") or 0) / 9806.65, 1),
                                                          "bend_mm": r.get("max_deflection_mm"), "stress_mpa": r.get("max_von_mises_mpa"),
                                                          "ok": r.get("ok")} for _, pn, r in runs])
+
+
+def _blank_concepts(f, P, state) -> dict:
+    """Stage 80 R5: no shoe fix left - the three large-blank concepts side by side (the FEA preview of (a) runs first). The
+    flow check stands in for the user and approves the cheapest concept whose FEA result passes, then runs the FEA again
+    (and Fix until pass once more when a correction is offered)."""
+    from backend.app import sim_jobs
+    st, pv = f.post(f"{P}/fea/blank-concepts/preview")
+    if st == 200:
+        sim_jobs.wait(pv["job"]["id"], 3600)
+    st, plan = f.get(f"{P}/fea/blank-concepts")
+    if st != 200:
+        return {"text": "could not be worked out: " + _detail(plan), "approved": None}
+    rows, pick = [], None
+    for die in plan["dies"]:
+        for c in die["concepts"]:
+            ch = (c.get("cost") or {}).get("tool_change_inr")
+            rows.append({"die": die["key"], "kind": c["kind"], "offered": c.get("offered"), "fea_state": c.get("fea_state"),
+                         "fea": (c.get("fea") or {}).get("text") if c.get("offered") else c.get("why"), "tool_change_inr": ch,
+                         "shear": c.get("shear")})
+            if c.get("offered") and c.get("fea_state") == "Pass" and ch is not None and (pick is None or ch < pick[2]):
+                pick = (die["key"], c["kind"], ch)
+    text = "; ".join(f"{r['kind']} {r['fea_state'] or 'not offered'}" + (f" ({r['tool_change_inr']:+,.0f} INR tool)" if r["tool_change_inr"] is not None else "")
+                     for r in rows)
+    out = {"text": text, "rows": rows, "approved": None}
+    if not pick:
+        return out | {"text": text + "; none passes: Go with risk"}
+    st, a = f.post(f"{P}/fea/blank-concepts", {"die": pick[0], "concept": pick[1], "note": "flow check: cheapest concept that passes"})
+    if st != 200:
+        return out | {"text": text + "; approval refused: " + _detail(a)}
+    out["approved"] = f"{pick[1]} (die {pick[0]}, tool design Rev{a['design_rev']:02d}, picked by the flow check)"
+    st, j = f.post(f"{P}/fea")
+    if st == 200:
+        sim_jobs.wait(j["id"], 3600)
+    s_, _runs, bad = state()
+    if bad and s_.get("fix_offered"):
+        st, go = f.post(f"{P}/fea/fix-until-pass", {"note": "flow check: Fix until pass after the large-blank concept"})
+        if st == 200:
+            sim_jobs.wait(go["job"]["id"], 7000)
+    return out
 
 
 def _why(r: dict) -> str:
@@ -436,6 +546,7 @@ def run_case(f: Flow, name: str, pack: bool) -> dict:
     steps = [("Design analysis", lambda: design_analysis(f, P, pt)), ("Strip layout", lambda: strip_layout(f, P, pt)),
              ("Gross weight", lambda: gross_weight(f, P, pt)), ("Simulation 1 (part)", lambda: simulation_1(f, P, pt)),
              ("Fix part 3D (stage 79)", lambda: fix_part_3d(f, P, pt)), ("Tool design", lambda: tool_design(f, P, pt)), ("Simulation 2 (mould / die)", lambda: simulation_2(f, P, pt)),
+             ("Fix mould design (stage 80)", lambda: fix_mould(f, P, pt)),
              ("Process parameters", lambda: process_parameters(f, P, pt)), ("FEA", lambda: fea(f, P, pt, pid)),
              ("Tool BOM", lambda: tool_bom(f, P, pt)), ("Tool cost", lambda: tool_cost(f, P, pt)),
              ("Output (Tool / Mould pack)", (lambda: output_pack(f, P, pt, pid)) if pack else (lambda: _v("N/A", "skipped (--no-pack)"))),

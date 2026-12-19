@@ -30,7 +30,7 @@ FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 THEME_DIR = Path(__file__).resolve().parents[2] / "theme"
 MAX_UPLOAD_MB = 100
 
-APP_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()  # release name, e.g. V0
+APP_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()  # release name, e.g. V1
 app = FastAPI(title="Design to Cost — Part Cost Estimator", version=APP_VERSION)
 
 
@@ -1730,6 +1730,52 @@ def parts_part_fix_approve(part_id: int, data: dict):
         raise HTTPException(400, str(exc)) from None
 
 
+# ---------- mould fixes from Simulation 2 (roadmap stage 80) ----------
+
+@app.get("/api/parts/{part_id}/mould-fix")
+def parts_mould_fix(part_id: int, ids: Optional[str] = None):
+    """Fix mould design: the draft of fixes for the defects of the latest Simulation 2, with the tool cost impact."""
+    from . import mould_fix
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return mould_fix.plan(part_id, _fix_ids(ids))
+    except (mould_fix.FixError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/parts/{part_id}/mould-fix/fea-check")
+def parts_mould_fix_fea_check(part_id: int, data: Optional[dict] = None):
+    """Stage 80 R5 decision 8: the FEA of the core insert with the ticked squeeze pin bores, as a background job; the draft
+    shows it, and a failing squeeze pin is offered as a jet cooler instead. {ids?: [..] (missing = every fix)}"""
+    from . import mould_fix
+    data = data or {}
+    ids = data.get("ids")
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return mould_fix.start_fea_check(part_id, None if ids is None else [str(x) for x in ids])
+    except (mould_fix.FixError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/mould-fix/history")
+def parts_mould_fix_history(part_id: int):
+    from . import mould_fix
+    return mould_fix.history(part_id)
+
+
+@app.post("/api/parts/{part_id}/mould-fix")
+def parts_mould_fix_approve(part_id: int, data: Optional[dict] = None):
+    """Approve the draft: {ids?: [..] (missing = every fix), note?} -> tool design Rev n+1; Simulation 2 runs again."""
+    from . import mould_fix
+    data = data or {}
+    ids = data.get("ids")
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return mould_fix.approve(part_id, None if ids is None else [str(x) for x in ids], str(data.get("note") or ""))
+    except (mould_fix.FixError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 # ---------- detailed tool design: 3D, drawings, release pack (roadmap stage 27) ----------
 
 def _design_error(fn):
@@ -1955,6 +2001,29 @@ def parts_fea_fix_until_pass_start(part_id: int, data: dict):
     gate = data.get("ceiling_pct")
     return _design_error(lambda: fix_until_pass.start(part_id, None if gate in (None, "") else float(gate),
                                                       str(data.get("note") or "")))
+
+
+@app.get("/api/parts/{part_id}/fea/blank-concepts")
+def parts_blank_concepts(part_id: int):
+    """Stage 80 R5: a bottom shoe the FEA correction cannot fix (large blank): the three concepts side by side, each with its FEA
+    result and cost impact (nothing changed)."""
+    from . import blank_concepts
+    return _design_error(lambda: blank_concepts.plan(part_id))
+
+
+@app.post("/api/parts/{part_id}/fea/blank-concepts/preview")
+def parts_blank_concepts_preview(part_id: int):
+    """Stage 80 R5: the real FEA of concept (a) (the blank's opening closed) as a background job; nothing stored on the part."""
+    from . import blank_concepts
+    return _design_error(lambda: blank_concepts.start_preview(part_id))
+
+
+@app.post("/api/parts/{part_id}/fea/blank-concepts")
+def parts_blank_concepts_approve(part_id: int, data: dict):
+    """Stage 80 R5: approve one concept for one die {die, concept, note} = tool design Rev n+1 (any logged-in user)."""
+    from . import blank_concepts
+    return _design_error(lambda: blank_concepts.approve(part_id, str(data.get("die") or ""), str(data.get("concept") or ""),
+                                                        str(data.get("note") or "")))
 
 
 def _support_module(part_id: int):

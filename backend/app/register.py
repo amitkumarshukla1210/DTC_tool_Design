@@ -705,6 +705,10 @@ def update_part(part_id: int, data: dict, refresh: bool = True) -> dict:
                 and "mould_support" not in (data.get("tool_inputs") or {}):
             # stage 78c: the Tool features form does not carry the FEA correction of the B plate: keep it
             vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"mould_support": old["tool_inputs"]["mould_support"]}
+        if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("mould_fix") \
+                and "mould_fix" not in (data.get("tool_inputs") or {}):
+            # stage 80: nor the fixes of 'Fix mould design'
+            vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"mould_fix": old["tool_inputs"]["mould_fix"]}
         changes = {k: {"old": old[k], "new": v} for k, v in vals.items() if not _same(old[k], v)}
         if "process" in changes:
             from . import scope
@@ -2176,6 +2180,15 @@ def _tool_inputs(v, where):
             if ms:
                 out["mould_support"] = ms
             continue
+        if k == "mould_fix":                     # stage 80: the fixes of 'Fix mould design', tool design Rev n
+            from . import mould_fix
+            try:
+                mf = mould_fix.validate(val)
+            except (mould_fix.FixError, TypeError, ValueError) as exc:
+                raise RegisterError(f"{where}: {exc}") from None
+            if mf:
+                out["mould_fix"] = mf
+            continue
         if k not in TOOL_INPUTS:
             raise RegisterError(f"{where}: '{k}' is not a tool input ({', '.join(TOOL_INPUTS)}).")
         if k in TOOL_FLAGS:
@@ -2335,7 +2348,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
-        mould_support=typed.get("mould_support") or {}, part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
+        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
         part_length_mm=across[0], part_width_mm=across[1], part_height_mm=g["bbox_axes_mm"][pull],
         projected_area_cm2=g["projected_area_mm2"][pull] / 100, part_weight_g=t.value("weight"),
         part_volume_cm3=g["volume_cm3"], part_surface_cm2=g["surface_area_mm2"] / 100,
@@ -2442,6 +2455,11 @@ def _die_compute(part_id, d, rev, t, g, cap, volume, volume_note, typed, country
     ds = (d.get("sheet_inputs") or {}).get("die_support")
     if ds != (sheet.get("typed") or {}).get("die_support"):    # a what-if (tool_cost_if): the shoe correction asked about
         sheet = sheet | {"typed": dict(sheet.get("typed") or {}) | {"die_support": ds}}
+    ops_if = (d.get("sheet_inputs") or {}).get("operations")
+    if ops_if is not None and [o["code"] for o in sheet.get("operations") or []] != list(ops_if) \
+            and set(ops_if) < {o["code"] for o in sheet.get("operations") or []}:
+        # stage 80 R5 what-if (large-blank concept (b), shear line): the same operations less the ones taken out of the press
+        sheet = sheet | {"operations": [o for o in sheet["operations"] if o["code"] in ops_if]}
     try:
         layout = sheet_layout_result(part_id)        # stage 75: also for stage tools (one bending die per bend group)
     except (ToolNotApplicable, ValueError):
@@ -3849,7 +3867,9 @@ def _file_stamp(path) -> tuple:
 RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_cost_calculated", "piece_cost_calculated",
                        "supplier_added", "supplier_changed", "supplier_removed", "tool_review",
                        "step_revision", "risk_accepted", "fix_chosen",
-                       "fea_fix_approved", "fea_fix_until_pass")          # stage 78b: records of results / choices
+                       "fea_fix_approved", "fea_fix_until_pass",          # stage 78b: records of results / choices
+                       "mould_fix_approved",                              # stage 80: the record; the fixes are in tool_inputs
+                       "blank_concept_approved")                          # stage 80 R5: the record; the concept is in sheet_inputs
 
 
 PART_RESULT_COLUMNS = ("rm_cost_id", "rm_cost_inr", "tool_cost_id", "tool_cost_inr", "tool_capex_inr", "piece_cost_inr",
@@ -4177,6 +4197,8 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
             sup_all = die_support.current(d.get("sheet_inputs"))
             des = die_support.apply_design(des, sup_all["dies"].get(die["key"]))
             des = des | {"design_rev": sup_all["rev"]}         # one tool design revision for all dies of the part
+            from . import blank_concepts                         # stage 80 R5: the large-blank concept chosen for this die
+            des = blank_concepts.apply_design(des, sup_all["concepts"].get(die["key"]), sup_all["dies"].get(die["key"]))
             out.append((k, des | {"part_type": "sheet_metal"}))
         if key and not out:
             raise RegisterError(f"There is no die '{key}' in this tool cost.")
@@ -4215,6 +4237,9 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
         raise RegisterError(str(exc)) from None
     from . import mould_support                  # stage 78c: support pillars of the FEA correction (tool design Rev n)
     des = mould_support.apply_design(des, mould_support.current(d.get("tool_inputs")))
+    from . import mould_fix                      # stage 80: the fixes of 'Fix mould design' (same tool design revision count)
+    if part_type in mould_fix.TYPES:
+        des = mould_fix.apply_design(des, mould_fix.current(d.get("tool_inputs")), des.get("ops"), part_type)
     from . import drawing_data
     return d, rev, drawing_data.attach(part_id, [(1, des)])
 
@@ -4860,6 +4885,7 @@ def design_gates(part_id: int) -> dict | None:
     pt = des.get("part_type") or ""
     share = (mould_db.design_rules(pt).get("gate_freeze_share") or {}).get("value")
     return {"points": pts, "kinds": sorted({g["kind"] for g in gates}), "per_cavity": len(pts),
+            "fixes": [{"kind": f["kind"], "at_mm": f["at_mm"]} for f in des.get("mould_fixes") or [] if f["kind"] != "gate"],
             "thk_mm": mould_systems.value(sy, "gate_thk"), "width_mm": mould_systems.value(sy, "gate_width"),
             "freeze_share": float(share) if share not in (None, "") else None,
             "source": f"gate(s) of the mould design ({', '.join(sorted({g['kind'] for g in gates}))}, Mould systems)"}
@@ -4883,7 +4909,8 @@ def flow_simulation_run(part_id: int, gates: int = 1, gate_point: list | None = 
             gate_point, gates = gd["points"], max(gates, len(gd["points"]))
     try:
         res = flow_sim.run(verts, tris, part_type, flow_sim.material(d["material"]), process_params.window(d["material"]),
-                           facts | {"density_g_cm3": density}, cres["opening_axis"], gates, gate_point, say, gate_design=gd)
+                           facts | {"density_g_cm3": density}, cres["opening_axis"], gates, gate_point, say, gate_design=gd,
+                           fixes=(gd or {}).get("fixes"))
     except flow_sim.FlowError as exc:
         raise ToolNotApplicable(str(exc)) from None
     try:

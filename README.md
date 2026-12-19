@@ -861,7 +861,7 @@ New EXAMPLE grades (EXAMPLE rates in all 9 countries, so the example warning sho
 and C17510, NAK80, 1.2316 ESR; PP copolymer (impact), PP talc filled 20 %, ABS flame retardant V0, PA66 GF30 heat stabilised,
 CRCA D513 EDD, Stainless steel 430, Aluminium AlSi10Mg.
 
-**Release name V0**: the `VERSION` file; shown in the page footer, the API docs (`/docs`), Admin → Backups & update and
+**Release name V1** (V0 until the stage 80 / R5 merge): the `VERSION` file; shown in the page footer, the API docs (`/docs`), Admin → Backups & update and
 `dtc_manager.py status`.
 
 API: `GET /api/price-master/meta`, `GET /api/price-master/grid?group=&country=&months=`, `POST /api/price-master/price`

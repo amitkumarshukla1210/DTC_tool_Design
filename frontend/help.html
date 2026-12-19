@@ -311,6 +311,21 @@
             revision; any logged-in user may approve and the name and date are kept for ever. Simulation 1 and the later steps then run
             again by themselves; a problem left is shown, never changed without you. What the rules do not change is on the
             <b>list for CAD</b> (page, PDF, Excel, output pack) with the reason. Sizes: Master data → Parameters (fix_…, EXAMPLE).</p></div>
+          <div class="card"><h3>Fix mould design</h3><p>Simulation page → after Simulation 2 → <b>Fix mould design</b> (plastic, die
+            casting). A defect of Simulation 2 (gas porosity / blow hole, shrinkage porosity, cold shut, air trap, sink, weak weld) is a
+            <b>Fail</b>: the Tool BOM and cost wait until it is fixed or you choose Go with risk. The draft lists one fix per defect: vent or
+            overflow + vent, vacuum valve (die casting), bubbler / jet cooler, squeeze pin (die casting), an added gate - with the tool cost
+            before / after. Untick what you do not want, <i>Work out again</i>, then <b>Approve</b>: one approval = tool design Rev n+1 (any
+            logged-in user; name and date kept). The fixes are drawn in the mould, are Tool BOM lines and are modelled when Simulation 2
+            runs again; a defect left is shown, never fixed again without you. EPS walls too thin are not a mould fix (part design or Go
+            with risk). Sizes: Design rules and Flow rules fix_…; prices: BOM elements (EXAMPLE).</p></div>
+          <div class="card"><h3>Large blank: three choices</h3><p>FEA page → <i>Correct the tool design</i>: when the bottom shoe of a
+            blanking die cannot be made strong enough any more (the blank falls through an opening as large as the blank), press
+            <b>Show the 3 large-blank choices</b>: (a) blank returned on top - no drop-through opening, a spring ejector pushes the blank
+            back up (<i>Work out the FEA of (a)</i> runs a real FEA of the closed shoe first); (b) shear / blanking line - the blanking die
+            is taken out, the part cost gets the shear line per stroke (Post processes, EXAMPLE rate); (c) shoe bend limit by span - the
+            shoe may bend span / shoe_bend_span_ratio (EXAMPLE 10000). Each shows its FEA result and tool cost; tick one and <b>Approve</b>
+            = tool design Rev n+1, then run the strength check again.</p></div>
           <div class="card"><h3>Tool design in 3D</h3><p>Tool cost → <b>Tool design → Make the tool design</b>: each die stage (blanking,
             piercing, bending, progressive) or the mould (plastic, die casting, EPS, blow) is designed in 3D from the part, the flat pattern
             and the tool cost: shoes or plates, die plate / inserts with the real opening or core and cavity, punches with clearance,
@@ -371,6 +386,8 @@
             <tr><td>Part name, material, process, sourcing, volume, programme life</td><td>Parts → part → details form → Save changes</td><td>History keeps old → new</td></tr>
             <tr><td>Wrong or changed 3D model</td><td>Part → Upload a new revision (old revisions stay)</td><td>Design loop → Revised</td></tr>
             <tr><td>Simulation 1 found a problem in the part 3D</td><td>Simulation → Fix part 3D → Approve (new revision); the rest: list for CAD</td><td>Outside size kept</td></tr>
+            <tr><td>Simulation 2 found a defect in the mould fill</td><td>Simulation → Fix mould design → Approve (tool design Rev n+1)</td><td>Simulation 2 runs again</td></tr>
+            <tr><td>Bottom shoe of a large blanking die over the limit, no correction left</td><td>FEA → Correct the tool design → Show the 3 large-blank choices → Approve one</td><td>Tool design Rev n+1</td></tr>
             <tr><td>A size, fit, tolerance or finish on the tool drawings</td><td>Master data → Mould &amp; die database → Design rules</td><td>Next tool design</td></tr>
             <tr><td>Logo, company, signatures on drawings</td><td>Admin → Drawings</td><td>All drawings</td></tr>
             <tr><td>Part not needed in a project / not needed at all</td><td>Part → Remove from project BOM / Delete part (type the code)</td><td>Backup ZIP made first</td></tr>

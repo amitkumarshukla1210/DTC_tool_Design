@@ -235,6 +235,10 @@ def propose(part_id: int) -> dict:
     from . import fea, register
     d, rev, designs = register.tool_designs(part_id)
     cur = current(d.get("tool_inputs"))
+    # stage 80 R5 (flow check plastic_low): a mould fix (Rev01) and these corrections count ONE tool design revision; the FEA
+    # run is compared with that revision, not with the pillars' own count (else every run looked old: no correction offered)
+    from . import mould_fix
+    cur_rev = mould_fix.design_rev(d.get("tool_inputs"))
     runs = fea.latest(part_id, rev["rev"])
     out, stopped = [], []
     for _, des in designs:
@@ -243,7 +247,7 @@ def propose(part_id: int) -> dict:
             continue
         c = b_plate_of(des)
         run = runs.get((des["key"], c.no)) if c else None
-        if not c or not run or run.get("failed") or run.get("ok") or int(run.get("design_rev") or 0) != cur["rev"]:
+        if not c or not run or run.get("failed") or run.get("ok") or int(run.get("design_rev") or 0) != cur_rev:
             continue
         R, lim, box = rules(pt), fea.rules(pt), des["ejector_box"]
         if run.get("limit_stress_mpa"):              # stage 78c R3: the allowed stress of the B plate's own steel
@@ -325,10 +329,12 @@ def propose(part_id: int) -> dict:
                                 "span_mm": round(span1, 1), "rows": rows},
                     "why": how + ".", "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}})
     if not out:
-        g_out, g_stop = _grade_steps(part_id, designs, runs, cur)
+        g_out, g_stop = _grade_steps(part_id, designs, runs, cur | {"rev": cur_rev})
         out += g_out
         stopped += g_stop
-    return {"part_id": part_id, "rev": rev["rev"], "design_rev": cur["rev"], "next_rev": cur["rev"] + 1, "dies": out,
+    from . import mould_fix
+    drev = mould_fix.design_rev(d.get("tool_inputs"))
+    return {"part_id": part_id, "rev": rev["rev"], "design_rev": drev, "next_rev": drev + 1, "dies": out,
             "kind": "mould", "stopped": stopped}
 
 
@@ -444,7 +450,8 @@ def _b_steel(des: dict, c, run: dict, R: dict, lim: dict, cur: dict, instead: di
 
 def _with(ti: dict, x: dict, cur: dict, by: str = "", note: str = "") -> dict:
     """The tool inputs with correction `x` stored as the next tool design revision (as apply() stores it)."""
-    new_rev = cur["rev"] + 1
+    from . import mould_fix                      # stage 80: mould fixes count the same tool design revision
+    new_rev = mould_fix.design_rev(ti) + 1
     hist = cur["history"] + [{"rev": new_rev, "by": by, "note": note.strip(),
                               "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
                                         "after": x["after"], "why": x["why"]}]}]
@@ -525,7 +532,8 @@ def apply(part_id: int, note: str = "") -> dict:
     d = register.part_detail(part_id, with_rm=False)
     ti = dict(d.get("tool_inputs") or {})
     cur = current(ti)
-    new_rev = cur["rev"] + 1
+    from . import mould_fix
+    new_rev = mould_fix.design_rev(ti) + 1
     ti = _with(ti, x, cur, register.user(), note)
     what = {"b_plate": "B plate made thicker", "base": "next bigger mould base",
             "grade": f"stronger steel {x.get('after', {}).get('steel', '')}"}.get(x.get("lever"), "support pillars")

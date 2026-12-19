@@ -51,6 +51,10 @@ RESULTS = ("Pass", "Watch", "Fail", "Not run", "N/A")
 # flow_simulation_run): the part cannot be made this way. The other corrections (air trap, weld line, sink, corner …) = Watch.
 SIM2_HARD = ("Short shot", "Misrun", "Walls too thin to fill", "Injection pressure", "No '", "The production machine")
 SIM2_HARD_IN = ("is not connected to the gate",)
+# Stage 80 (owner 19 Dec 2026, R5 decision 1): the defects of the flow simulation on the mould design are a Fail too - gas
+# porosity / blow hole, air trap, cold shut, weak weld line, shrinkage porosity, sink mark / void - fixed by 'Fix mould
+# design' or accepted with Go with risk. Weld lines with hot fronts, thick sections, sharp corners and stress stay Watch.
+SIM2_DEFECTS = ("Gas porosity", "Air traps", "Cold-shut", "Weak / visible weld", "Shrinkage porosity", "Sink mark")
 SIM1_HARD = ("No '",)                                  # Simulation 1: no machine takes the clamp force
 _LOCK = threading.Lock()
 
@@ -230,7 +234,7 @@ def _sim2(part_id, pt, ctx):
         summ = conn.execute(select(db.sim_runs.c.summary).where(db.sim_runs.c.id == run["id"])).scalar() or {}
     corr = summ.get("corrections") or []
     res = summ.get("results") or {}
-    hard = [c for c in corr if c.startswith(SIM2_HARD) or any(x in c for x in SIM2_HARD_IN)]
+    hard = [c for c in corr if c.startswith(SIM2_HARD + SIM2_DEFECTS) or any(x in c for x in SIM2_HARD_IN)]
     num = {"run_id": run["id"], "cycle_s": res.get("cycle_s"), "clamp_t": res.get("clamp_t"),
            "injection_bar": res.get("injection_bar"), "corrections": len(corr)}
     sig = _h([run.get("rev", ctx["rev"]) if stale else ctx["rev"], (summ.get("settings") or {}).get("design_sig")])
@@ -685,8 +689,10 @@ def go_with_risk(part_id: int, step: str, reason: str, user: dict | None) -> dic
 FIX = {"sim1": ("simulation", "Fix part 3D (stage 79): the Simulation page's 'Fix part 3D' makes one corrected draft (corners, "
                                "holes, box corners, ribs, walls, coring, draft, bend radius) to approve as a new part revision, "
                                "and lists for CAD what the rules do not change; or upload a corrected part revision."),
-       "sim2": ("simulation", "Fix the mould design (overflow, vent, gate, cooling; stage 80) or the part 3D, then run Simulation 2 "
-                               "again."),
+       "sim2": ("simulation", "Fix mould design (stage 80): the Simulation page's 'Fix mould design' makes one draft of the "
+                               "fixes (vent, overflow, vacuum valve, bubbler / jet cooler, squeeze pin, added gate) to approve as "
+                               "tool design Rev n+1; Simulation 2 then runs again by itself. Walls too thin for EPS beads: the part "
+                               "designer, or Go with risk."),
        "fea": ("fea", "Fix the tool design: on the FEA page press 'Fix until pass' - one approval (with a cost ceiling), then "
                       "the corrections (parallels / pillars, thicker plate or shoe, bigger mould base) run as tool design Rev n+1, "
                       "n+2 ... with the FEA after each, until it passes.")}

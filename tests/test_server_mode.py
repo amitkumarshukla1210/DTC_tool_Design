@@ -33,7 +33,7 @@ def test_local_mode_needs_no_login():
     c = TestClient(app)
     assert c.get("/api/projects").status_code == 200
     me = c.get("/api/auth/me").json()
-    assert me["mode"] == "local" and me["user"] is None and me["version"] == "V0"
+    assert me["mode"] == "local" and me["user"] is None and me["version"] == "V1"
     assert all(me["permissions"].values())
 
 

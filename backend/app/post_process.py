@@ -53,6 +53,9 @@ PROCESSES = [
      "Bought-in anodising per dm² of part surface"),
     ("passivation", "Passivation (stainless steel)", "machined,sheet_metal", "per_kg_net", "", 0, 1, 0, "one",
      "Post: Passivation (per kg)", 15, "Bought-in passivation per kg of net part weight"),
+    ("shear_blank", "Shear / blanking line: blank cut before the press (per stroke)", "sheet_metal", "per_piece", "", 0, 1, 0, "one",
+     "Post: Shear line blank (per stroke)", 12, "Large-blank concept (b), stage 80 R5: the blank is cut on a shear / blanking line, "
+     "price per stroke (one blank per part)"),
     ("inspection", "100 % visual inspection", "all", "machine_time", "PP-BENCH", 8, 1, 1, "one", "", 0,
      "Operator at an inspection bench"),
 ]

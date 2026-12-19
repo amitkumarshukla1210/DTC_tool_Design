@@ -155,10 +155,10 @@ def test_rate_library_download_is_quick_and_marks_examples():
 # ---------- V0 ----------
 
 def test_release_name_v0_in_the_api_and_admin():
-    assert (ROOT / "VERSION").read_text().strip() == "V0"
-    assert client.get("/api/auth/me").json()["version"] == "V0"
-    assert app.version == "V0"
-    assert client.get("/api/admin/about").json()["release"] == "V0"
+    assert (ROOT / "VERSION").read_text().strip() == "V1"
+    assert client.get("/api/auth/me").json()["version"] == "V1"
+    assert app.version == "V1"
+    assert client.get("/api/admin/about").json()["release"] == "V1"
 
 
 # ---------- approvals: drafts by default, approving needs the permission Approve rates ----------

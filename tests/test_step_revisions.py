@@ -97,6 +97,9 @@ def test_not_run_checks_do_not_block_but_every_output_says_so():
 def test_fea_fail_blocks_bom_cost_output_then_risk_then_fix_reruns_by_itself_and_closes_the_risk(monkeypatch):
     state = {"fail": True}
     _fake_fea(monkeypatch, state)
+    # stage 80 R5 (owner "1+2"): a Simulation 2 defect (sink, air trap ...) is now a Fail too and would stop the re-run before
+    # the FEA; this test is about the FEA, so the defects are not counted here (tests/test_mould_fixes.py covers them)
+    monkeypatch.setattr(step_revs, "SIM2_DEFECTS", ())
     pid = _mould("SR3")
     fea.run(pid)
     s = _steps(pid)
@@ -184,7 +187,12 @@ def test_auto_rerun_stops_at_the_first_failed_check(monkeypatch):
     pid = _mould("SR4")
     _steps(pid)
     out = step_runner.run_now(pid, "test")
-    assert out["stopped_at"] == "fea" and "Stopped at FEA Rev00 Fail" in out["message"]
+    # stage 80 R5 (owner "1+2"): Simulation 2 of this mould shows a defect, now a Fail: the re-run stops there first
+    assert out["stopped_at"] == "sim2" and "Stopped at Simulation 2 (mould / die) Rev00 Fail" in out["message"], out
+    r = client.post(f"/api/parts/{pid}/steps/sim2/risk", json={"reason": "test: defect accepted"})
+    assert r.status_code == 200, r.text
+    out = step_runner.run_now(pid, "test")
+    assert out["stopped_at"] == "fea" and "Stopped at FEA Rev00 Fail" in out["message"], out
     assert [d["step"] for d in out["done"]][-1] == "fea"
     assert "tool_cost" not in [d["step"] for d in out["done"]][-1:]          # nothing after the failed check
 

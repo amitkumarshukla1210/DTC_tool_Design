@@ -529,6 +529,7 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
 
 
 BENDING_ONLY = "bending of the moulding face (its even squeeze and tilt taken out)"
+BENDING_B_PLATE = "bending of the B plate under the insert and the parting face (its even squeeze and tilt taken out)"
 
 
 def _bending(nodes: dict, disp: dict, face: list) -> float:
@@ -696,12 +697,14 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
     # the cavity pressure (46 MPa: 0.109 mm), which is no bending and moves the moulding face as a whole - the 0.05 mm limit
     # could never be met by a tall insert. The user's decision: count only bending. For an insert the deflection checked is
     # the moulding face's movement with the even part (uniform squeeze and bulge along the height, tilt) taken out.
-    defl = _bending(nodes, disp, list(loads)) if held and loads else total
+    bend = (held or bool(R.get("_bending_only"))) and bool(loads)
+    defl = _bending(nodes, disp, list(loads)) if bend else total
     ok_d, ok_s = defl <= R["fea_max_deflection_mm"], vm <= R["fea_allow_stress_mpa"]
     face_nodes = [i for i, q in nodes.items() if abs(q[2] - (zmin if back_top else zmax)) < tol] or list(nodes)
     return {"max_deflection_mm": round(defl, 5), "total_movement_mm": round(total, 5),
-            "deflection_is": BENDING_ONLY if held and loads else "largest movement", "max_von_mises_mpa": round(vm, 2),
+            "deflection_is": (BENDING_ONLY if held else BENDING_B_PLATE) if bend else "largest movement", "max_von_mises_mpa": round(vm, 2),
             "limit_deflection_mm": R["fea_max_deflection_mm"],
+            "limit_deflection_from": R.get("_defl_from") or "Design rules fea_max_deflection_mm",
             "limit_stress_mpa": R["fea_allow_stress_mpa"], "steel": R.get("_steel") or "",
             "limit_stress_from": R.get("_limit_from") or "Design rules fea_allow_stress_mpa",
             "ok_deflection": ok_d, "ok_stress": ok_s, "ok": ok_d and ok_s,
@@ -955,7 +958,9 @@ def _scaled(base: dict, force_n: float, R: dict, title: str, src: str) -> dict:
     if base.get("total_movement_mm") is not None:
         out["total_movement_mm"] = round(base["total_movement_mm"] * f, 5)
     out |= {"limit_stress_mpa": R["fea_allow_stress_mpa"], "steel": R.get("_steel") or "",
-            "limit_stress_from": R.get("_limit_from") or "Design rules fea_allow_stress_mpa"}
+            "limit_stress_from": R.get("_limit_from") or "Design rules fea_allow_stress_mpa",
+            "limit_deflection_mm": R["fea_max_deflection_mm"],
+            "limit_deflection_from": R.get("_defl_from") or "Design rules fea_max_deflection_mm"}
     out |= {"max_deflection_mm": round(d, 5), "max_von_mises_mpa": round(s, 2), "ok_deflection": ok_d, "ok_stress": ok_s,
             "ok": ok_d and ok_s, "force_n": round(force_n, 1), "pressure_mpa": round(p * f, 3), "seconds": 0.0,
             "outline_force_n": round(float(base.get("outline_force_n") or base["force_n"]) * f, 1),
@@ -1021,21 +1026,12 @@ def _solver_env() -> dict:
 
 
 @timing.timed("FEA (all tool parts)", lambda a, k: {"part_id": a[0] if a else k.get("part_id")})
-def run(part_id: int, progress=None) -> dict:
-    """FEA of every load-carrying part of every tool of the part; each result stored with its picture.
-    progress(pct, text) when it runs as a background job. Stage 77n: a part that cannot be checked is stored with its reason
-    and the others are still checked; the check stops only when no part could be checked."""
-    import time
-    from . import register
-    av = available()
-    if not av["available"]:
-        raise FeaError(av["message"])
-    say = progress or (lambda pct, text: None)
-    say(2, "Designing the tool(s)")
-    d, rev, designs = register.tool_designs(part_id)
-    tr = register.tool_trace(part_id)
+
+def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=None) -> list:
+    """The parts to check: (des, part, force, source, strip, patch, R, title, shape, note, key, error) in page order.
+    only(des, part) -> bool picks some of them (stage 80 R5: the preview of a large-blank concept checks one bottom shoe)."""
     basis = _basis(part_id, tr, rev)
-    jobs = []                       # (des, part, force, source, strip, patch, R, title, shape, note, key, error) in page order
+    jobs = []
     for _, des in designs:
         pt = des.get("part_type", "")
         R = rules(pt)
@@ -1048,6 +1044,8 @@ def run(part_id: int, progress=None) -> dict:
         patch = (ref.size[0], ref.size[1]) if ref else (1e9, 1e9)
         spacer = next((c for c in des["components"] if c.name.lower().startswith("spacer block")), None)
         for c in targets(des, pt):
+            if only is not None and not only(des, c):
+                continue
             strip = None
             if any(c.name.lower().startswith(s) for s in SPANNING):
                 strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
@@ -1062,6 +1060,18 @@ def run(part_id: int, progress=None) -> dict:
             lim_s, lim_from = (steel_limit(getattr(c, "material", "") or "", R) if pt != "forging"
                                else (float(R["fea_allow_stress_mpa"]), "Design rules fea_allow_stress_mpa (forging dies)"))
             Rc = dict(R, fea_allow_stress_mpa=lim_s, _steel=getattr(c, "material", "") or "", _limit_from=lim_from)
+            if c.name.lower().startswith("b plate") and pt != "forging":
+                # stage 80 R5 (owner 19 Dec 2026, "Bending only", sample diecast_low): the B plate is checked like the inserts.
+                # Root cause: under the core insert its pocket floor moved 0.051 mm, of which only 0.018 mm was bending - the
+                # rest is the plate squeezed evenly by the clamp force; a thicker B plate squeezes more, so 'B plate made
+                # thicker' made the check worse and Fix until pass ended on a bigger mould base (+135 %).
+                Rc["_bending_only"] = True
+            sl = des.get("span_limit")
+            if sl and c.name.lower().startswith("bottom shoe"):
+                # stage 80 R5, large-blank concept (c) chosen by the user: the bottom shoe may bend span / shoe_bend_span_ratio
+                # (EXAMPLE) when that is more than fea_max_deflection_mm; the stress limit stays
+                Rc |= {"fea_max_deflection_mm": max(float(R["fea_max_deflection_mm"]), float(sl["limit_mm"])),
+                       "_defl_from": sl["text"]}
             shape = note = key = err = None
             try:
                 shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2)
@@ -1070,6 +1080,23 @@ def run(part_id: int, progress=None) -> dict:
             except FeaError as exc:
                 err = exc
             jobs.append((des, c, force, source, strip, patch, Rc, title, shape, note, key, err))
+    return jobs
+
+
+def run(part_id: int, progress=None) -> dict:
+    """FEA of every load-carrying part of every tool of the part; each result stored with its picture.
+    progress(pct, text) when it runs as a background job. Stage 77n: a part that cannot be checked is stored with its reason
+    and the others are still checked; the check stops only when no part could be checked."""
+    import time
+    from . import register
+    av = available()
+    if not av["available"]:
+        raise FeaError(av["message"])
+    say = progress or (lambda pct, text: None)
+    say(2, "Designing the tool(s)")
+    d, rev, designs = register.tool_designs(part_id)
+    tr = register.tool_trace(part_id)
+    jobs = make_jobs(part_id, d, rev, designs, tr)
     todo = len(jobs)
     # stage 77o: every different part is meshed and solved in its own worker, up to side_by_side() at a time; the results are
     # stored in page order as they come (the same part in another die is reused and scaled, as before)
