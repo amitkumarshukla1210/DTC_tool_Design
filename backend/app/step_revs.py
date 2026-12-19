@@ -682,8 +682,9 @@ def go_with_risk(part_id: int, step: str, reason: str, user: dict | None) -> dic
     return {"risk_id": rid} | status(part_id)
 
 
-FIX = {"sim1": ("simulation", "Fix part 3D: the Simulation page offers the 3D correction (a new part revision); or upload a "
-                               "corrected part revision."),
+FIX = {"sim1": ("simulation", "Fix part 3D (stage 79): the Simulation page's 'Fix part 3D' makes one corrected draft (corners, "
+                               "holes, box corners, ribs, walls, coring, draft, bend radius) to approve as a new part revision, "
+                               "and lists for CAD what the rules do not change; or upload a corrected part revision."),
        "sim2": ("simulation", "Fix the mould design (overflow, vent, gate, cooling; stage 80) or the part 3D, then run Simulation 2 "
                                "again."),
        "fea": ("fea", "Fix the tool design: on the FEA page press 'Fix until pass' - one approval (with a cost ceiling), then "

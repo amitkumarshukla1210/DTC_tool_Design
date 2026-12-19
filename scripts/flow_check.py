@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import audit_e2e as A          # noqa: E402  (same sample cases and file checks as the audit)
 
-STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Tool design", "Simulation 2 (mould / die)",
+STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Fix part 3D (stage 79)", "Tool design", "Simulation 2 (mould / die)",
          "Process parameters", "FEA", "Tool BOM", "Tool cost", "Output (Tool / Mould pack)", "Revisions (step records)"]
 FLOW_CASES = ["plastic_low", "plastic_large", "insert_moulding", "diecast_low", "foundry", "eps", "blow",
               "sheet_multistage", "sheet_progressive_high", "sheet_drawn_large", "sheet_channel_large", "forging_hot_flange"]
@@ -142,7 +142,16 @@ def simulation_1(f, P, pt):
             # Fix part 3D, as on the Simulation page: the correction the software offers becomes the next part revision
             st, cor = f.get(f"{P}/correction")
             if st != 200 or not cor.get("changes"):
-                return _v("Fail", f"crack check: {c.get('red')} red, no 3D correction offered (stage 79)", **c)
+                # stage 79 (R4): the Fix part 3D draft also corrects what the crack check finds (e.g. a sharp bend)
+                st, plan = f.get(f"{P}/part-fix")
+                if st != 200 or not plan.get("changed"):
+                    return _v("Fail", f"crack check: {c.get('red')} red, no 3D correction offered (stage 79)", **c)
+                st, ap = f.post(f"{P}/part-fix", {})
+                if st != 200:
+                    return _v("Fail", "Fix part 3D approval: " + _detail(ap), **c)
+                a = ap["approval"]
+                fixes.append(f"Rev {a['from_rev']} → {a['to_rev']}: " + ", ".join(f"{x['what']} {x['now']} → {x['needed']}" for x in a["done"]))
+                continue
             dflt = cor.get("defaults") or {}
             what = {ch.get("what", "") for ch in cor["changes"]}           # release only what the page offers to change
             body = {"change_note": cor.get("change_note") or "flow check"}
@@ -176,6 +185,31 @@ def simulation_1(f, P, pt):
     corr = d.get("corrections") or []
     return _v("Watch" if corr else "Pass", "; ".join(corr)[:300] if corr else "no correction needed",
               corrections=len(corr))
+
+
+def fix_part_3d(f, P, pt):
+    """Stage 79 (R4): Fix part 3D as on the Simulation page - every correction the software can make, approved once (a new part
+    revision); what the rules do not change is the list for CAD (Watch)."""
+    if pt not in A.MOULD_TYPES and pt not in ("sheet_metal", "forging"):
+        return _v("N/A", "part 3D corrections are for moulded / cast, sheet-metal and forged parts")
+    st, d = f.get(f"{P}/part-fix")
+    if st != 200:
+        return _v("Fail", _detail(d))
+    for k, kind in (("cad.pdf", "pdf"), ("cad.xlsx", "xlsx")):
+        s2, b = f.get(f"{P}/part-fix/{k}")
+        if s2 != 200 or A._check_file(kind, b.content):
+            return _v("Fail", f"list for CAD {k} does not open")
+    made = ""
+    if d.get("changed"):
+        st, ap = f.post(f"{P}/part-fix", {})
+        if st != 200:
+            return _v("Fail", "approval: " + _detail(ap))
+        a = ap["approval"]
+        made = f"rev {a['from_rev']} → {a['to_rev']}: " + ", ".join(x["what"] for x in a["done"])
+    cad = d.get("cad") or []
+    num = dict(fixed=len(d.get("done") or []), cad=len(cad), volume_change_pct=(d.get("cost") or {}).get("volume_change_pct"))
+    txt = (made or "nothing to correct") + (f"; list for CAD: {len(cad)} ({', '.join(c['what'] for c in cad[:4])})" if cad else "")
+    return _v("Watch" if cad else "Pass", txt, **num)
 
 
 def tool_design(f, P, pt):
@@ -401,7 +435,7 @@ def run_case(f: Flow, name: str, pack: bool) -> dict:
     P = f"/api/parts/{pid}"
     steps = [("Design analysis", lambda: design_analysis(f, P, pt)), ("Strip layout", lambda: strip_layout(f, P, pt)),
              ("Gross weight", lambda: gross_weight(f, P, pt)), ("Simulation 1 (part)", lambda: simulation_1(f, P, pt)),
-             ("Tool design", lambda: tool_design(f, P, pt)), ("Simulation 2 (mould / die)", lambda: simulation_2(f, P, pt)),
+             ("Fix part 3D (stage 79)", lambda: fix_part_3d(f, P, pt)), ("Tool design", lambda: tool_design(f, P, pt)), ("Simulation 2 (mould / die)", lambda: simulation_2(f, P, pt)),
              ("Process parameters", lambda: process_parameters(f, P, pt)), ("FEA", lambda: fea(f, P, pt, pid)),
              ("Tool BOM", lambda: tool_bom(f, P, pt)), ("Tool cost", lambda: tool_cost(f, P, pt)),
              ("Output (Tool / Mould pack)", (lambda: output_pack(f, P, pt, pid)) if pack else (lambda: _v("N/A", "skipped (--no-pack)"))),

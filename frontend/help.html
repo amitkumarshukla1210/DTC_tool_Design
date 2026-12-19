@@ -58,8 +58,8 @@
             <tr><td><b>Uploaded</b></td><td>Import the STEP (Rev A).</td><td>Geometry, weight, RM, tool and part cost; process suggestion.</td><td>Part drawing PDF / DXF</td></tr>
             <tr><td><b>Concept tool</b></td><td>Check the dies / mould proposed; change grades, base, operations if needed.</td><td>Dies per stage / mould with BOM and cost.</td><td>Tool drawing and cost per stage (PDF / DXF / Excel)</td></tr>
             <tr><td><b>Simulation</b></td><td>Move to Simulation; read the result.</td><td>Sheet metal: forming result; plastic / die casting: wall, draft, sink, cycle, clamp.</td><td>Simulation report PDF and video (all part types)</td></tr>
-            <tr><td><b>Corrections required</b></td><td>Put the result in the form → Change status; send the comment to the designer, or Correct the 3D model in the software.</td><td>The correction kept in the timeline; the corrected 3D model.</td><td>Corrected STEP</td></tr>
-            <tr><td><b>Revised</b></td><td>Upload the corrected model, or Release the software&#x27;s correction, as a new revision.</td><td>All costs recalculated on the new revision.</td><td>Part drawing of the new revision</td></tr>
+            <tr><td><b>Corrections required</b></td><td>Put the result in the form → Change status; send the comment to the designer, or <b>Fix part 3D</b> in the software.</td><td>The correction kept in the timeline; the corrected 3D model; the list for CAD.</td><td>Corrected STEP; list for CAD (PDF / Excel)</td></tr>
+            <tr><td><b>Revised</b></td><td>Upload the corrected model, or approve the software&#x27;s correction (Fix part 3D), as a new revision.</td><td>All costs recalculated on the new revision.</td><td>Part drawing of the new revision</td></tr>
             <tr><td><b>Simulation OK</b></td><td>Simulation again → Put this result → Simulation OK.</td><td>No corrections required.</td><td>—</td></tr>
             <tr><td><b>Tool design frozen</b></td><td>Move to Tool design frozen; Make the tool design.</td><td>Every die / the mould in 3D with drawings of every part.</td><td>Tool design release pack (3D STEP, PDF, DXF, BOM); PO pack (ZIP) for RFQ / PO</td></tr>
           </tbody>
@@ -302,10 +302,15 @@
             blank and yield, stages, force, press, a picture after every stage, flat pattern with bend lines) and <b>▶ Video</b> (blank,
             piercing, bending; a failing bend is red). Plastic / die casting: Tool cost → Simulation &amp; analysis → PDF and Video of the
             wall, draft and risk maps. Analytical results from the rules in Master data, not a finite-element simulation.</p></div>
-          <div class="card"><h3>Correct the 3D model</h3><p>When the forming check fails on the bend radius or a hole size:
-            <b>Correct the 3D model</b>. The software sets the new inside radius (outside size kept) or opens the holes, shows before /
-            after with the bend profile, gives the corrected STEP and <b>releases it as a new revision</b> (old revisions stay, costs are
-            recalculated). Other changes (draft, walls, ribs): in CAD, then Upload a new revision.</p></div>
+          <div class="card"><h3>Fix part 3D</h3><p>Simulation page → <b>Fix part 3D</b> (plastic, die casting, EPS, blow, foundry,
+            forging, sheet metal). The software reads the 3D model and lists every problem its rules can correct: sharp inside corners
+            (fillet), sheet holes too close to an edge or a bend (moved just far enough), drawn box corners (smallest radius the crack check
+            passes), thick ribs (thinner), walls thinner or thicker than the rule (inside face moved to the nominal wall, outside kept),
+            thick bosses and solid blocks (cored, nominal wall left), draft, bend radius and small holes. Untick what you do not want,
+            <i>Preview again</i>, check the before / after picture and the cost impact, then <b>Approve</b>: one approval = one new part
+            revision; any logged-in user may approve and the name and date are kept for ever. Simulation 1 and the later steps then run
+            again by themselves; a problem left is shown, never changed without you. What the rules do not change is on the
+            <b>list for CAD</b> (page, PDF, Excel, output pack) with the reason. Sizes: Master data → Parameters (fix_…, EXAMPLE).</p></div>
           <div class="card"><h3>Tool design in 3D</h3><p>Tool cost → <b>Tool design → Make the tool design</b>: each die stage (blanking,
             piercing, bending, progressive) or the mould (plastic, die casting, EPS, blow) is designed in 3D from the part, the flat pattern
             and the tool cost: shoes or plates, die plate / inserts with the real opening or core and cavity, punches with clearance,
@@ -365,7 +370,7 @@
           <tbody>
             <tr><td>Part name, material, process, sourcing, volume, programme life</td><td>Parts → part → details form → Save changes</td><td>History keeps old → new</td></tr>
             <tr><td>Wrong or changed 3D model</td><td>Part → Upload a new revision (old revisions stay)</td><td>Design loop → Revised</td></tr>
-            <tr><td>Bend radius too small / hole too small (simulation)</td><td>Forming simulation → Correct the 3D model → Release as new revision</td><td>Outside size kept</td></tr>
+            <tr><td>Simulation 1 found a problem in the part 3D</td><td>Simulation → Fix part 3D → Approve (new revision); the rest: list for CAD</td><td>Outside size kept</td></tr>
             <tr><td>A size, fit, tolerance or finish on the tool drawings</td><td>Master data → Mould &amp; die database → Design rules</td><td>Next tool design</td></tr>
             <tr><td>Logo, company, signatures on drawings</td><td>Admin → Drawings</td><td>All drawings</td></tr>
             <tr><td>Part not needed in a project / not needed at all</td><td>Part → Remove from project BOM / Delete part (type the code)</td><td>Backup ZIP made first</td></tr>

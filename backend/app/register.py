@@ -4538,6 +4538,270 @@ def correction_release(part_id: int, radius: float | None = None, hole_d: float 
     return new_revision_from_upload(part_id, data, f"{d['part_code']}_corrected.step", rev, note)
 
 
+# ---------- part 3D corrections from Simulation 1 (roadmap stage 79) ----------
+#
+# Owner's decisions (18 Dec 2026): all six corrections in one round; any logged-in user approves (who and when kept for
+# ever); every correction the software can make in one draft 3D with ticks, one approval = one new part revision; size
+# rules are Parameters rows (EXAMPLE); after the approval Simulation 1 and the later steps run again by themselves and a
+# problem left is shown, never fixed again without a person; the list for CAD on the page, as PDF and Excel and in the
+# output pack.
+
+_PART_FIX_CACHE: OrderedDict = OrderedDict()
+_PART_FIX_LOCK = threading.Lock()
+
+
+def part_fix_context(part_id: int):
+    """(part, revision, solid, ctx) - what the correction rules read about the current revision."""
+    from . import part_correct
+    d0 = part_detail(part_id, with_rm=False)
+    pt = (register_setup.processes().get(d0["process"]) or {}).get("part_type") or ""
+    if pt == "sheet_metal":
+        d, rev, shape, blank, res = _sheet_context(part_id)
+        f, mv = res["features"], res["material_values"]
+        t = float(f["t"])
+        try:
+            crack = crack_check_result(part_id)["rows"]
+        except Exception:  # noqa: BLE001 - no flat pattern: the corner rule is not offered
+            crack = []
+        ctx = {"part_type": pt, "t": t, "wall": t, "bend_r": float(f.get("bend_radius") or 0),
+               "depth": float(f.get("draw_depth") or 0), "material": res["material"], "crack_rows": crack,
+               "failed": [c["check"] for c in res.get("checks", []) if not c["passed"]],
+               "radius_mm": round(mv.get("min_bend_r_factor", 1) * t, 3), "hole_mm": round(mv.get("min_hole_factor", 1) * t, 3),
+               "draw": {"ratio": float(f.get("blank_dia") or 0) / max(float(f.get("draw_dia") or 0), 1e-9) if f.get("draw_dia") else 0,
+                        "ldr": mv.get("ldr"), "draw_dia": f.get("draw_dia")}}
+    elif pt in part_correct.MOULDED:
+        sim = simulation_result(part_id)
+        d, rev, shape = _revision_shape(part_id)
+        env = sim["results"]
+        ax = sim["opening_axis"]
+        ctx = {"part_type": pt, "wall": float(sim["wall_mm"]), "opening_axis": ax,
+               "opening": {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}[ax],
+               "thin_ratio": float(env.get("thin_ratio") or 0.5), "sink_ratio": float(env.get("sink_ratio") or 2),
+               "draft_deg": float(env.get("min_draft_deg") or 1) + 0.5, "draft_low_cm2": float(sim["maps"]["draft_low_cm2"]),
+               "sim_corrections": list(sim["corrections"])}
+    elif pt == "forging":
+        from . import forging_sim
+        d, rev, shape = _revision_shape(part_id)
+        try:
+            fs = forging_sim.public(forging_sim.run(part_id))
+            fill = {"fill_pct": fs.get("fill_pct"), "limit_pct": (fs.get("rules") or {}).get("underfill_pct") or 99}
+        except Exception:  # noqa: BLE001 - the fill check is not available: the fillet rule still applies
+            fill = None
+        ctx = {"part_type": pt, "wall": 0.0, "fill": fill}
+    else:
+        raise RegisterError("Part 3D corrections are for moulded and cast parts (plastic, die casting, EPS, blow, foundry), "
+                            "forgings and sheet-metal parts.")
+    try:
+        shape = part_correct.solid(shape)
+    except part_correct.CorrectError as exc:
+        raise RegisterError(f"Part 3D corrections: {exc}.") from None
+    return d, rev, shape, ctx
+
+
+def _part_fix_found(part_id: int):
+    """(part, revision, solid, ctx, items) of the current revision, kept per revision and master data."""
+    from . import part_correct
+    d, rev, shape, ctx = part_fix_context(part_id)
+    key = ("find", rev["file_id"], _live_key(part_id),
+           json.dumps({k: v for k, v in ctx.items() if k != "crack_rows"}, sort_keys=True, default=str))
+    with _PART_FIX_LOCK:
+        hit = _PART_FIX_CACHE.get(key)
+    if hit is None:
+        try:
+            hit = part_correct.find(shape, ctx)
+        except part_correct.CorrectError as exc:
+            raise RegisterError(str(exc)) from None
+        with _PART_FIX_LOCK:
+            _PART_FIX_CACHE[key] = hit
+            while len(_PART_FIX_CACHE) > 16:
+                _PART_FIX_CACHE.popitem(last=False)
+    return d, rev, shape, ctx, hit
+
+
+def _part_fix_made(part_id: int, ids):
+    """(part, revision, old solid, new solid, items, done, cad) for the ticked items (None = every fixable item)."""
+    from . import part_correct
+    d, rev, shape, ctx, items = _part_fix_found(part_id)
+    chosen = {i["id"] for i in items if i["fixable"]} if ids is None else set(ids)
+    key = ("made", rev["file_id"], tuple(sorted(chosen)), id(items))
+    with _PART_FIX_LOCK:
+        hit = _PART_FIX_CACHE.get(key)
+    if hit is None:
+        hit = part_correct.apply(shape, items, chosen, ctx)
+        with _PART_FIX_LOCK:
+            _PART_FIX_CACHE[key] = hit
+            while len(_PART_FIX_CACHE) > 16:
+                _PART_FIX_CACHE.popitem(last=False)
+    new, done, cad = hit
+    return d, rev, shape, new, items, done, cad
+
+
+def _part_fix_cost(part_id: int, v0: float, v1: float) -> dict:
+    """Weight and RM cost change, scaled by the part volume from the latest RM cost (exact after the approval)."""
+    rm = rm_versions(part_id)
+    ratio = v1 / v0 if v0 > 0 else 1.0
+    out = {"volume_before_cm3": round(v0 / 1000, 3), "volume_after_cm3": round(v1 / 1000, 3),
+           "volume_change_pct": round(100 * (ratio - 1), 2), "basis": "Scaled by the part volume from the latest RM cost; "
+           "the exact cost is worked out again when the new revision is approved."}
+    if rm:
+        w, c = rm[0].get("net_weight_g"), rm[0].get("net_rm_cost_inr")
+        if w:
+            out |= {"weight_before_g": round(w, 2), "weight_after_g": round(w * ratio, 2)}
+        if c:
+            out |= {"rm_cost_before_inr": round(c, 2), "rm_cost_after_inr": round(c * ratio, 2),
+                    "rm_cost_change_inr": round(c * (ratio - 1), 2)}
+    return out
+
+
+def part_fix_plan(part_id: int, ids: list[str] | None = None) -> dict:
+    """What the 'Fix part 3D' panel shows: every item (ticked = made in the draft), what the draft changes, the list for
+    CAD, the cost impact and the next revision."""
+    from . import part_correct
+    d, rev, old, new, items, done, cad = _part_fix_made(part_id, ids)
+    with db.engine().connect() as conn:
+        existing = [r for (r,) in conn.execute(select(db.revisions.c.rev).where(db.revisions.c.part_id == part_id))]
+    note = "; ".join(f"{i['what']} {i['where']}: {i['now']} → {i['needed']}" for i in done[:4]) + (" …" if len(done) > 4 else "")
+    chosen = {i["id"] for i in items if i["fixable"]} if ids is None else set(ids)
+    # an item the software tried and could not make (with every item ticked) is on the list for CAD only, never offered
+    failed = {i["id"] for i in (cad if ids is None else _part_fix_made(part_id, None)[6]) if i["kind"] != "simulation"} \
+        - {"fillet-left"}
+    if ids is not None:
+        cad = cad + [i for i in _part_fix_made(part_id, None)[6] if i["id"] in failed and i["id"] not in {c["id"] for c in cad}]
+    return {"part_id": part_id, "part_code": d["part_code"], "rev": rev["rev"], "next_rev": _next_rev(existing),
+            "items": [x | {"ticked": x["id"] in chosen} for x in part_correct.public([i for i in items if i["fixable"]
+                                                                                       and i["id"] not in failed])],
+            "done": part_correct.public(done), "cad": part_correct.public(cad),
+            "change_note": f"Part 3D corrected after Simulation 1: {note}" if done else "",
+            "cost": _part_fix_cost(part_id, old.Volume(), new.Volume()), "changed": bool(done)}
+
+
+def part_fix_file(part_id: int, kind: str, ids: list[str] | None = None) -> tuple[bytes, str, str]:
+    """The draft corrected model as STEP, or a picture (now | corrected, two views) as PNG."""
+    from PIL import Image, ImageDraw
+    from . import render3d, tool_design
+    d, rev, old, new, items, done, cad = _part_fix_made(part_id, ids)
+    if kind == "step":
+        if not done:
+            raise RegisterError("Nothing is ticked that the software can change: no corrected model.")
+        return tool_design.step_bytes(new), "application/step", f"{d['part_code']}_corrected_from_rev{rev['rev']}.step"
+    if kind != "png":
+        raise RegisterError(f"Unknown file '{kind}'.")
+    items_old = [(*render3d.mesh(old, 0.05), (0.6, 0.62, 0.66))]
+    items_new = [(*render3d.mesh(new, 0.05), (0.35, 0.55, 0.8))]
+    sph = render3d.sphere_of(items_old)
+    img = Image.new("RGB", (1200, 840), "white")
+    for row, (az, el) in enumerate(((30, 30), (210, -35))):            # from above and from below: both sides of the part
+        img.paste(render3d.render(items_old, size=(600, 420), az=az, el=el, sphere=sph, margin=0.05), (0, 420 * row))
+        img.paste(render3d.render(items_new, size=(600, 420), az=az, el=el, sphere=sph, margin=0.05), (600, 420 * row))
+    dr = ImageDraw.Draw(img)
+    dr.text((10, 8), f"rev {rev['rev']} (now)", fill=(60, 60, 60))
+    dr.text((610, 8), "corrected (draft)" if done else "nothing ticked", fill=(60, 60, 60))
+    dr.text((10, 428), "from below", fill=(60, 60, 60))
+    return render3d.png(img), "image/png", f"{d['part_code']}_part_fix.png"
+
+
+def part_fix_approve(part_id: int, ids: list[str] | None, rev: str = "", change_note: str = "") -> dict:
+    """Owner's decision 2: any logged-in user approves; the draft becomes the new part revision, who / when / what kept for
+    ever. Decision 5: Simulation 1 and the later steps run again by themselves (step revisions), nothing is fixed again."""
+    import time as _time
+    from . import auth, tool_design
+    if auth.server_mode() and not auth.current():
+        raise RegisterError("Log in to approve a part 3D correction.")
+    d, cur, old, new, items, done, cad = _part_fix_made(part_id, ids)
+    if not done:
+        raise RegisterError("Nothing ticked could be made: no new revision. See the list for CAD.")
+    plan = part_fix_plan(part_id, ids)
+    rm_before = (rm_versions(part_id) or [{}])[0].get("net_rm_cost_inr")
+    note = (change_note or plan["change_note"])[:1000]
+    out = new_revision_from_upload(part_id, tool_design.step_bytes(new), f"{d['part_code']}_corrected.step", rev, note)
+    new_rev = out["revisions"][0]["rev"]
+    rm_after = (rm_versions(part_id) or [{}])[0].get("net_rm_cost_inr")
+    record = {"by": user(), "at": _time.strftime("%Y-%m-%d %H:%M"), "from_rev": cur["rev"], "to_rev": new_rev,
+              "done": [{k: i[k] for k in ("id", "what", "where", "now", "needed")} for i in plan["done"]],
+              "cad": [{k: i[k] for k in ("id", "what", "where", "why_not")} for i in plan["cad"]],
+              "unticked": [i["id"] for i in plan["items"] if not i["ticked"]],
+              "volume_before_cm3": plan["cost"]["volume_before_cm3"], "volume_after_cm3": plan["cost"]["volume_after_cm3"],
+              "rm_cost_before_inr": rm_before, "rm_cost_after_inr": rm_after, "note": note}
+    with db.engine().begin() as conn:
+        _log(conn, "part", part_id, "part_3d_correction_approved", record)
+    try:                                   # decision 5: the later steps run again in the background (stops at the first Fail)
+        from . import step_runner
+        step_runner.start(part_id, f"new part revision {new_rev} (part 3D correction)")
+    except Exception:  # noqa: BLE001 - the steps still show Out of date and run on the next look
+        pass
+    return {"approval": record, "part": out}
+
+
+def part_fix_history(part_id: int) -> list[dict]:
+    """Every approved part 3D correction of the part (newest first)."""
+    with db.engine().connect() as conn:
+        rows = conn.execute(select(db.history).where(and_(db.history.c.entity == "part", db.history.c.entity_id == part_id,
+                                                          db.history.c.action == "part_3d_correction_approved"))
+                            .order_by(db.history.c.id.desc())).mappings().all()
+    return [dict(r["detail"] or {}) for r in rows]
+
+
+CAD_COLUMNS = (("what", "Problem"), ("where", "Where"), ("now", "Size now"), ("needed", "Size needed"), ("reason", "Reason"),
+               ("why_not", "Why the software does not change it"))
+
+
+def part_fix_cad(part_id: int) -> dict:
+    """The list for CAD of the current revision (every item fixable or not is in the plan; this is what is left when every
+    fixable item is made)."""
+    p = part_fix_plan(part_id, None)
+    return {"part_id": part_id, "part_code": p["part_code"], "rev": p["rev"], "rows": p["cad"],
+            "columns": [{"key": k, "label": lab} for k, lab in CAD_COLUMNS]}
+
+
+def part_fix_cad_file(part_id: int, kind: str) -> tuple[bytes, str, str]:
+    """The list for CAD as Excel or PDF."""
+    c = part_fix_cad(part_id)
+    stem = f"{c['part_code']}_rev{c['rev']}_list_for_CAD"
+    head = [lab for _, lab in CAD_COLUMNS]
+    rows = [[str(r.get(k) or "") for k, _ in CAD_COLUMNS] for r in c["rows"]]
+    if kind == "xlsx":
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "List for CAD"
+        lines = [[f"Part {c['part_code']} rev {c['rev']}: what the 3D correction rules do not change (correct in CAD)"], head]
+        lines += rows or [["Nothing: every problem found can be corrected by the software."]]
+        for i, line in enumerate(lines, start=1):          # written cell by cell: the first line is row 1 whatever the sheet held
+            for j, v in enumerate(line, start=1):
+                cell = ws.cell(row=i, column=j, value=v)
+                if i == 2:
+                    cell.font = Font(bold=True, color="FFFFFF")
+                    cell.fill = HEADER_FILL
+        for col, w in zip("ABCDEF", (24, 34, 18, 34, 50, 60)):
+            ws.column_dimensions[col].width = w
+        buf = io.BytesIO()
+        wb.save(buf)
+        return buf.getvalue(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", f"{stem}.xlsx"
+    if kind == "pdf":
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+        st = getSampleStyleSheet()
+        buf = io.BytesIO()
+        doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=28, rightMargin=28, topMargin=28, bottomMargin=28)
+        cell = st["BodyText"].clone("cell", fontSize=8, leading=10)
+        data = [[Paragraph(f"<b>{h}</b>", cell) for h in head]] + [[Paragraph(x.replace("&", "&amp;").replace("<", "&lt;"), cell)
+                                                                     for x in r] for r in rows]
+        story = [Paragraph(f"List for CAD - part {c['part_code']} rev {c['rev']}", st["Title"]),
+                 Paragraph("Problems found by Simulation 1 and the part 3D correction rules that the software does not change "
+                           "(roadmap stage 79). Correct them in CAD and upload a new revision.", st["BodyText"]), Spacer(1, 8)]
+        if rows:
+            tb = Table(data, colWidths=[90, 120, 70, 120, 170, 200], repeatRows=1)
+            tb.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#9ca3af")),
+                                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#e5e7eb")), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+            story.append(tb)
+        else:
+            story.append(Paragraph("Nothing: every problem found can be corrected by the software.", st["BodyText"]))
+        doc.build(story)
+        return buf.getvalue(), "application/pdf", f"{stem}.pdf"
+    raise RegisterError(f"Unknown file '{kind}'.")
+
+
 def simulation_video(part_id: int) -> tuple[bytes, str, str]:
     """Video of the simulation & analysis maps of a moulded part (plastic, die casting)."""
     from . import sim_report

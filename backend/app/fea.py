@@ -814,8 +814,10 @@ def _solve_one(job) -> dict:
     try:
         res = check_part(shape, c.size, outline, patch, strip, R, title, **({"face_n": face} if face else {}))
     except FeaError as exc:
-        if not str(exc).startswith("Gmsh could not mesh"):
+        if not str(exc).startswith(("Gmsh could not mesh", "Gmsh took more than")):
             raise
+        # stage 79 (flow sample insert_moulding after Fix part 3D): where three fillets meet, the corner patch of the core
+        # insert has a zero-length edge; Gmsh never finished meshing it (rev A without fillets: 0.6 s). Same fallback.
         # stage 78c (real PP tub cover, cavity insert): cutting the moulded part out of the block left faces Gmsh cannot
         # mesh ("Impossible to mesh periodic surface"); the check runs on the insert built from flat layers instead
         with _OCC_LOCK:
