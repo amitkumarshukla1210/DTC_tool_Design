@@ -2455,6 +2455,11 @@ def _die_compute(part_id, d, rev, t, g, cap, volume, volume_note, typed, country
     ds = (d.get("sheet_inputs") or {}).get("die_support")
     if ds != (sheet.get("typed") or {}).get("die_support"):    # a what-if (tool_cost_if): the shoe correction asked about
         sheet = sheet | {"typed": dict(sheet.get("typed") or {}) | {"die_support": ds}}
+    ops_if = (d.get("sheet_inputs") or {}).get("operations")
+    if ops_if is not None and [o["code"] for o in sheet.get("operations") or []] != list(ops_if) \
+            and set(ops_if) < {o["code"] for o in sheet.get("operations") or []}:
+        # stage 80 R5 what-if (large-blank concept (b), shear line): the same operations less the ones taken out of the press
+        sheet = sheet | {"operations": [o for o in sheet["operations"] if o["code"] in ops_if]}
     try:
         layout = sheet_layout_result(part_id)        # stage 75: also for stage tools (one bending die per bend group)
     except (ToolNotApplicable, ValueError):
@@ -3863,7 +3868,8 @@ RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_
                        "supplier_added", "supplier_changed", "supplier_removed", "tool_review",
                        "step_revision", "risk_accepted", "fix_chosen",
                        "fea_fix_approved", "fea_fix_until_pass",          # stage 78b: records of results / choices
-                       "mould_fix_approved")                              # stage 80: the record; the fixes are in tool_inputs
+                       "mould_fix_approved",                              # stage 80: the record; the fixes are in tool_inputs
+                       "blank_concept_approved")                          # stage 80 R5: the record; the concept is in sheet_inputs
 
 
 PART_RESULT_COLUMNS = ("rm_cost_id", "rm_cost_inr", "tool_cost_id", "tool_cost_inr", "tool_capex_inr", "piece_cost_inr",
@@ -4191,6 +4197,8 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
             sup_all = die_support.current(d.get("sheet_inputs"))
             des = die_support.apply_design(des, sup_all["dies"].get(die["key"]))
             des = des | {"design_rev": sup_all["rev"]}         # one tool design revision for all dies of the part
+            from . import blank_concepts                         # stage 80 R5: the large-blank concept chosen for this die
+            des = blank_concepts.apply_design(des, sup_all["concepts"].get(die["key"]), sup_all["dies"].get(die["key"]))
             out.append((k, des | {"part_type": "sheet_metal"}))
         if key and not out:
             raise RegisterError(f"There is no die '{key}' in this tool cost.")

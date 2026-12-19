@@ -266,7 +266,8 @@ def thickness(h0: float, span0: float, span1: float, defl0: float, stress0: floa
 def current(sheet_inputs: dict | None) -> dict:
     """The corrections stored on the part: {"rev": n, "dies": {die key: {...}}, "history": [...]}."""
     s = (sheet_inputs or {}).get("die_support") or {}
-    return {"rev": int(s.get("rev") or 0), "dies": dict(s.get("dies") or {}), "history": list(s.get("history") or [])}
+    return {"rev": int(s.get("rev") or 0), "dies": dict(s.get("dies") or {}), "history": list(s.get("history") or []),
+            "concepts": dict(s.get("concepts") or {})}
 
 
 def validate(v) -> dict | None:
@@ -284,7 +285,12 @@ def validate(v) -> dict | None:
                           "shoe_mm": float(s.get("shoe_mm") or 0), "shoe_base_mm": float(s.get("shoe_base_mm") or 0),
                           "parallel_h_mm": float(s.get("parallel_h_mm") or 0), "length_mm": float(s.get("length_mm") or 0),
                           "span_mm": float(s.get("span_mm") or 0), "rev": int(s.get("rev") or 0)}
-    return {"rev": int(v.get("rev") or 0), "dies": dies, "history": list(v.get("history") or [])[-50:]}
+    from .blank_concepts import KINDS                  # stage 80 R5: the large-blank concept chosen per die
+    con = {str(k): str(c) for k, c in (v.get("concepts") or {}).items()}
+    bad = [c for c in con.values() if c not in KINDS]
+    if bad:
+        raise SupportError(f"die_support concept '{bad[0]}' is not one of {', '.join(KINDS)}.")
+    return {"rev": int(v.get("rev") or 0), "dies": dies, "history": list(v.get("history") or [])[-50:]} | ({"concepts": con} if con else {})
 
 
 def shoe_of(des: dict):
@@ -471,7 +477,8 @@ def _patch(d: dict, cur: dict, x: dict) -> dict:
     dies = dict(cur["dies"])
     if not (x.get("lever") == "grade" and not x["support"]):
         dies[x["key"]] = x["support"] | {"rev": cur["rev"] + 1}
-    si["die_support"] = {"rev": cur["rev"] + 1, "dies": dies, "history": cur["history"]}
+    si["die_support"] = {"rev": cur["rev"] + 1, "dies": dies, "history": cur["history"]} | (
+        {"concepts": cur["concepts"]} if cur["concepts"] else {})
     out = {"sheet_inputs": si}
     if x.get("lever") == "grade":
         ti = dict(d.get("tool_inputs") or {})
@@ -563,7 +570,7 @@ def apply(part_id: int, keys: list | None = None, note: str = "") -> dict:
     hist = cur["history"] + [{"rev": new_rev, "by": register.user(), "note": note.strip(),
                               "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
                                         "after": x["after"], "why": x["why"]} for x in chosen]}]
-    si["die_support"] = {"rev": new_rev, "dies": dies, "history": hist}
+    si["die_support"] = {"rev": new_rev, "dies": dies, "history": hist} | ({"concepts": cur["concepts"]} if cur["concepts"] else {})
     register.update_part(part_id, {"sheet_inputs": si}, refresh=False)
     cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the bottom shoe")
     try:

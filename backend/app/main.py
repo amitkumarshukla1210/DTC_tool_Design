@@ -1989,6 +1989,29 @@ def parts_fea_fix_until_pass_start(part_id: int, data: dict):
                                                       str(data.get("note") or "")))
 
 
+@app.get("/api/parts/{part_id}/fea/blank-concepts")
+def parts_blank_concepts(part_id: int):
+    """Stage 80 R5: a bottom shoe the FEA correction cannot fix (large blank): the three concepts side by side, each with its FEA
+    result and cost impact (nothing changed)."""
+    from . import blank_concepts
+    return _design_error(lambda: blank_concepts.plan(part_id))
+
+
+@app.post("/api/parts/{part_id}/fea/blank-concepts/preview")
+def parts_blank_concepts_preview(part_id: int):
+    """Stage 80 R5: the real FEA of concept (a) (the blank's opening closed) as a background job; nothing stored on the part."""
+    from . import blank_concepts
+    return _design_error(lambda: blank_concepts.start_preview(part_id))
+
+
+@app.post("/api/parts/{part_id}/fea/blank-concepts")
+def parts_blank_concepts_approve(part_id: int, data: dict):
+    """Stage 80 R5: approve one concept for one die {die, concept, note} = tool design Rev n+1 (any logged-in user)."""
+    from . import blank_concepts
+    return _design_error(lambda: blank_concepts.approve(part_id, str(data.get("die") or ""), str(data.get("concept") or ""),
+                                                        str(data.get("note") or "")))
+
+
 def _support_module(part_id: int):
     """Stage 78a: bottom shoe of a sheet-metal die; stage 78c: B plate of a plastic / die-casting mould."""
     from . import die_support, mould_support, output_pack

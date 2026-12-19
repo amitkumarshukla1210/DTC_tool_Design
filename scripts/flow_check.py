@@ -363,16 +363,65 @@ def fea(f, P, pt, pid):
     s, runs, bad = state()
     cost = (f"; tool cost {steps[-1]['cost_change_pct']:+.1f}% (ceiling {last['approval']['ceiling_pct']:g}%)"
             if steps and steps[-1].get("cost_change_pct") is not None else "")
+    concepts = None
+    if last.get("result") == "No fix left" and bad and pt == "sheet_metal":
+        concepts = _blank_concepts(f, P, state)
+        if concepts.get("approved"):
+            s, runs, bad = state()
+            if not bad:
+                return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d} after Fix until pass "
+                                  f"and the large-blank concept {concepts['approved']}{cost}", revisions=steps, concepts=concepts)
     if last.get("result") == "Pass" and not bad:
         return _v("Pass", f"{len(runs)} parts within the limits on tool design Rev{s['design_rev']:02d} after Fix until pass "
                           f"({len(steps)} step(s): {', '.join(x['lever'] for x in steps)}){cost}", revisions=steps)
     over = "; over the limit: " + ", ".join(f"{tn} / {pn} ({_why(r)})" for tn, pn, r in bad) if bad else ""
+    con = f"; large-blank concepts: {concepts['text']}" if concepts else ""
     return _v("Fail", f"Fix until pass: {last.get('result') or j.get('status')}: {(last.get('message') or j.get('error') or '')[:300]}{cost}"
-                      f"{over}", revisions=steps, loads=[{"part": pn, "force_t": round(float(r.get("force_n") or 0) / 9806.65, 1),
+                      f"{over}{con}", revisions=steps, concepts=concepts, loads=[{"part": pn, "force_t": round(float(r.get("force_n") or 0) / 9806.65, 1),
                                                          "outline_t": round(float(r.get("outline_force_n") or 0) / 9806.65, 1),
                                                          "face_t": round(float(r.get("face_force_n") or 0) / 9806.65, 1),
                                                          "bend_mm": r.get("max_deflection_mm"), "stress_mpa": r.get("max_von_mises_mpa"),
                                                          "ok": r.get("ok")} for _, pn, r in runs])
+
+
+def _blank_concepts(f, P, state) -> dict:
+    """Stage 80 R5: no shoe fix left - the three large-blank concepts side by side (the FEA preview of (a) runs first). The
+    flow check stands in for the user and approves the cheapest concept whose FEA result passes, then runs the FEA again
+    (and Fix until pass once more when a correction is offered)."""
+    from backend.app import sim_jobs
+    st, pv = f.post(f"{P}/fea/blank-concepts/preview")
+    if st == 200:
+        sim_jobs.wait(pv["job"]["id"], 3600)
+    st, plan = f.get(f"{P}/fea/blank-concepts")
+    if st != 200:
+        return {"text": "could not be worked out: " + _detail(plan), "approved": None}
+    rows, pick = [], None
+    for die in plan["dies"]:
+        for c in die["concepts"]:
+            ch = (c.get("cost") or {}).get("tool_change_inr")
+            rows.append({"die": die["key"], "kind": c["kind"], "offered": c.get("offered"), "fea_state": c.get("fea_state"),
+                         "fea": (c.get("fea") or {}).get("text") if c.get("offered") else c.get("why"), "tool_change_inr": ch,
+                         "shear": c.get("shear")})
+            if c.get("offered") and c.get("fea_state") == "Pass" and ch is not None and (pick is None or ch < pick[2]):
+                pick = (die["key"], c["kind"], ch)
+    text = "; ".join(f"{r['kind']} {r['fea_state'] or 'not offered'}" + (f" ({r['tool_change_inr']:+,.0f} INR tool)" if r["tool_change_inr"] is not None else "")
+                     for r in rows)
+    out = {"text": text, "rows": rows, "approved": None}
+    if not pick:
+        return out | {"text": text + "; none passes: Go with risk"}
+    st, a = f.post(f"{P}/fea/blank-concepts", {"die": pick[0], "concept": pick[1], "note": "flow check: cheapest concept that passes"})
+    if st != 200:
+        return out | {"text": text + "; approval refused: " + _detail(a)}
+    out["approved"] = f"{pick[1]} (die {pick[0]}, tool design Rev{a['design_rev']:02d}, picked by the flow check)"
+    st, j = f.post(f"{P}/fea")
+    if st == 200:
+        sim_jobs.wait(j["id"], 3600)
+    s_, _runs, bad = state()
+    if bad and s_.get("fix_offered"):
+        st, go = f.post(f"{P}/fea/fix-until-pass", {"note": "flow check: Fix until pass after the large-blank concept"})
+        if st == 200:
+            sim_jobs.wait(go["job"]["id"], 7000)
+    return out
 
 
 def _why(r: dict) -> str:

@@ -2498,8 +2498,15 @@ async function feaFixShow(pid) {
   try { r = await api(`/api/parts/${pid}/fea/fix`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
   if (part?.id !== pid || !$("feFixOut")) return;
   // stage 78c: a die whose correction has run out of design rules is listed, not offered again
-  const stopped = (r.stopped || []).length ? `<p class="status error">No further correction within the design rules: ${(r.stopped || []).map((x) => `${esc(x.name)}: ${esc(x.why)}`).join("; ")}.</p>` : "";
-  if (!r.dies.length) { out.innerHTML = stopped || '<p class="note">Nothing to correct on the current tool design: run the strength check first.</p>'; return; }
+  const stopped = (r.stopped || []).length ? `<p class="status error">No further correction within the design rules: ${(r.stopped || []).map((x) => `${esc(x.name)}: ${esc(x.why)}`).join("; ")}.</p>
+    ${r.kind === "mould" ? "" : `<p><button type="button" class="btn btn-primary small" id="bcShow" data-blank-concepts>Show the 3 large-blank choices…</button>
+      <span class="note">Blank returned on top · shear / blanking line · shoe bend limit by span - each with its FEA result and cost; you pick one.</span></p>
+    <div id="bcOut"></div>`}` : "";
+  if (!r.dies.length) {
+    out.innerHTML = stopped || '<p class="note">Nothing to correct on the current tool design: run the strength check first.</p>';
+    $("bcShow")?.addEventListener("click", () => blankConceptsShow(pid));
+    return;
+  }
   const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
   const mould = r.kind === "mould";      // stage 78c: support pillars under the B plate of a mould
   out.innerHTML = `<p>Tool design <b>${rev(r.design_rev)} → ${rev(r.next_rev)}</b>${r.rules_are_examples ? ' <span class="badge example">EXAMPLE rules</span>' : ""}
@@ -2523,6 +2530,7 @@ async function feaFixShow(pid) {
     <p><button type="button" class="btn btn-primary small" id="feFixApply">Apply → tool design ${rev(r.next_rev)}</button>
       <span class="note">${mould ? "The support pillars go" : "The parallels and the extra shoe steel go"} into the tool BOM and tool cost; then run the strength check again.</span></p>
     <p class="status" id="feFixStatus"></p>${stopped}`;
+  $("bcShow")?.addEventListener("click", () => blankConceptsShow(pid));
   $("feFixApply").addEventListener("click", async () => {
     const dies = [...document.querySelectorAll(".feFixDie:checked")].map((c) => c.value);
     if (!dies.length) { $("feFixStatus").textContent = "Tick at least one die."; return; }
@@ -2538,6 +2546,71 @@ async function feaFixShow(pid) {
       $("feFixStatus").textContent = err.message;
     }
   });
+}
+
+// stage 80 R5 (owner 19 Dec 2026, "Show all 3, I pick"): a bottom shoe the correction cannot fix any more (large blank) -
+// three concepts side by side, each with its FEA result and cost impact; one tick, one approval = tool design Rev n+1
+async function blankConceptsShow(pid, again) {
+  const out = $("bcOut");
+  if (!out) return;
+  out.innerHTML = '<p class="status">Working out the three choices and their cost…</p>';
+  let r;
+  try { r = await api(`/api/parts/${pid}/fea/blank-concepts`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  if (part?.id !== pid || !$("bcOut")) return;
+  const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
+  const sign = (v) => (v >= 0 ? "+" : "−") + "₹" + fmt(Math.abs(v), 0);
+  const badge = (s) => s ? `<span class="badge ${s === "Pass" ? "status" : s === "Fail" ? "missing" : "edited"}">${esc(s)}</span>` : "";
+  const needPreview = r.dies.some((d) => d.concepts.some((c) => c.kind === "blank_return" && c.offered && !c.fea));
+  out.innerHTML = `<div class="card" data-blank-concepts-table><p>Tool design <b>${rev(r.design_rev)} → ${rev(r.next_rev)}</b>
+      ${r.rules_are_examples ? '<span class="badge example">EXAMPLE rules</span>' : ""}
+      <span class="note">(Mould &amp; die database → Design rules <code>blank_return_min_mm</code>, <code>blank_ejector_*</code>,
+      <code>shoe_bend_span_ratio</code>; Post processes <code>shear_blank</code>, Rates <i>Post: Shear line blank (per stroke)</i>)</span></p>
+    ${needPreview ? `<p><button type="button" class="btn btn-outline small" id="bcPreview">Work out the FEA of (a)</button>
+      <span class="note">A real FEA of the bottom shoe with the blank's opening closed (a few minutes, in the background; nothing is changed).</span></p>` : ""}
+    ${r.dies.map((d) => `<h4>${esc(d.name)} · span ${fmt(d.span_mm, 0)} mm</h4><p class="note">${esc(d.why_stopped)}</p>
+      <div class="table-wrap"><table class="cost-table"><thead><tr><th>Pick</th>${d.concepts.map((c) => `<th>${esc(c.title)}</th>`).join("")}</tr></thead><tbody>
+      <tr><td></td>${d.concepts.map((c) => `<td>${c.offered ? `<label><input type="radio" name="bcPick" value="${esc(d.key)}|${esc(c.kind)}" /> choose</label>`
+        : `<span class="note">Not offered</span>`}</td>`).join("")}</tr>
+      <tr><td><b>What</b></td>${d.concepts.map((c) => `<td class="note">${esc(c.offered ? c.what || "" : c.why || "")}</td>`).join("")}</tr>
+      <tr><td><b>FEA</b></td>${d.concepts.map((c) => `<td>${c.offered ? `${badge(c.fea_state)}<br/>${esc((c.fea || {}).text || "")}` : ""}</td>`).join("")}</tr>
+      <tr><td><b>Tool cost</b></td>${d.concepts.map((c) => { const k = c.cost || {};
+        return `<td>${!c.offered ? "" : k.tool_after_inr != null ? `₹${fmt(k.tool_before_inr, 0)} → ₹${fmt(k.tool_after_inr, 0)} (${sign(k.tool_change_inr)}, ${fmt(k.tool_change_pct, 1)} %)`
+          : esc(k.error || "")}${c.shear ? `<br/><span class="note">${c.shear.error ? esc(c.shear.error) : `Part cost: + shear line ${esc(c.shear.currency)} ${fmt(c.shear.rate, 2)} per stroke${c.shear.is_example ? " (EXAMPLE)" : ""};
+          press strokes per part ${esc(c.shear.strokes_before)} → ${esc(c.shear.strokes_after)}`}</span>` : ""}</td>`; }).join("")}</tr>
+      </tbody></table></div>`).join("")}
+    <label>Note (optional) <input id="bcNote" maxlength="200" /></label>
+    <p><button type="button" class="btn btn-primary small" id="bcApprove">Approve the ticked choice → tool design ${rev(r.next_rev)}</button>
+      <span class="note">Your name and the date are kept with the approval. The tool and part cost are worked out again; then run the strength check again.</span></p>
+    <p class="status" id="bcStatus"></p></div>`;
+  $("bcPreview")?.addEventListener("click", async () => {
+    $("bcPreview").disabled = true;
+    $("bcStatus").textContent = "FEA of (a) running…";
+    try {
+      let j = (await api(`/api/parts/${pid}/fea/blank-concepts/preview`, { method: "POST" })).job;
+      while (j && (j.status === "queued" || j.status === "running")) {
+        if ($("bcStatus")) $("bcStatus").textContent = `FEA of (a): ${j.text || ""} ${j.pct || 0}%`;
+        await new Promise((res) => setTimeout(res, 3000));
+        if (part?.id !== pid) return;
+        j = await api(`/api/parts/${pid}/sim-jobs/${j.id}`);
+      }
+      if (j && j.status === "failed") throw new Error(j.error || "the FEA of (a) stopped");
+      blankConceptsShow(pid, true);
+    } catch (err) { if ($("bcStatus")) { $("bcStatus").textContent = err.message; $("bcPreview").disabled = false; } }
+  });
+  $("bcApprove").addEventListener("click", async () => {
+    const pick = document.querySelector('input[name="bcPick"]:checked');
+    if (!pick) { $("bcStatus").textContent = "Tick one choice."; return; }
+    const [die, concept] = pick.value.split("|");
+    $("bcApprove").disabled = true;
+    $("bcStatus").textContent = "Saving the choice and working the cost out again…";
+    try {
+      const a = await api(`/api/parts/${pid}/fea/blank-concepts`, { method: "POST", body: JSON.stringify({ die, concept, note: $("bcNote").value }) });
+      if (part?.id !== pid) return;
+      $("bcStatus").textContent = `Tool design ${rev(a.design_rev)} saved (${a.record.title}, approved by ${a.record.by} ${a.record.at})${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
+      setTimeout(() => { feaLoad(); }, 1500);
+    } catch (err) { $("bcApprove").disabled = false; $("bcStatus").textContent = err.message; }
+  });
+  void again;
 }
 
 // stage 78c R3 (owner 17 Dec 2026): FEA "Fix until pass" - one approval with a cost ceiling (default from Design rules,

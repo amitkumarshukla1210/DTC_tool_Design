@@ -185,6 +185,11 @@ class _DieRun(_Run):
             note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78a)" if sup
                     else "No FEA correction of this die (stage 78a)")
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": f"{d['name']}: {note}"})
+        elif name == "bc_return":
+            con = d.get("concept")
+            t.add_input(nid, "Blank returned on top (1 = yes)", 1.0 if con == "blank_return" else 0.0, "",
+                        {"type": "register", "note": f"{d['name']}: " + ("large-blank concept (a) chosen (stage 80 R5)" if con == "blank_return"
+                                                                         else "no large-blank concept (a) on this die (stage 80 R5)")})
         elif name in self.design_rules:
             r = self.design_rules[name]
             self.master(nid, r["description"] or name, r["value"], r["unit"], "Mould & die database → Design rules",
@@ -262,8 +267,10 @@ def run(inp: ToolInput, sheet: dict, layout: dict | None, sources: dict | None =
     dies = plan(sheet, layout)
     # stage 78a: the FEA correction stored on the part (parallels under the bottom shoe, a thicker shoe) of each die
     support = (((sheet.get("typed") or {}).get("die_support") or {}).get("dies") or {})
+    concepts = (((sheet.get("typed") or {}).get("die_support") or {}).get("concepts") or {})
     for die in dies:
         die["support"] = support.get(die["key"]) or None
+        die["concept"] = concepts.get(die["key"])            # stage 80 R5: large-blank concept of this die
     results = []
     for die in dies:
         pre = f"{die['key']}:"
