@@ -283,6 +283,19 @@ def fix_mould(f, P, pt):
     if not d.get("items"):
         why = "; ".join(f"{x['what']}: {x['why']}" for x in d.get("not_mould") or [])[:300]
         return _v("Fail", "no mould fix offered" + (f" - not fixed by the mould: {why}" if why else ""), offered=0)
+    fea_txt = ""
+    if (d.get("fea_check") or {}).get("needed"):          # R5 decision 8: squeeze pins get the core insert FEA in the draft
+        st, fj = f.post(f"{P}/mould-fix/fea-check", {})
+        if st != 200:
+            return _v("Fail", "FEA of the squeeze pins: " + _detail(fj))
+        from backend.app import sim_jobs
+        fj = sim_jobs.wait(fj["job"]["id"], 1800) or {}
+        if fj.get("status") != "done":
+            return _v("Fail", f"FEA of the squeeze pins {fj.get('status')}: {fj.get('error', '')}"[:300])
+        st, d = f.get(f"{P}/mould-fix")
+        if st != 200:
+            return _v("Fail", "Fix mould design after its FEA: " + _detail(d))
+        fea_txt = (d.get("fea_check") or {}).get("text") or ""
     st, ap = f.post(f"{P}/mould-fix", {})
     if st != 200:
         return _v("Fail", "approval: " + _detail(ap))
@@ -301,8 +314,10 @@ def fix_mould(f, P, pt):
     cost = (d.get("cost") or {})
     made = (f"Rev{a['from_design_rev']:02d} → Rev{a['design_rev']:02d}: " + ", ".join(f"{x['fix']} ({x['label']})" for x in a["fixes"][:6])
             + (f"; tool cost {cost['tool_change_pct']:+.1f}%" if cost.get("tool_change_pct") is not None else ""))
+    if fea_txt:
+        made += f"; draft {fea_txt}"
     num = dict(fixes=len(a["fixes"]), design_rev=a["design_rev"], tool_change_pct=cost.get("tool_change_pct"), cleared=cleared,
-               sim2_after=after)
+               sim2_after=after, fea_check=d.get("fea_check"))
     if after == "Fail":
         return _v("Fail", f"{made}; Simulation 2 after the fix still Fail (shown, not fixed again): {det[:220]}", **num)
     return _v("Pass", f"{made}; Simulation 2 after the fix: {after}", **num)

@@ -273,3 +273,100 @@ def test_fea_correction_after_a_mould_fix_is_still_offered(monkeypatch):
     assert a.status_code == 200 and a.json()["design_rev"] == 2
     ti = register.part_detail(pid, with_rm=False)["tool_inputs"]
     assert ti["mould_fix"]["items"] == items                                  # the mould fix stays with the pillars
+
+
+# ---------------------------------------------------------------- decision 8: the FEA of the squeeze pins in the draft ----------
+# Flow check R5, sample diecast_low: Fix mould design added 4 squeeze pins (Ø10) into the core insert. The porosity went down
+# (12.9 → 6.3 cm²), but the FEA of the same core insert gave 403 MPa without the bores and 585 MPa with them (470 MPa allowed
+# for 1.2344 ESR): Fix until pass had no fix left and the tool cost rose 52.9 %. Root cause: the draft offered a squeeze pin
+# without knowing what its bore does to the core insert. Owner's decision 8 ("Check FEA in draft"): a ticked squeeze pin needs
+# the real FEA of the core insert with its bores before the approval; when it fails, the draft shows it and offers a jet cooler
+# at that place instead; the user still ticks and approves.
+
+def _squeeze_part(code):
+    pid = _part(code, "Aluminium ADC12 / A383", "die_casting", 10000)
+    _sim2(pid)
+    d = client.get(f"/api/parts/{pid}/mould-fix").json()
+    assert any(i["kind"] == "squeeze" for i in d["items"]), d["items"]
+    return pid, d
+
+
+def _check(pid, ids=None):
+    r = client.post(f"/api/parts/{pid}/mould-fix/fea-check", json={} if ids is None else {"ids": ids})
+    assert r.status_code == 200, r.text
+    j = sim_jobs.wait(r.json()["job"]["id"], 1800)
+    assert j["status"] == "done", j
+    return client.get(f"/api/parts/{pid}/mould-fix", params={"ids": ",".join(ids)} if ids else None).json()
+
+
+def test_squeeze_pin_weakens_the_core_insert_real_fea_then_jet_cooler_offered():
+    pid, d = _squeeze_part("MF5")
+    sq = [i["id"] for i in d["items"] if i["kind"] == "squeeze"]
+    fc = d["fea_check"]
+    assert fc["needed"] and fc["status"] == "not run" and set(fc["ids"]) == set(sq)
+    r = client.post(f"/api/parts/{pid}/mould-fix", json={})                         # no approval before the FEA
+    assert r.status_code == 400 and "FEA of the core insert" in r.json()["detail"]
+    after = _check(pid)
+    res = after["fea_check"]["result"]
+    # the real FEA: the bores take the core insert over its steel's limit; without them it is lower (same mesh rules)
+    plain = mould_fix._fea_now(pid, [])
+    assert not res["ok"] and res["stress_mpa"] > res["limit_mpa"]
+    assert plain["max_von_mises_mpa"] < res["stress_mpa"]
+    # the draft offers a jet cooler at each failing squeeze pin's place, with the reason, and can be approved
+    alts = {i["replaces"]: i for i in after["items"] if i.get("replaces")}
+    assert set(alts) == set(sq) and all(i["kind"] == "cooler" for i in alts.values())
+    assert all(f"{res['stress_mpa']:.0f} MPa" in i["why"] for i in alts.values())
+    assert {i["id"]: i["at_mm"] for i in d["items"] if i["id"] in alts} == {k: v["at_mm"] for k, v in alts.items()}
+    assert not any(i["kind"] == "squeeze" for i in after["items"]) and not after["fea_check"]["needed"]
+    assert "Fail" in after["fea_check"]["text"] and after["cost"]["tool_change_inr"] < d["cost"]["tool_change_inr"]
+    a = client.post(f"/api/parts/{pid}/mould-fix", json={"note": "test"})
+    assert a.status_code == 200, a.text
+    lines = {l["element"]: l for l in register.tool_trace(pid)["lines"]}
+    assert lines["Jet cooler (mould fix)"]["quantity"] >= len(sq)
+    assert "Squeeze pin with cylinder (mould fix)" not in lines or not lines["Squeeze pin with cylinder (mould fix)"]["quantity"]
+
+
+def test_squeeze_pin_with_a_passing_fea_is_approved_as_a_squeeze_pin(monkeypatch):
+    pid, d = _squeeze_part("MF6")
+    sq = [i["id"] for i in d["items"] if i["kind"] == "squeeze"]
+    seen = []
+
+    def fake(part_id, pick):
+        seen.append(sorted(i["id"] for i in pick))
+        return {"ok": True, "max_von_mises_mpa": 300.0, "limit_stress_mpa": 450.0, "steel": "H13 (1.2344)",
+                "max_deflection_mm": 0.01, "limit_deflection_mm": 0.05}
+    monkeypatch.setattr(mould_fix, "_fea_now", fake)
+    after = _check(pid)
+    assert seen == [sorted(sq)]                               # the FEA is made with exactly the ticked squeeze pins drawn in
+    assert not after["fea_check"]["needed"] and "Pass" in after["fea_check"]["text"]
+    assert sorted(i["id"] for i in after["items"] if i["kind"] == "squeeze") == sorted(sq)
+    # a squeeze pin the FEA did not see (ticked set grown) needs the FEA again; fewer pins than checked do not
+    one = client.get(f"/api/parts/{pid}/mould-fix", params={"ids": sq[0]}).json()
+    assert not one["fea_check"]["needed"]
+    a = client.post(f"/api/parts/{pid}/mould-fix", json={})
+    assert a.status_code == 200, a.text
+    lines = {l["element"]: l for l in register.tool_trace(pid)["lines"]}
+    assert lines["Squeeze pin with cylinder (mould fix)"]["quantity"] == len(sq)
+
+
+def test_unticked_squeeze_pins_need_no_fea_and_a_new_design_forgets_the_check(monkeypatch):
+    pid, d = _squeeze_part("MF7")
+    other = [i["id"] for i in d["items"] if i["kind"] != "squeeze"]
+    r = client.get(f"/api/parts/{pid}/mould-fix", params={"ids": ",".join(other) or "none"}).json()
+    assert not r["fea_check"]["needed"]
+    assert client.post(f"/api/parts/{pid}/mould-fix/fea-check", json={"ids": other}).status_code == 400   # nothing to check
+    monkeypatch.setattr(mould_fix, "_fea_now", lambda part_id, pick: {"ok": False, "max_von_mises_mpa": 600.0, "limit_stress_mpa": 450.0,
+                                                                       "steel": "H13", "max_deflection_mm": 0.01, "limit_deflection_mm": 0.05})
+    _check(pid)
+    assert mould_fix._fea_state(pid, d["design_rev"], d["run"]["id"])
+    assert mould_fix._fea_state(pid, d["design_rev"] + 1, d["run"]["id"]) is None          # another design: checked again
+    # a new part that gets the same part number and run number (a new database) does not see this check
+    mould_fix._FEA[pid]["fp"] = "another part"
+    assert mould_fix._fea_state(pid, d["design_rev"], d["run"]["id"]) is None
+    assert client.get(f"/api/parts/{pid}/mould-fix").json()["fea_check"]["needed"]
+
+
+def test_fix_mould_design_page_has_the_squeeze_pin_fea_button():
+    from pathlib import Path
+    js = (Path(__file__).resolve().parents[1] / "frontend/parts.js").read_text()
+    assert "Check the FEA" in js and "/mould-fix/fea-check" in js and "mfFea" in js

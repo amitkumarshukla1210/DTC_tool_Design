@@ -21,19 +21,28 @@ Owner's decisions (19 Dec 2026):
      the later steps run again by themselves; a defect still there is shown (stop and show), nothing is fixed again.
   6. EPS walls too thin for the beads: no mould fix - the part designer changes the wall, or Go with risk.
   7. The sizes are Mould & die database → Design rules (EXAMPLE) and BOM elements (EXAMPLE prices).
+  8. (19 Dec 2026, flow check sample diecast_low: 4 squeeze pin bores took the core insert from 403 to 585 MPa, 470 allowed)
+     "Check FEA in draft": a ticked squeeze pin needs the FEA of the core insert with its bores before the approval; when it
+     fails, the draft shows it and offers a jet cooler at that place instead. The user still ticks and approves.
 
 The fixes are stored on the part (tool_inputs.mould_fix: rev, items, history), next to the FEA corrections of stage 78c
 (tool_inputs.mould_support): both count the same tool design revision."""
 
 from __future__ import annotations
 
+import copy
 import math
+import threading
+import time
 
 from . import mould_db
 
 EX = "EXAMPLE - replace with your mould-shop practice"
 TYPES = ("plastic", "die_casting", "eps")
 KINDS = ("vent", "overflow", "vacuum", "cooler", "squeeze", "gate")
+FEA_KINDS = ("squeeze",)          # decision 8: fixes whose bores go through the core insert get its FEA in the draft
+_FEA: dict[int, dict] = {}        # part id -> the last FEA check of the draft {design_rev, run_id, ids, status, result}
+_FEA_LOCK = threading.Lock()
 # Design rules (part type, parameter): value, unit, description - added by seed() when missing, never changed
 RULES = {
     "plastic": (("fix_vent_d_mm", 6.0, "mm", "Fix mould design (stage 80): vent plug diameter at an air trap / weld line"),
@@ -468,6 +477,27 @@ def propose(part_id: int) -> dict:
                 continue
             items.append({"id": f"{k}-{key}-{n}", "kind": k, "defect": key, "label": label, "area_cm2": round(c["area_cm2"], 2),
                           "at_mm": at, "where": where, "fix": NAMES[k], "why": _why(pt, k, label), "run_id": run["id"]})
+    chk = _fea_state(part_id, design_rev(d.get("tool_inputs")), run["id"])
+    if chk and chk.get("status") == "done" and not chk["result"].get("ok"):          # decision 8: a jet cooler instead
+        bad = set(chk["ids"])
+        swapped = []
+        for i in items:
+            if i["id"] not in bad:
+                swapped.append(i)
+                continue
+            r = chk["result"]
+            alt = {**i, "id": i["id"].replace("squeeze-", "cooler-", 1), "kind": "cooler", "fix": NAMES["cooler"],
+                   "replaces": i["id"],
+                   "why": (f"{i['label']}: a squeeze pin here would weaken the {r['insert']} (FEA with the pin bores "
+                           f"{r['stress_mpa']:.0f} MPa over the {r['limit_mpa']:.0f} MPa allowed for {r['steel']}) - a jet "
+                           "cooler under it cools the steel there harder instead.")}
+            if placed("cooler", i["at_mm"]):
+                left.append({"defect": i["label"], "where": i["where"], "fix": f"{NAMES['cooler']} of tool design Rev{cur['rev']:02d}",
+                             "why": "Squeeze pin refused by its FEA and a cooler is already there: the mould designer decides "
+                                    "or Go with risk."})
+                continue
+            swapped.append(alt)
+        items = swapped
     if pt == "die_casting":
         gas = sum(c["area_cm2"] for c in cl.get("air_trap") or [])
         if gas > R["fix_vacuum_min_cm2"] and not any(f["kind"] == "vacuum" for f in cur["items"]) and cl.get("air_trap"):
@@ -479,6 +509,101 @@ def propose(part_id: int) -> dict:
     return {"part_id": part_id, "part_type": pt, "rev": rev, "run": run, "design_rev": design_rev(d.get("tool_inputs")),
             "next_design_rev": design_rev(d.get("tool_inputs")) + 1, "items": items, "left": left,
             "not_mould": _not_mould(pt, summ), "rules_are_examples": bool(R["is_example"])}
+
+
+# ---------- decision 8: the FEA of the core insert with the squeeze pin bores, in the draft ----------
+
+def _fea_state(part_id: int, rev: int, run_id) -> dict | None:
+    """The last FEA check of the draft when it belongs to this tool design revision, Simulation 2 run and part data."""
+    s = _FEA.get(part_id)
+    if not s or s["design_rev"] != rev or s["run_id"] != run_id:
+        return None
+    from . import register                 # the same part data (a part number used again by a new part is not the same)
+    return s if s.get("fp") == register._design_fingerprint(part_id, files=False) else None
+
+
+def _fea_now(part_id: int, pick: list[dict]) -> dict:
+    """The real FEA of the core insert(s) of the current tool design with the picked fixes drawn in (nothing stored)."""
+    from . import fea, register
+    from . import output_pack
+    pt = output_pack.part_type(part_id)
+    d, rev, designs = register.tool_designs(part_id)
+    nxt = design_rev(d.get("tool_inputs")) + 1
+    out = []
+    for k, des in designs:
+        des = dict(des, components=[copy.copy(c) for c in des["components"]], notes=list(des.get("notes") or []))
+        out.append((k, apply_design(des, {"rev": nxt, "items": pick}, des.get("ops"), pt)))
+    tr = register.tool_trace(part_id)
+    jobs = fea.make_jobs(part_id, d, rev, out, tr, only=lambda des, c: c.name.startswith("Core insert"))
+    if not jobs:
+        raise FixError("No core insert to check in this mould design.")
+    worst = None
+    for job in jobs:
+        if job[11] is not None:
+            raise job[11]
+        r = fea._solve_one(job)
+        r.pop("_raw", None)
+        r.pop("png", None)
+        if worst is None or (not r.get("ok"), r["max_von_mises_mpa"]) > (not worst.get("ok"), worst["max_von_mises_mpa"]):
+            worst = r
+    return worst
+
+
+def start_fea_check(part_id: int, ids: list[str] | None = None) -> dict:
+    """Decision 8: the FEA of the core insert with the ticked squeeze pins drawn in, as a background job (sim job
+    'mould_fix_fea'); the draft then shows it, and a failing squeeze pin is offered as a jet cooler instead."""
+    from . import register, sim_jobs
+    p = propose(part_id)
+    chosen = {i["id"] for i in p["items"]} if ids is None else set(ids)
+    pick = [i for i in p["items"] if i["id"] in chosen and i["kind"] in FEA_KINDS]
+    if not pick:
+        raise FixError("No squeeze pin is ticked: no FEA needed in the draft.")
+    state = {"design_rev": p["design_rev"], "run_id": p["run"]["id"], "ids": sorted(i["id"] for i in pick),
+             "fp": register._design_fingerprint(part_id, files=False),
+             "status": "running", "started": time.strftime("%Y-%m-%d %H:%M")}
+    with _FEA_LOCK:
+        _FEA[part_id] = state
+
+    def work(progress):
+        progress(5, f"FEA of the core insert with {len(pick)} squeeze pin bore(s)")
+        try:
+            r = _fea_now(part_id, pick)
+            state["result"] = {"ok": bool(r.get("ok")), "insert": "core insert", "stress_mpa": r["max_von_mises_mpa"],
+                               "limit_mpa": r["limit_stress_mpa"], "steel": r.get("steel") or "the insert steel",
+                               "deflection_mm": r["max_deflection_mm"], "limit_mm": r["limit_deflection_mm"],
+                               "seconds": r.get("seconds")}
+            state["status"] = "done"
+        except Exception as exc:  # noqa: BLE001 - shown in the draft; the approval stays blocked
+            state["status"], state["error"] = "error", f"The FEA could not be made: {exc}"[:300]
+        state["finished"] = time.strftime("%Y-%m-%d %H:%M")
+        return None
+
+    job = sim_jobs.start(part_id, "mould_fix_fea", work, register.user())
+    state["job_id"] = job["id"]
+    return {"job": job}
+
+
+def _fea_view(part_id: int, p: dict, pick: list[dict]) -> dict:
+    """What the draft shows of decision 8."""
+    sq = sorted(i["id"] for i in pick if i["kind"] in FEA_KINDS)
+    chk = _fea_state(part_id, p["design_rev"], p["run"]["id"])
+    swapped = [i["id"] for i in p["items"] if i.get("replaces")]
+    view = {"needed": bool(sq), "status": "not run", "ids": sq, "swapped": swapped}
+    if chk:
+        view |= {"status": chk["status"], "checked_ids": chk["ids"], "result": chk.get("result"), "error": chk.get("error"),
+                 "job_id": chk.get("job_id")}
+        if chk["status"] == "done" and chk["result"]["ok"] and set(sq) <= set(chk["ids"]):
+            view["needed"] = False
+        if chk["status"] == "done" and chk["result"]["ok"] is False:
+            view["needed"] = bool(sq)
+    if chk and chk["status"] == "done":
+        r = chk["result"]
+        view["text"] = (f"FEA of the core insert with the squeeze pin bores: {r['stress_mpa']:.0f} MPa against "
+                        f"{r['limit_mpa']:.0f} MPa ({r['steel']}), bending {r['deflection_mm']:.3f} mm against {r['limit_mm']:g} mm - "
+                        + ("Pass." if r["ok"] else "Fail: the squeeze pins are offered as jet coolers instead."))
+    elif view["needed"]:
+        view["text"] = "Squeeze pins are ticked: work out the FEA of the core insert with their bores before the approval."
+    return view
 
 
 def _why(pt: str, kind: str, label: str) -> str:
@@ -526,7 +651,7 @@ def plan(part_id: int, ids: list[str] | None = None) -> dict:
                      "tool_change_pct": round(100 * (after - before) / before, 2) if before else None}
         except Exception as exc:  # noqa: BLE001 - the draft is still shown; the cost follows after the approval
             cost["error"] = str(exc)[:200]
-    return p | {"cost": cost, "changed": bool(pick)}
+    return p | {"cost": cost, "changed": bool(pick), "fea_check": _fea_view(part_id, p, pick)}
 
 
 def approve(part_id: int, ids: list[str] | None, note: str = "") -> dict:
@@ -543,6 +668,9 @@ def approve(part_id: int, ids: list[str] | None, note: str = "") -> dict:
     if not pick:
         raise FixError("Nothing ticked: no new tool design revision." + (" " + "; ".join(x["what"] + ": " + x["why"] for x in p["not_mould"])
                                                                          if p["not_mould"] else ""))
+    if p["fea_check"]["needed"]:
+        raise FixError("Squeeze pins are ticked: work out the FEA of the core insert with their bores first ('Check the FEA "
+                       "of the squeeze pins'), or untick them.")
     d = register.part_detail(part_id, with_rm=False)
     who = register.user()
     ti = with_items(d.get("tool_inputs"), pick, who, note)

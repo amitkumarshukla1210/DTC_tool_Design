@@ -1265,6 +1265,7 @@ ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "mfOpen") return mouldFixLoad(null);
   if (e.target.id === "mfRefresh") return mouldFixLoad(mouldFixTicked());
   if (e.target.id === "mfApprove") return mouldFixApprove();
+  if (e.target.id === "mfFea") return mouldFixFea();
   if (e.target.id === "simToLoop") {
     const { status: target, comment } = e.target.dataset;
     // not yet at Simulation (e.g. still Uploaded / Concept tool): move there first, step by step, then fill the form
@@ -2060,6 +2061,7 @@ async function mouldFixLoad(ids) {
     [r, hist] = await Promise.all([api(`/api/parts/${part.id}/mould-fix${partFixIds(ids)}`), api(`/api/parts/${part.id}/mould-fix/history`)]);
   } catch (err) { box.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
   const c = r.cost || {};
+  const fc = r.fea_check || { status: "not run" };
   const sign = (v) => (v >= 0 ? "+" : "−") + "₹" + fmt(Math.abs(v), 0);
   box.innerHTML = `<form id="mfForm" class="card"><h4>Fix mould design · tool design Rev${String(r.design_rev).padStart(2, "0")} → draft
       Rev${String(r.next_design_rev).padStart(2, "0")}</h4>
@@ -2072,11 +2074,15 @@ async function mouldFixLoad(ids) {
         <td><b>${esc(i.label)}</b></td><td>${esc(i.where)}</td><td>${esc(i.fix)}</td><td>${esc(i.why)}</td></tr>`).join("")}</tbody></table></div>
       <p class="dialog-actions"><button type="button" class="btn btn-outline small" id="mfRefresh">Work out again</button></p>`
       : '<p class="status">No mould fix to offer on this Simulation 2.</p>'}
+    ${fc.status !== "not run" || fc.needed ? `<p class="${fc.result && !fc.result.ok ? "example-banner" : "note"}">${esc(fc.text || ("FEA of the squeeze pins: " + fc.status))}
+      ${fc.error ? " " + esc(fc.error) : ""}</p>` : ""}
+    ${fc.needed && fc.status !== "running" ? `<p class="dialog-actions"><button type="button" class="btn btn-outline small" id="mfFea">Check the FEA
+      of the squeeze pins</button></p>` : ""}
     ${r.changed ? `<p><b>Tool cost:</b> ${c.tool_before_inr != null ? `₹${fmt(c.tool_before_inr, 0)} → ₹${fmt(c.tool_after_inr, 0)}
         (${sign(c.tool_change_inr)}, ${fmt(c.tool_change_pct, 1)} %)` : esc(c.error || "worked out after the approval")}
         <br/><span class="note">${esc(c.basis || "")}</span></p>
       <label>Note <input name="note" size="40" placeholder="optional" /></label>
-      <p class="dialog-actions"><button type="button" class="btn btn-primary small" id="mfApprove">Approve: make tool design
+      <p class="dialog-actions"><button type="button" class="btn btn-primary small" id="mfApprove" ${fc.needed ? "disabled" : ""}>Approve: make tool design
         Rev${String(r.next_design_rev).padStart(2, "0")}</button></p>
       <p class="note">Your name and the date are kept with the approval for ever.</p>` : ""}
     <p class="status" id="mfStatus"></p>
@@ -2088,6 +2094,23 @@ async function mouldFixLoad(ids) {
       `<li>${esc(h.at)} · ${esc(h.by)} · Rev${String(h.from_design_rev).padStart(2, "0")} → <b>Rev${String(h.design_rev).padStart(2, "0")}</b> ·
         ${h.fixes.map((x) => esc(x.fix) + " (" + esc(x.label) + ")").join(", ")}</li>`).join("")}</ul></details>` : ""}
     </form>`;
+}
+// decision 8 (R5): a ticked squeeze pin needs the FEA of the core insert with its bores; a failing one comes back as a jet cooler
+async function mouldFixFea() {
+  const pid = part.id, ids = mouldFixTicked();
+  $("mfFea").disabled = true;
+  status($("mfStatus"), "FEA of the core insert with the squeeze pin bores running…");
+  try {
+    let j = (await api(`/api/parts/${pid}/mould-fix/fea-check`, { method: "POST", body: JSON.stringify({ ids }) })).job;
+    while (j && (j.status === "queued" || j.status === "running")) {
+      if ($("mfStatus")) $("mfStatus").textContent = `FEA of the squeeze pins: ${j.text || ""} ${j.pct || 0}%`;
+      await new Promise((res) => setTimeout(res, 3000));
+      if (part?.id !== pid) return;
+      j = await api(`/api/parts/${pid}/sim-jobs/${j.id}`);
+    }
+    if (j && j.status === "failed") throw new Error(j.error || "the FEA of the squeeze pins stopped");
+    mouldFixLoad(ids);
+  } catch (err) { status($("mfStatus"), err.message, "error"); if ($("mfFea")) $("mfFea").disabled = false; }
 }
 async function mouldFixApprove() {
   const f = $("mfForm").elements;

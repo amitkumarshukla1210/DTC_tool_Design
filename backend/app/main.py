@@ -1743,6 +1743,20 @@ def parts_mould_fix(part_id: int, ids: Optional[str] = None):
         raise HTTPException(400, str(exc)) from None
 
 
+@app.post("/api/parts/{part_id}/mould-fix/fea-check")
+def parts_mould_fix_fea_check(part_id: int, data: Optional[dict] = None):
+    """Stage 80 R5 decision 8: the FEA of the core insert with the ticked squeeze pin bores, as a background job; the draft
+    shows it, and a failing squeeze pin is offered as a jet cooler instead. {ids?: [..] (missing = every fix)}"""
+    from . import mould_fix
+    data = data or {}
+    ids = data.get("ids")
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return mould_fix.start_fea_check(part_id, None if ids is None else [str(x) for x in ids])
+    except (mould_fix.FixError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.get("/api/parts/{part_id}/mould-fix/history")
 def parts_mould_fix_history(part_id: int):
     from . import mould_fix
