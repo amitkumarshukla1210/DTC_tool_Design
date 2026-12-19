@@ -30,7 +30,7 @@ FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 THEME_DIR = Path(__file__).resolve().parents[2] / "theme"
 MAX_UPLOAD_MB = 100
 
-APP_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()  # release name, e.g. V0
+APP_VERSION = (Path(__file__).resolve().parents[2] / "VERSION").read_text(encoding="utf-8").strip()  # release name, e.g. V1
 app = FastAPI(title="Design to Cost — Part Cost Estimator", version=APP_VERSION)
 
 
