@@ -191,7 +191,7 @@ def _write_json(p: Path, d: dict) -> None:
     tmp.replace(p)
 
 
-COLAB_FRESH_S = 120          # the notebook writes worker.json every 10 s; Drive sync can lag
+COLAB_FRESH_S = 300          # the notebook writes worker.json every 10 s; Drive sync to the laptop (Othercomputers) often lags 2-3 min
 
 
 # ---------- status / test / start / stop / heartbeat ----------
