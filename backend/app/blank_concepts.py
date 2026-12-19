@@ -282,7 +282,10 @@ def plan(part_id: int) -> dict:
                                            "(Design rules, EXAMPLE)."}
         else:
             pv = (prev.get("previews") or {}).get(s["key"])
-            same = pv and pv.get("design_rev") == sup["rev"] and pv.get("run_id") == run.get("id")
+            # the same tool design revision and part revision; not the same FEA run (flow check R5, sheet_drawn_large: the
+            # background re-run made a second, equal FEA run of the same design while the preview ran - run 13 against the
+            # preview's run 9 - and the finished preview showed as 'Not worked out')
+            same = pv and pv.get("design_rev") == sup["rev"] and pv.get("part_rev", rev["rev"]) == rev["rev"]
             a |= {"offered": True,
                   "what": (f"The blank ({blank_long:.0f} mm) is pushed back up into the strip by a spring ejector in the die opening "
                            "and taken off on top: the blank's slug relief / escape in the backing plate and the bottom shoe are "
@@ -367,7 +370,8 @@ def start_preview(part_id: int) -> dict:
     d = register.part_detail(part_id, with_rm=False)
     rev = ds_current(d.get("sheet_inputs"))["rev"]
     from . import fea
-    runs = fea.latest(part_id, register.tool_designs(part_id)[1]["rev"])
+    part_rev = register.tool_designs(part_id)[1]["rev"]
+    runs = fea.latest(part_id, part_rev)
     bd = _blank_die(register.tool_trace(part_id))
     todo = [s for s in stopped if bd and s["key"] == bd["key"]]
     if not todo:
@@ -392,7 +396,7 @@ def start_preview(part_id: int) -> dict:
                                  f"{float(run.get('max_deflection_mm') or 0):.3f} mm, {float(run.get('max_von_mises_mpa') or 0):.0f} MPa).")}
             except Exception as exc:  # noqa: BLE001 - shown as the reason
                 st, fea_ = "Not checked", {"text": f"The preview FEA could not be made: {exc}"}
-            state["previews"][s["key"]] = {"design_rev": rev, "run_id": run.get("id"), "state": st, "fea": fea_}
+            state["previews"][s["key"]] = {"design_rev": rev, "part_rev": part_rev, "run_id": run.get("id"), "state": st, "fea": fea_}
         state["status"] = "done"
         state["finished"] = time.strftime("%Y-%m-%d %H:%M")
         return None

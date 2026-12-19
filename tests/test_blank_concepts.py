@@ -131,6 +131,9 @@ def test_preview_then_approve_blank_returned_on_top(monkeypatch):
     shoe0 = next(c for c in next(x for _, x in kept if x["key"] == "blank")["components"] if c.name.lower().startswith("bottom shoe"))
     assert [o for o in shoe0.openings if o["label"] == "Slug escape"]
     assert "blank" in [s["key"] for s in die_support.propose(pid)["stopped"]]
+    # flow check R5 (sheet_drawn_large): the background re-run made a second, equal FEA run of the same design while the
+    # preview ran; the preview was matched to the run number and showed as 'Not worked out'. It belongs to the design.
+    fea.run(pid)
     plan = _plan(pid)
     a = _con(plan, "blank", "blank_return")
     assert a["fea_state"] == "Fail" and a["fea"]["deflection_mm"] == 0.06             # the fake shoe still bends 0.06
