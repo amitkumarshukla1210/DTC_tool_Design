@@ -252,3 +252,24 @@ def test_simulation_page_has_the_fix_mould_design_button():
     from pathlib import Path
     js = (Path(__file__).resolve().parents[1] / "frontend/parts.js").read_text()
     assert "Fix mould design" in js and "/mould-fix" in js
+
+
+def test_fea_correction_after_a_mould_fix_is_still_offered(monkeypatch):
+    """Flow check R5, plastic_low: after Fix mould design (tool design Rev01) the B plate failed the FEA and Fix until pass said
+    'no correction offered'. Root cause: mould_support.propose compared the FEA run's design revision (Rev01, the shared count)
+    with the pillars' own count (Rev00), so every run looked old and was skipped."""
+    from backend.app import fea
+    from tests.test_fix_until_pass import _fake
+    pid = _part("MF4")
+    items = [{"id": "cooler-porosity-1", "kind": "cooler", "defect": "porosity", "at_mm": [-50.8, -32.0, -14.8]}]
+    assert client.put(f"/api/parts/{pid}", json={"tool_inputs": {"mould_fix": {"rev": 1, "items": items}}}).status_code == 200
+    register.compute_tool(pid, "test")
+    _fake(monkeypatch, "B plate", 10_000)
+    fea.run(pid)
+    p = client.get(f"/api/parts/{pid}/fea/fix").json()
+    assert p["design_rev"] == 1 and p["next_rev"] == 2
+    assert p["dies"], p
+    a = client.post(f"/api/parts/{pid}/fea/fix", json={"note": "test"})
+    assert a.status_code == 200 and a.json()["design_rev"] == 2
+    ti = register.part_detail(pid, with_rm=False)["tool_inputs"]
+    assert ti["mould_fix"]["items"] == items                                  # the mould fix stays with the pillars

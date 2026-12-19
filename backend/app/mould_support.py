@@ -235,6 +235,10 @@ def propose(part_id: int) -> dict:
     from . import fea, register
     d, rev, designs = register.tool_designs(part_id)
     cur = current(d.get("tool_inputs"))
+    # stage 80 R5 (flow check plastic_low): a mould fix (Rev01) and these corrections count ONE tool design revision; the FEA
+    # run is compared with that revision, not with the pillars' own count (else every run looked old: no correction offered)
+    from . import mould_fix
+    cur_rev = mould_fix.design_rev(d.get("tool_inputs"))
     runs = fea.latest(part_id, rev["rev"])
     out, stopped = [], []
     for _, des in designs:
@@ -243,7 +247,7 @@ def propose(part_id: int) -> dict:
             continue
         c = b_plate_of(des)
         run = runs.get((des["key"], c.no)) if c else None
-        if not c or not run or run.get("failed") or run.get("ok") or int(run.get("design_rev") or 0) != cur["rev"]:
+        if not c or not run or run.get("failed") or run.get("ok") or int(run.get("design_rev") or 0) != cur_rev:
             continue
         R, lim, box = rules(pt), fea.rules(pt), des["ejector_box"]
         if run.get("limit_stress_mpa"):              # stage 78c R3: the allowed stress of the B plate's own steel
@@ -325,7 +329,7 @@ def propose(part_id: int) -> dict:
                                 "span_mm": round(span1, 1), "rows": rows},
                     "why": how + ".", "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}})
     if not out:
-        g_out, g_stop = _grade_steps(part_id, designs, runs, cur)
+        g_out, g_stop = _grade_steps(part_id, designs, runs, cur | {"rev": cur_rev})
         out += g_out
         stopped += g_stop
     from . import mould_fix
