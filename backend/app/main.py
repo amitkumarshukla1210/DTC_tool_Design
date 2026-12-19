@@ -1730,6 +1730,38 @@ def parts_part_fix_approve(part_id: int, data: dict):
         raise HTTPException(400, str(exc)) from None
 
 
+# ---------- mould fixes from Simulation 2 (roadmap stage 80) ----------
+
+@app.get("/api/parts/{part_id}/mould-fix")
+def parts_mould_fix(part_id: int, ids: Optional[str] = None):
+    """Fix mould design: the draft of fixes for the defects of the latest Simulation 2, with the tool cost impact."""
+    from . import mould_fix
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return mould_fix.plan(part_id, _fix_ids(ids))
+    except (mould_fix.FixError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/mould-fix/history")
+def parts_mould_fix_history(part_id: int):
+    from . import mould_fix
+    return mould_fix.history(part_id)
+
+
+@app.post("/api/parts/{part_id}/mould-fix")
+def parts_mould_fix_approve(part_id: int, data: Optional[dict] = None):
+    """Approve the draft: {ids?: [..] (missing = every fix), note?} -> tool design Rev n+1; Simulation 2 runs again."""
+    from . import mould_fix
+    data = data or {}
+    ids = data.get("ids")
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return mould_fix.approve(part_id, None if ids is None else [str(x) for x in ids], str(data.get("note") or ""))
+    except (mould_fix.FixError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 # ---------- detailed tool design: 3D, drawings, release pack (roadmap stage 27) ----------
 
 def _design_error(fn):

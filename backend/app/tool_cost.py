@@ -75,6 +75,7 @@ class ToolInput(mould.MouldInput):
     learned: dict = Field(default_factory=dict)    # learned from your earlier parts: {element: {grade, make, std_part, note}}
     overrides: dict = Field(default_factory=dict)  # your changes of traced values for this part: {node id: {value | formula}}
     mould_support: dict = Field(default_factory=dict)  # stage 78c: support pillars under the B plate (FEA correction)
+    mould_fix: dict = Field(default_factory=dict)      # stage 80: fixes of 'Fix mould design' (vents, overflows, coolers …)
 
 
 def default_country() -> str:
@@ -280,6 +281,13 @@ class _Run:
             note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c)" if sup.get("pillars")
                     else "No FEA correction of the B plate (stage 78c)")
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": note})
+        elif name in ("mf_vents", "mf_overflows", "mf_vacuum", "mf_coolers", "mf_squeeze", "mf_gates"):
+            from . import mould_fix
+            fx = i.mould_fix or {}
+            value = mould_fix.counts(fx)[name]
+            note = (f"Fix mould design (tool design Rev{int(fx.get('rev') or 0):02d}, stage 80)" if value
+                    else "No fix of this kind from Fix mould design (stage 80)")
+            t.add_input(nid, mould_fix.VARS[name][1], float(value), "pcs", {"type": "register", "note": note})
         elif name == "bplate_extra_mm":
             sup = i.mould_support or {}
             own = float(sz["base"].get("b_plate_mm") or 0)

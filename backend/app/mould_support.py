@@ -328,7 +328,9 @@ def propose(part_id: int) -> dict:
         g_out, g_stop = _grade_steps(part_id, designs, runs, cur)
         out += g_out
         stopped += g_stop
-    return {"part_id": part_id, "rev": rev["rev"], "design_rev": cur["rev"], "next_rev": cur["rev"] + 1, "dies": out,
+    from . import mould_fix
+    drev = mould_fix.design_rev(d.get("tool_inputs"))
+    return {"part_id": part_id, "rev": rev["rev"], "design_rev": drev, "next_rev": drev + 1, "dies": out,
             "kind": "mould", "stopped": stopped}
 
 
@@ -444,7 +446,8 @@ def _b_steel(des: dict, c, run: dict, R: dict, lim: dict, cur: dict, instead: di
 
 def _with(ti: dict, x: dict, cur: dict, by: str = "", note: str = "") -> dict:
     """The tool inputs with correction `x` stored as the next tool design revision (as apply() stores it)."""
-    new_rev = cur["rev"] + 1
+    from . import mould_fix                      # stage 80: mould fixes count the same tool design revision
+    new_rev = mould_fix.design_rev(ti) + 1
     hist = cur["history"] + [{"rev": new_rev, "by": by, "note": note.strip(),
                               "dies": [{"key": x["key"], "name": x["name"], "run_id": x["run_id"], "before": x["before"],
                                         "after": x["after"], "why": x["why"]}]}]
@@ -525,7 +528,8 @@ def apply(part_id: int, note: str = "") -> dict:
     d = register.part_detail(part_id, with_rm=False)
     ti = dict(d.get("tool_inputs") or {})
     cur = current(ti)
-    new_rev = cur["rev"] + 1
+    from . import mould_fix
+    new_rev = mould_fix.design_rev(ti) + 1
     ti = _with(ti, x, cur, register.user(), note)
     what = {"b_plate": "B plate made thicker", "base": "next bigger mould base",
             "grade": f"stronger steel {x.get('after', {}).get('steel', '')}"}.get(x.get("lever"), "support pillars")

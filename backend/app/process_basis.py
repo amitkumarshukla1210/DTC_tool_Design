@@ -47,6 +47,8 @@ def design_sig(part_id: int, part_type: str) -> str:
     if not gd:
         return ""
     data = {"points": gd.get("points"), "thk": gd.get("thk_mm"), "width": gd.get("width_mm"), "per_cavity": gd.get("per_cavity")}
+    if gd.get("fixes"):                    # stage 80: a mould fix (vent, overflow, cooler …) makes Simulation 2 out of date too
+        data["fixes"] = gd["fixes"]
     return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 

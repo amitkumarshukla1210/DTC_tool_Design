@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import audit_e2e as A          # noqa: E402  (same sample cases and file checks as the audit)
 
-STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Fix part 3D (stage 79)", "Tool design", "Simulation 2 (mould / die)",
+STEPS = ["Design analysis", "Strip layout", "Gross weight", "Simulation 1 (part)", "Fix part 3D (stage 79)", "Tool design", "Simulation 2 (mould / die)", "Fix mould design (stage 80)",
          "Process parameters", "FEA", "Tool BOM", "Tool cost", "Output (Tool / Mould pack)", "Revisions (step records)"]
 FLOW_CASES = ["plastic_low", "plastic_large", "insert_moulding", "diecast_low", "foundry", "eps", "blow",
               "sheet_multistage", "sheet_progressive_high", "sheet_drawn_large", "sheet_channel_large", "forging_hot_flange"]
@@ -251,15 +251,61 @@ def simulation_2(f, P, pt):
         s3, steps = f.get(f"{P}/steps")                  # stage 78b: the same verdict as the gate (a hard limit = Fail)
         rec = {s["step"]: s for s in (steps or {}).get("steps") or []}.get("sim2") if s3 == 200 else None
         if rec and rec.get("state") == "Fail":
-            return _v("Fail", "hard limit: " + ((rec.get("latest") or {}).get("detail") or "")[:300],
+            return _v("Fail", "Fail (hard limit or defect, stage 80): " + ((rec.get("latest") or {}).get("detail") or "")[:300],
                       shot_cm3=round(sh["shot_cm3"], 3))
         return _v("Watch", f"flow simulation on the mould gates runs; shot 3D {sh['shot_cm3']:.1f} cm³ = {sh['cavities']} × "
                            f"{sh['part_cm3']:.1f} + feed {sh['feed_cm3']:.2f} cm³; gross weight {before.get('gross') or 0:g} g "
                            f"(formula) → {after.get('gross') or 0:g} g (shot 3D), RM ₹{before.get('rm_inr') or 0:,.2f} → "
-                           f"₹{after.get('rm_inr') or 0:,.2f}; defect verdict (blow hole, porosity) per mould is stage 80",
+                           f"₹{after.get('rm_inr') or 0:,.2f}",
                   shot_cm3=round(sh["shot_cm3"], 3), feed_cm3=round(sh["feed_cm3"], 3), gross_formula=before.get("gross"),
                   gross_shot=after.get("gross"), rm_formula=before.get("rm_inr"), rm_shot=after.get("rm_inr"))
     return _v("Not built", "simulation of this mould type with its design: stage 80")
+
+
+def _sim2_state(f, P):
+    s3, steps = f.get(f"{P}/steps")
+    rec = {s["step"]: s for s in (steps or {}).get("steps") or []}.get("sim2") if s3 == 200 else None
+    return (rec or {}).get("state"), ((rec or {}).get("latest") or {}).get("detail") or ""
+
+
+def fix_mould(f, P, pt):
+    """Stage 80 (R5): Fix mould design as on the Simulation page - when Simulation 2 fails, the draft of mould fixes is approved
+    once (tool design Rev n+1) and Simulation 2 runs again on it (as the background re-run does in the app). A defect still
+    there is shown (owner's decision: stop and show)."""
+    if pt not in ("plastic", "die_casting", "eps"):
+        return _v("N/A", "mould fixes are for plastic, die-casting and EPS moulds")
+    state, _ = _sim2_state(f, P)
+    if state != "Fail":
+        return _v("Pass", f"Simulation 2 {state or 'not run'}: nothing to fix")
+    st, d = f.get(f"{P}/mould-fix")
+    if st != 200:
+        return _v("Fail", "Fix mould design: " + _detail(d))
+    if not d.get("items"):
+        why = "; ".join(f"{x['what']}: {x['why']}" for x in d.get("not_mould") or [])[:300]
+        return _v("Fail", "no mould fix offered" + (f" - not fixed by the mould: {why}" if why else ""), offered=0)
+    st, ap = f.post(f"{P}/mould-fix", {})
+    if st != 200:
+        return _v("Fail", "approval: " + _detail(ap))
+    a = ap["approval"]
+    st, j = f.post(f"{P}/flow-simulation", {"gate_from": "design", "video": False})
+    if st != 200:
+        return _v("Fail", "Simulation 2 again: " + _detail(j))
+    from backend.app import sim_jobs
+    j = sim_jobs.wait(j["id"], 1200) or {}
+    if j.get("status") != "done":
+        return _v("Fail", f"Simulation 2 again {j.get('status')}: {j.get('error', '')}"[:300])
+    st, run = f.get(f"{P}/sim-runs/{j.get('result') or j.get('run_id')}") if (j.get("result") or j.get("run_id")) else (0, {})
+    cleared = ((run or {}).get("summary") or run or {}).get("fix_cleared") if st == 200 else None
+    after, det = _sim2_state(f, P)
+    gross_weight(f, P, pt)                                # the RM cost on the new shot 3D, as the page does after Simulation 2
+    cost = (d.get("cost") or {})
+    made = (f"Rev{a['from_design_rev']:02d} → Rev{a['design_rev']:02d}: " + ", ".join(f"{x['fix']} ({x['label']})" for x in a["fixes"][:6])
+            + (f"; tool cost {cost['tool_change_pct']:+.1f}%" if cost.get("tool_change_pct") is not None else ""))
+    num = dict(fixes=len(a["fixes"]), design_rev=a["design_rev"], tool_change_pct=cost.get("tool_change_pct"), cleared=cleared,
+               sim2_after=after)
+    if after == "Fail":
+        return _v("Fail", f"{made}; Simulation 2 after the fix still Fail (shown, not fixed again): {det[:220]}", **num)
+    return _v("Pass", f"{made}; Simulation 2 after the fix: {after}", **num)
 
 
 def process_parameters(f, P, pt):
@@ -436,6 +482,7 @@ def run_case(f: Flow, name: str, pack: bool) -> dict:
     steps = [("Design analysis", lambda: design_analysis(f, P, pt)), ("Strip layout", lambda: strip_layout(f, P, pt)),
              ("Gross weight", lambda: gross_weight(f, P, pt)), ("Simulation 1 (part)", lambda: simulation_1(f, P, pt)),
              ("Fix part 3D (stage 79)", lambda: fix_part_3d(f, P, pt)), ("Tool design", lambda: tool_design(f, P, pt)), ("Simulation 2 (mould / die)", lambda: simulation_2(f, P, pt)),
+             ("Fix mould design (stage 80)", lambda: fix_mould(f, P, pt)),
              ("Process parameters", lambda: process_parameters(f, P, pt)), ("FEA", lambda: fea(f, P, pt, pid)),
              ("Tool BOM", lambda: tool_bom(f, P, pt)), ("Tool cost", lambda: tool_cost(f, P, pt)),
              ("Output (Tool / Mould pack)", (lambda: output_pack(f, P, pt, pid)) if pack else (lambda: _v("N/A", "skipped (--no-pack)"))),
