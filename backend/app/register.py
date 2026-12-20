@@ -2374,6 +2374,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
         mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {},
         unscrew=_unscrew_input(found, typed, cavities or typed.get("cavities") or cap["cavities_per_tool"], part_type),
+        stepped={"steps": int(found.get("steps") or 0), "step_mm": float(found.get("step_mm") or 0.0)},
         part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
         part_length_mm=across[0], part_width_mm=across[1], part_height_mm=g["bbox_axes_mm"][pull],
         projected_area_cm2=g["projected_area_mm2"][pull] / 100, part_weight_g=t.value("weight"),
@@ -2803,6 +2804,7 @@ def _found_actions(rev: dict, part_type: str) -> dict:
             f = side_actions.found(load_step(str(path)), part_type, res["opening_axis"])
             out = out | {"slides": f["slides"], "lifters": f["lifters"] if part_type == "plastic" else 0,
                          "concept_slides": out["slides"], "concept_lifters": out["lifters"], "stepped": f["stepped"],
+                         "steps": f.get("steps", 0), "step_mm": f.get("step_mm", 0.0),
                          "open": f["open"], "threads": f.get("threads") or []}
         except Exception:  # noqa: BLE001 - the concept count stays
             pass

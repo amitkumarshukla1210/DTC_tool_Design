@@ -69,10 +69,10 @@ def test_rules_are_example_design_rules_and_the_seed_runs_once():
 
 
 def test_each_locked_place_gets_its_way_out():
-    """Solver level: outer bump → step of the parting line; groove → 1 slide; groove all round a box → 4 slides (2 halves
+    """Solver level: outer bump → (step_parting, see test_stepped_*) not freed by analyse alone; groove → 1 slide; groove all round a box → 4 slides (2 halves
     would slide 70 mm along the straight grooves); inner bump → 1 lifter moving inwards (-X), angle from the strokes."""
-    _, r = _analyse(_tub(outer_bump=True))
-    assert (len(r["stepped"]), r["slides"], r["open"]) == (1, [], [])
+    sp, r = _analyse(_tub(outer_bump=True))      # not built by analyse: a step 60 mm high under a 4 mm bump is a thin blade
+    assert (r["stepped"], r["slides"], len(r["open"])) == ([], [], 1) and "thin blade" in r["open"][0]["why"]
     _, r = _analyse(_groove())
     assert [(a["dir"], a["stroke"]) for a in r["slides"]] == [((1.0, 0.0), 4.0)]       # 2 mm deep + 2 mm clearance
     _, r = _analyse(_groove(ring=True))
@@ -141,12 +141,47 @@ def test_inner_bump_lifter_through_the_app():
     assert _cost(pid)["Lifter"] == 1 and _review_notes(pid) == []
 
 
-def test_outer_bump_needs_a_step_in_the_parting_line_until_piece_4():
+# ---------- piece 4 (stage 82d): stepped parting line ----------
+# Owner's decision: the cost of a step = extra machining hours + a fitting allowance by rule (EXAMPLE), own Tool BOM lines.
+
+def test_outer_bump_gets_a_stepped_parting_line_in_3d_and_cost():
+    """TEST SHAPE: a tub with a snap bump 60 mm up its outside wall. Before (R6 piece 1): a review note that blocked the
+    release. Now the core rises under the bump (the cavity no longer holds steel under it); the step is widened away from
+    the part to step_slender_max (3) × its height, so it is no thin blade of steel."""
     pid = _mould(_tub(outer_bump=True), "SA4")
-    (note,) = _review_notes(pid)
-    assert "stepped parting line (a step under them)" in note and "y -69.8" in note
-    assert "Slide block" not in _cost(pid)                             # no slide in the cost for a step
-    assert _row(pid)[0]["status"] == "issue"
+    assert _review_notes(pid) == [] and _row(pid)[0]["status"] == "ok"
+    des = register.tool_designs(pid)[2][0][1]
+    (step,) = des["release"]["side_actions"]["steps"]
+    b = step["box"]
+    assert abs(step["height"] - 60.3) < 0.1 and b[4] - b[1] >= step["height"] / 3        # widened: ≥ height / 3
+    cav = _placed(next(c for c in des["components"] if c.name == "Cavity insert"))
+    core = _placed(next(c for c in des["components"] if c.name == "Core insert"))
+    part = _ref(des)
+    y_under = -(W / 2 + 1.5) * 1.005                       # under the bump, half-way up the wall
+    for y in (y_under, -(W / 2 + 15)):                     # and in the widened part of the step
+        p = cq.Vector(0, y, 30)
+        assert core.isInside(p) and not cav.isInside(p)
+    assert core.intersect(part).Volume() < 1.0 and cav.intersect(part).Volume() < 1.0
+    assert cav.intersect(core).Volume() < 1.0                                           # no steel in both halves
+    c = _cost(pid)
+    assert c["Stepped parting line machining (core and cavity, per step)"] == 1
+    assert c["Stepped parting line fitting (spotting the shut-off)"] == 1
+    assert "Slide block" not in c                                                       # a step, not a slide
+    tt = register.tool_trace(pid)
+    node = next(n for k, n in tt["nodes"].items() if k.endswith("pl_steps"))
+    assert node["value"] == 1 and "Stepped parting line found in the 3D model" in node["source"]["note"]
+
+
+def test_two_bumps_close_together_are_one_step_and_a_flat_tub_has_none():
+    """step_merge_mm (10): two bumps 6 mm apart on the same wall are machined as one step."""
+    two = _tub().fuse(cq.Solid.makeBox(20, 3, 10, cq.Vector(-26, -W / 2 - 3, 20))).fuse(
+        cq.Solid.makeBox(20, 3, 10, cq.Vector(0, -W / 2 - 3, 20)))
+    sp = mould_design.split_core_cavity(two, "z", 0.005, 260, 200, 20.0, close_mm=60, step_mm=1.0)
+    steps = side_actions.step_parting(sp, "plastic")
+    assert len(steps) == 1 and steps[0]["places"] == 2 and sp["release"]["places"] == []
+    assert side_actions.analyse(sp, "plastic")["stepped"] == []                         # nothing left for analyse
+    sp = mould_design.split_core_cavity(_tub(), "z", 0.005, 260, 200, 20.0, close_mm=60, step_mm=1.0)
+    assert side_actions.step_parting(sp, "plastic") == []
 
 
 # ---------- piece 2 (stage 82b): unscrewing core for a thread inside the part ----------

@@ -10,7 +10,8 @@ or looking up with core steel over it) is worked out from the part itself:
     clear           the part is pushed off the core (+Z): steel is in the way while some part material lies under it in
                     the same column (plan view overlap of the steel and the part below the steel's top)
     stepped         locked cavity steel that is already clear on the parting plane goes with the core half: a step in
-                    the parting line (stage 82d), not a slide
+                    the parting line (stage 82d, step_parting), not a slide; a step higher than step_slender_max × its
+                    thinnest width is widened away from the part so it is no thin blade of steel
     slide           else the steel moves out sideways (±X / ±Y) by the smallest stroke that clears it, without cutting
                     through the part on the way; a ring round the part (outside groove, outside thread) is split in two
                     halves that move apart
@@ -38,6 +39,10 @@ RULES = {pt: [
      "slide steel (a thread is flattened there by the designer); more is not a way out"),
     ("slide_split_stroke_ratio", 5.0, "-", "Shaped slide (R6): a ring round the part is made of 2 halves rather than 4 "
      "pieces when the halves' stroke is at most this × the 4 pieces' stroke"),
+    # stage 82d: stepped parting line (owner's decision: extra machining hours per step + fitting, own BOM lines)
+    ("step_merge_mm", 10.0, "mm", "Stepped parting line (R6): steps closer than this are machined as one step"),
+    ("step_slender_max", 3.0, "-", "Stepped parting line (R6): a step at most this × its thinnest width high; a taller "
+     "step is widened away from the part (no thin blade of steel)"),
 ] for pt in ("plastic", "die_casting")}
 RULES["plastic"] += [
     ("lifter_clearance_mm", 1.0, "mm", "Shaped lifter (R6): it moves this far past the undercut while ejecting"),
@@ -75,6 +80,15 @@ BOM = {"plastic": (
     {"element": "Unscrewing mechanism fitting", "category": "process", "quantity_rule": "min(us_cores, 1)",
      "process_code": "Fitting & assembly", "hours_rule": "16"},
 )}
+_STEP_NOTE = _EX + " R6 stage 82d: stepped parting line, per step (0 when the parting line is flat)."
+STEP_BOM = (
+    {"element": "Stepped parting line machining (core and cavity, per step)", "category": "process",
+     "quantity_rule": "pl_steps * cavities", "process_code": "CNC milling", "hours_rule": "6", "notes": _STEP_NOTE},
+    {"element": "Stepped parting line fitting (spotting the shut-off)", "category": "process",
+     "quantity_rule": "pl_steps * cavities", "process_code": "Fitting & assembly", "hours_rule": "4", "notes": _STEP_NOTE},
+)
+BOM["die_casting"] = STEP_BOM
+BOM["plastic"] = BOM["plastic"] + STEP_BOM
 DIRS = ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))
 TYPES = ("plastic", "die_casting")
 
@@ -159,6 +173,24 @@ def _clear(plan: _Plan, steel_plan, ztop: float, dx: float = 0.0, dy: float = 0.
     return moved.intersection(plan.below(ztop)).area < 0.5
 
 
+def _free_down(plan: _Plan, steel, pl: float) -> bool:
+    """Stage 82d: the steel stands on the parting plane in every column, so no part material is under it anywhere - it can
+    stay with the core while the part is pushed off (+Z). Each piece of the steel is checked on its own: its plan view is
+    covered by its own section just above the parting plane."""
+    pieces = [q for q in steel.Solids() if q.Volume() > 0.5] if _vol(steel) > 0 else []
+    if not pieces:
+        return False
+    for q in pieces:
+        b = q.BoundingBox()
+        if b.zmin > pl + 0.05:
+            return False
+        top = plan.of(q)
+        foot = plan.of(q.intersect(_box(b.xmin - 1, b.ymin - 1, pl, b.xmax + 1, b.ymax + 1, pl + 0.1)))
+        if top is None or foot is None or top.difference(foot.buffer(0.05)).area > max(1.0, 0.01 * top.area):
+            return False
+    return True
+
+
 def _path_cut(steel, part, d, stroke: float) -> float:
     """Part material the steel cuts on its way out (largest of a third, two thirds and the full stroke), mm³."""
     cut = 0.0
@@ -215,6 +247,111 @@ def _rings(steel):
     return out
 
 
+def _step_ok(steel, pl: float, R: dict) -> bool:
+    """A step of the parting line is sturdy: not higher than step_slender_max × its thinnest plan width."""
+    b = steel.BoundingBox()
+    return (b.zmax - pl) <= R["step_slender_max"] * max(min(b.xlen, b.ylen), 1e-6)
+
+
+def _thicken(cavity, plan, steel, pl: float, R: dict):
+    """A slender step (a bump high up on the outside wall) made sturdy: widened away from the part, across its thin side,
+    until it is step_slender_max × as wide as it is high. None when the wider step would reach under the part."""
+    b = steel.BoundingBox()
+    need = 1.02 * (b.zmax - pl) / R["step_slender_max"]
+    cb = cavity.BoundingBox()
+    if b.ylen <= b.xlen:
+        sign = 1.0 if b.center.y > 0 else -1.0
+        y0, y1 = (b.ymin, min(b.ymin + need, cb.ymax)) if sign > 0 else (max(b.ymax - need, cb.ymin), b.ymax)
+        box = _box(b.xmin, y0, pl, b.xmax, y1, b.zmax)
+    else:
+        sign = 1.0 if b.center.x > 0 else -1.0
+        x0, x1 = (b.xmin, min(b.xmin + need, cb.xmax)) if sign > 0 else (max(b.xmax - need, cb.xmin), b.xmax)
+        box = _box(x0, b.ymin, pl, x1, b.ymax, b.zmax)
+    wide = cavity.intersect(box)
+    pieces = [q for q in wide.Solids() if q.Volume() > 1.0] if _vol(wide) > 0 else []
+    if not pieces:
+        return None
+    wide = max(pieces, key=lambda q: q.Volume())       # the piece that holds the locked steel
+    if not _step_ok(wide, pl, R) or not _free_down(plan, wide, pl):
+        return None
+    return wide
+
+
+def step_parting(sp: dict, part_type: str, grow: float = 1.0) -> list:
+    """Stage 82d: a stepped parting line. Cavity steel locked under the part (a face looking down, e.g. a bump on the outside
+    wall or a recessed underside) that sits on the parting plane and is clear of the part below it is given to the core:
+    the core rises there (a step in the parting line) and the cavity no longer holds steel under the part. Changes sp in
+    place (cavity, core, release places) and returns the steps [{"at", "box", "height", "places", "volume_mm3"}]; steps
+    closer than step_merge_mm are one step. Places it cannot free stay for analyse (slide, or a review note)."""
+    places = (sp.get("release") or {}).get("places") or []
+    if part_type not in TYPES or not places or sp.get("steps") is not None:
+        return sp.get("steps") or []
+    R = rules(part_type)
+    s, pl, cavity = sp["part"], sp["pl"], sp["cavity"]
+    plan = None
+    done, keep = [], []
+    for p in places:
+        if p["half"] != "cavity":
+            keep.append(p)
+            continue
+        x0, y0, z0, x1, y1, z1 = p["box"]
+        try:
+            steel = cavity.intersect(_box(x0 - grow, y0 - grow, pl, x1 + grow, y1 + grow, z1))
+            pieces = [q for q in steel.Solids() if q.Volume() > 0.5] if _vol(steel) >= 1.0 else []
+            if not pieces:
+                keep.append(p)
+                continue
+            if plan is None:
+                plan = _Plan(s)
+            # each separate piece of steel on its own: one standing on the parting plane in every column goes to the core
+            # (sturdy, or widened away from the part); one with part material under it is a hook - left for the slides
+            free, hooked = [], []
+            for q in pieces:
+                ok = _free_down(plan, q, pl)
+                if ok and not _step_ok(q, pl, R):
+                    q2 = _thicken(cavity, plan, q, pl, R)
+                    ok, q = q2 is not None, (q2 if q2 is not None else q)
+                (free if ok else hooked).append(q)
+            if not free:
+                keep.append(p)
+                continue
+            done.append((p, free[0].fuse(*free[1:]).clean() if len(free) > 1 else free[0]))
+            if hooked:                                   # the rest of the place: its own box, for analyse
+                hb = [q.BoundingBox() for q in hooked]
+                keep.append(dict(p, box=[min(b.xmin for b in hb), min(b.ymin for b in hb), min(b.zmin for b in hb),
+                                         max(b.xmax for b in hb), max(b.ymax for b in hb), max(b.zmax for b in hb)]))
+        except Exception:  # noqa: BLE001 - not worked out here: analyse says what it is
+            keep.append(p)
+    if not done:
+        sp["steps"] = []
+        return []
+    steel = done[0][1].fuse(*[d[1] for d in done[1:]]).clean() if len(done) > 1 else done[0][1]
+    sp["cavity"] = cavity.cut(steel)
+    sp["core"] = sp["core"].fuse(steel).clean()
+    sp["release"] = dict(sp["release"], places=keep, cavity=sum(1 for p in keep if p["half"] == "cavity"))
+    merge = R["step_merge_mm"]
+    steps: list = []
+    for p, st in done:
+        b = st.BoundingBox()
+        box = [b.xmin, b.ymin, b.zmin, b.xmax, b.ymax, b.zmax]
+        near = lambda q: all(box[i] <= q["box"][i + 3] + merge and q["box"][i] <= box[i + 3] + merge for i in (0, 1))  # noqa: E731
+        g = next((g for g in steps if near(g)), None)
+        if g is None:
+            steps.append({"box": box, "places": 1, "volume_mm3": st.Volume(), "at": [p.get("at")]})
+        else:
+            g["box"] = [min(g["box"][i], box[i]) for i in range(3)] + [max(g["box"][i], box[i]) for i in range(3, 6)]
+            g["places"] += 1
+            g["volume_mm3"] += st.Volume()
+            g["at"].append(p.get("at"))
+    for g in steps:
+        g["height"] = round(g["box"][5] - pl, 2)
+        g["box"] = [round(v, 2) for v in g["box"]]
+        g["volume_mm3"] = round(g["volume_mm3"], 1)
+        g["at"] = g["at"][0]
+    sp["steps"] = steps
+    return steps
+
+
 def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: float = 1.0) -> dict:
     """Side actions of one cavity (design coordinates of split_core_cavity).
 
@@ -242,7 +379,11 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                 sb = steel.BoundingBox()
                 sp_plan = plan.of(steel)
                 if sb.zmin <= pl + 0.05 and _clear(plan, sp_plan, sb.zmax):
-                    out["stepped"].append({"steel": steel, "at": at})       # stage 82d: a step of the parting line
+                    if _step_ok(steel, pl, R):
+                        out["stepped"].append({"steel": steel, "at": at})       # stage 82d: a step of the parting line
+                    else:
+                        out["open"].append({"half": "cavity", "at": at, "why": f"a step of the parting line here would be a "
+                                            f"thin blade of steel {sb.zmax - pl:.0f} mm high: widen it or use a slide"})
                     continue
                 best = None
                 for d in DIRS:
@@ -388,7 +529,7 @@ _FOUND: dict = {}
 
 def found(shape, part_type: str, axis: str, key=None) -> dict:
     """Slides and lifters per cavity worked out from the part for the tool cost (same analysis as the mould design;
-    cached by key, e.g. the file's content hash). {"slides", "lifters", "stepped", "open"}."""
+    cached by key, e.g. the file's content hash). {"slides", "lifters", "steps" (built), "stepped" (not built), "open"}."""
     from .tool_design import Rules
     from . import mould_design
     if key is not None and key in _FOUND:
@@ -398,10 +539,12 @@ def found(shape, part_type: str, axis: str, key=None) -> dict:
     sp = mould_design.split_core_cavity(shape, axis, R("shrinkage_pct") / 100, bb.xlen + 50, bb.ylen + 50,
                                         R("cavity_wall_mm"), close_mm=R("side_hole_close_mm", 0.0),
                                         step_mm=R("side_hole_step_mm", 1.0))
+    steps = step_parting(sp, part_type)             # stage 82d: steps of the parting line, as the mould design builds them
     res = analyse(sp, part_type)
     merge = float((mould_db.sizing_rules(part_type).get("undercut_merge_mm") or {}).get("value") or 120.0)
     c = counts(res, merge)
-    out = {"slides": c["slides"], "lifters": c["lifters"], "stepped": len(res["stepped"]), "open": len(res["open"]),
+    out = {"slides": c["slides"], "lifters": c["lifters"], "steps": len(steps),
+           "step_mm": max((g["height"] for g in steps), default=0.0), "stepped": len(res["stepped"]), "open": len(res["open"]),
            "threads": [{k: t[k] for k in ("pitch", "length", "turns", "r_out")} for t in res.get("threads") or []]}
     if key is not None:
         _FOUND[key] = out

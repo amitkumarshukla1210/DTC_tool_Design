@@ -77,6 +77,7 @@ class ToolInput(mould.MouldInput):
     mould_support: dict = Field(default_factory=dict)  # stage 78c: support pillars under the B plate (FEA correction)
     mould_fix: dict = Field(default_factory=dict)      # stage 80: fixes of 'Fix mould design' (vents, overflows, coolers …)
     unscrew: dict = Field(default_factory=dict)        # R6 stage 82b: {cores, turns, drive, why} of the unscrewing cores
+    stepped: dict = Field(default_factory=dict)        # R6 stage 82d: {steps, step_mm} of the stepped parting line
 
 
 def default_country() -> str:
@@ -282,6 +283,12 @@ class _Run:
             note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c)" if sup.get("pillars")
                     else "No FEA correction of the B plate (stage 78c)")
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": note})
+        elif name == "pl_steps":                       # R6 stage 82d: steps of the parting line found in the 3D model
+            st = i.stepped or {}
+            n = float(st.get("steps") or 0)
+            note = (f"Stepped parting line found in the 3D model (R6): {n:g} step(s), highest {float(st.get('step_mm') or 0):.1f} mm"
+                    if n else "Flat parting line (R6 stage 82d)")
+            t.add_input(nid, "Steps of the parting line per cavity", n, "steps", {"type": "register", "note": note})
         elif name in ("us_cores", "us_turns", "us_rack", "us_servo", "us_hyd"):     # R6 stage 82b: unscrewing cores
             us = i.unscrew or {}
             cores = float(us.get("cores") or 0)

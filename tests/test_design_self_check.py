@@ -116,12 +116,13 @@ def test_release_check_finds_what_locks_each_half():
     assert _concept(_tub(outer_bump=True))["slides"] == 0                                # why the concept alone missed it
 
 
-def test_an_outside_snap_bump_gets_a_review_note_and_blocks_release():
+def test_an_outside_snap_bump_gets_a_stepped_parting_line_and_no_review_note():
+    """R6 part 2 (stage 82d): before, a review note that blocked the release; now the parting line steps up under the bump
+    (the core rises there), widened away from the part so the step is no thin blade of steel."""
     pid = _mould(_tub(outer_bump=True), "SC2")
-    notes = _review_notes(pid)
-    assert len(notes) == 1 and "cavity cannot lift off" in notes[0] and "y -69.8" in notes[0]
+    assert _review_notes(pid) == []
     row, r = _row(pid)
-    assert row["status"] == "issue" and row["blocks_release"] and not r["can_release"]
+    assert row["status"] == "ok" and not row["blocks_release"]
 
 
 def test_an_inner_snap_bump_gets_a_shaped_lifter_and_no_review_note():
@@ -182,14 +183,19 @@ def test_reachability_ray_test():
     assert concept._reachable(tri, np.array([5.0, 5.0, 12.0]), [0, 1])                  # above it: free
 
 
-def test_a_plate_with_a_recessed_underside_needs_a_stepped_parting_line():
+def test_a_plate_with_a_recessed_underside_gets_a_stepped_parting_line():
     """Like the user's tub cover: the underside is not flat, so the flat parting plane at the lowest point leaves a thin
     sliver of cavity steel under the part - the cavity cannot lift. Found on the real part; flagged, not hidden."""
     plate = cq.Solid.makeBox(200, 120, 6, cq.Vector(-100, -60, 0)).cut(cq.Solid.makeBox(40, 130, 2, cq.Vector(-20, -65, -0.01)))
     # a 2 mm step across the whole underside (open at both edges); a closed recess is already formed by the core
     pid = _mould(plate, "SC7")
-    notes = _review_notes(pid)
-    assert len(notes) == 1 and "cavity cannot lift off" in notes[0] and "stepped parting line" in notes[0]
+    # R6 part 2 (stage 82d): before, a review note "it needs a stepped parting line"; now the step is built
+    assert _review_notes(pid) == []
+    from backend.app import register
+    des = register.tool_designs(pid)[2][0][1]
+    steps = des["release"]["side_actions"]["steps"]
+    assert len(steps) == 1 and abs(steps[0]["height"] - 2.0) < 0.05
+    assert any(n.startswith("Stepped parting line (R6), step 1 of 1: the core rises 2.0 mm") for n in des["notes"])
 
 
 def test_a_blow_moulded_bottle_gets_no_slides_from_its_blown_inside():

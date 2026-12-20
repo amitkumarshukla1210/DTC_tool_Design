@@ -456,9 +456,21 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     backing = val("v:insert_backing_mm", rules("cavity_wall_mm"))
     sp = split_core_cavity(shape, axis, shrink, il, iw, backing, middle=part_type == "blow",
                            close_mm=rules("side_hole_close_mm", 0.0), step_mm=rules("side_hole_step_mm", 1.0))
+    steps = []
+    if part_type in ("plastic", "die_casting"):
+        from . import side_actions
+        try:                                    # R6 stage 82d: the parting line steps up under a bump / recess of the underside
+            steps = side_actions.step_parting(sp, part_type)
+        except Exception as exc:  # noqa: BLE001 - a flat parting line as before; the self-check names the places
+            sp["notes"] = sp["notes"] + [f"The stepped parting line could not be worked out ({exc})."]
     s, bb, H, pl, cavity, core, ha, hb = (sp[k] for k in ("part", "bb", "H", "pl", "cavity", "core", "ha", "hb"))
     notes = [f"Cavity and core = part × {1 + shrink:g} (shrinkage {rules('shrinkage_pct'):g} %)."] + sp["notes"] + \
         ["Vents at the parting line, polish and texture as the part drawing: by the mould designer."]
+    for k, g in enumerate(steps, start=1):
+        gb = g["box"]
+        notes.append(f"Stepped parting line (R6), step {k} of {len(steps)}: the core rises {g['height']:.1f} mm over "
+                     f"x {gb[0]:.0f} to {gb[3]:.0f}, y {gb[1]:.0f} to {gb[4]:.0f} mm ({g['places']} place(s) where a flat "
+                     "parting line left cavity steel under the part); the cavity is cut back to match.")
     if part_type == "blow":
         notes.append("Blow mould: parting plane through the middle.")
     # cavity centres
@@ -719,6 +731,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
             "lifters": [{"dir": list(a["dir"]), "stroke": a["stroke"], "angle_deg": a["angle_deg"], "at": a["at"]}
                         for a in acts["lifters"]],
             "stepped": [{"at": a["at"]} for a in acts["stepped"]],
+            "steps": [{k: g[k] for k in ("at", "box", "height", "places")} for g in sp.get("steps") or []],
             "threads": [{k: t[k] for k in ("pitch", "length", "turns", "r_out", "at")} for t in acts.get("threads") or []],
             "open": acts["open"]}
     if ejection and tsp:
