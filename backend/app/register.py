@@ -19,6 +19,7 @@ import contextvars
 import hashlib
 import io
 import json
+import math
 import shutil
 import threading
 import uuid
@@ -1057,7 +1058,27 @@ def _insert_rows(conn, part_id) -> list[dict]:
     return out
 
 
-def _set_insert_link(conn, part_id, insert_id, qty, detected=False, notes=""):
+def insert_places(part_id: int) -> list[dict]:
+    """Stage 80 R6: the moulded-in inserts of a part with where each one sits in the part's 3D (boxes in model coordinates,
+    saved when the 3D assembly was imported): [{part_code, name, material, box_mm}]. An insert without a saved place is
+    listed with box_mm None (the insert moulding check then says so)."""
+    with db.engine().connect() as conn:
+        rows = _insert_rows(conn, part_id)
+        places = {r["id"]: r["places"] for r in conn.execute(select(db.part_inserts.c.id, db.part_inserts.c.places)
+                                                            .where(db.part_inserts.c.part_id == part_id)).mappings()}
+    out = []
+    for r in rows:
+        ins = r["insert"]
+        boxes = places.get(r["link_id"]) or []
+        if not boxes:
+            out.append({"part_code": ins["part_code"], "name": ins["name"], "material": ins["material"], "box_mm": None})
+        for b in boxes:
+            out.append({"part_code": ins["part_code"], "name": ins["name"], "material": ins["material"],
+                        "box_mm": [float(v) for v in b]})
+    return out
+
+
+def _set_insert_link(conn, part_id, insert_id, qty, detected=False, notes="", places=None):
     if part_id == insert_id:
         raise RegisterError("A part cannot be its own insert.")
     body = conn.execute(select(db.parts).where(db.parts.c.id == part_id)).mappings().first()
@@ -1074,6 +1095,8 @@ def _set_insert_link(conn, part_id, insert_id, qty, detected=False, notes=""):
     old = conn.execute(select(db.part_inserts).where(and_(db.part_inserts.c.part_id == part_id,
                                                           db.part_inserts.c.insert_part_id == insert_id))).mappings().first()
     if old:
+        if places and old.get("places") != places:            # stage 80 R6: the place from a new import of the assembly
+            conn.execute(db.part_inserts.update().where(db.part_inserts.c.id == old["id"]).values(places=places))
         if old["quantity"] != qty or (notes and old["notes"] != notes):
             conn.execute(db.part_inserts.update().where(db.part_inserts.c.id == old["id"])
                          .values(quantity=qty, notes=notes or old["notes"]))
@@ -1081,7 +1104,7 @@ def _set_insert_link(conn, part_id, insert_id, qty, detected=False, notes=""):
                                                            "quantity": {"old": old["quantity"], "new": qty}})
         return old["id"]
     lid = conn.execute(db.part_inserts.insert().values(part_id=part_id, insert_part_id=insert_id, quantity=qty,
-                                                       detected=detected, notes=notes)).inserted_primary_key[0]
+                                                       detected=detected, notes=notes, places=places or None)).inserted_primary_key[0]
     _log(conn, "part", part_id, "insert_linked", {"insert": f"{ins['part_code']} · {ins['name']}", "quantity": qty,
                                                   "detected": "yes, in the 3D assembly" if detected else "no, typed in"})
     _log(conn, "part", insert_id, "moulded_into", {"part": f"{body['part_code']} · {body['name']}", "quantity": qty})
@@ -3429,7 +3452,7 @@ def import_commit(token: str, project_id: int, variant_id: int | None, items: di
             if body and ins:
                 _set_insert_link(conn, body, ins, float(det["quantity"]), detected=True,
                                  notes=f"Detected in {manifest['file_name']}: {det['covered_share'] * 100:.0f} % of the "
-                                       "insert surface is covered by the body")
+                                       "insert surface is covered by the body", places=det.get("places") or None)
                 linked += 1
     shutil.rmtree(folder, ignore_errors=True)
     refresh_costs([i for i in ids.values() if i], "imported from a 3D file")
@@ -4226,6 +4249,8 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
         axis = _concept_inputs(part_id)[5]["opening_axis"]
     except Exception:
         axis = "z"
+    if part_type == "blow":
+        axis = blow_opening_axis(rev.get("geometry") or {}, axis)
     from . import mould_systems
     density, _ = _density(d["material"])
     info = d | {"wall_mm": (rev.get("geometry") or {}).get("wall_mm"), "density_g_cm3": density,
@@ -4867,6 +4892,18 @@ def _save_sim_run(part_id: int, rev: str, kind: str, title: str, summary: dict, 
     return rid
 
 
+def blow_opening_axis(geometry: dict, fallback: str = "z") -> str:
+    """R6 root cause (flow check sample blow, 20 Dec 2026): the blow mould took the opening axis of the part concept, which
+    for a bottle is its own long axis - the mould then split the bottle across its middle (parting plane at half its
+    height) and the neck and base inserts were cut along its side. A blow mould opens across the bottle: the parting plane
+    holds the bottle axis (its longest side), the mould opens along the smallest of the other two sides."""
+    ax = (geometry or {}).get("bbox_axes_mm") or {}
+    if len(ax) < 3:
+        return fallback
+    longest = max(ax, key=lambda k: ax[k])
+    return min((k for k in ax if k != longest), key=lambda k: ax[k])
+
+
 def design_gates(part_id: int) -> dict | None:
     """Stage 46: the gates of the mould design (first cavity) in the coordinates of the part model, with the designed gate
     size (Mould systems), for the flow simulation; None when there is no mould design with gates."""
@@ -4877,15 +4914,43 @@ def design_gates(part_id: int) -> dict | None:
         return None
     des = designs[0][1] if designs else {}
     gates, ops = des.get("gates") or [], des.get("ops")
+    pt = des.get("part_type") or ""
+    if pt == "blow" and ops:
+        # stage 80 R6: a blow mould has no gate - the preform is blown inside it; Simulation 2 runs on the mould design with
+        # its fixes (a larger preform, vents, base cooling). Where the base and the neck insert are (model coordinates):
+        # Fix mould design offers base cooling for a slow, thick area at the base end
+        ends = {}
+        ref = next((c for c in des["components"] if c.kind == "ref"), None)
+        cell0 = ref.locs[0] if ref else (0.0, 0.0, 0.0)
+        for c in des["components"]:
+            for key, nm in (("base_at_mm", "Base (push-up) insert"), ("neck_at_mm", "Neck insert")):
+                if key not in ends and c.name.startswith(nm) and c.locs:
+                    x, y, z = c.locs[0]
+                    mid = (x + c.size[0] / 2 - cell0[0], y + c.size[1] / 2 - cell0[1], z + c.size[2] / 2)
+                    ends[key] = [round(v, 2) for v in mould_design.to_model(mid, ops)]
+        return ends | {"points": [], "kinds": [], "per_cavity": 0, "thk_mm": None, "width_mm": None, "freeze_share": None, "risers": [],
+                "fixes": [{"kind": f["kind"], "at_mm": f["at_mm"]} | ({"factor": f["factor"]} if f.get("factor") else {})
+                          for f in des.get("mould_fixes") or []],
+                "source": "blow mould design (preform blown in the cavity)"}
     if not gates or not ops:
         return None
     first = gates[0]["cell"]
     pts = [[round(v, 2) for v in mould_design.to_model((g["x"], g["y"], g["z"]), ops)] for g in gates if g["cell"] == first]
     sy = des.get("systems")
-    pt = des.get("part_type") or ""
     share = (mould_db.design_rules(pt).get("gate_freeze_share") or {}).get("value")
-    return {"points": pts, "kinds": sorted({g["kind"] for g in gates}), "per_cavity": len(pts),
-            "fixes": [{"kind": f["kind"], "at_mm": f["at_mm"]} for f in des.get("mould_fixes") or [] if f["kind"] != "gate"],
+    # stage 80 R6: foundry - the designed riser(s) feed the casting in Simulation 2 (model coordinates, diameter)
+    risers = [{"at_mm": [round(v, 2) for v in mould_design.to_model((r["x"], r["y"], r["z"]), ops)], "d_mm": r["d_mm"],
+               "kind": r.get("kind") or "riser"} for r in des.get("risers") or [] if tuple(r["cell"]) == tuple(first)]
+    extra = {}
+    if pt == "foundry" and des.get("pl") is not None:  # the parting plane in model coordinates: riser above, chill below it
+        p0 = mould_design.to_model((0.0, 0.0, float(des["pl"])), ops)
+        p1 = mould_design.to_model((0.0, 0.0, float(des["pl"]) + 1.0), ops)
+        up = [b - a for a, b in zip(p0, p1)]
+        nu = math.sqrt(sum(v * v for v in up)) or 1.0
+        extra["parting"] = {"at_mm": [round(v, 2) for v in p0], "up": [round(v / nu, 4) for v in up]}
+    return extra | {"points": pts, "kinds": sorted({g["kind"] for g in gates}), "per_cavity": len(pts), "risers": risers,
+            "fixes": [{"kind": f["kind"], "at_mm": f["at_mm"]} | ({"factor": f["factor"]} if f.get("factor") else {})
+                      for f in des.get("mould_fixes") or [] if f["kind"] != "gate"],
             "thk_mm": mould_systems.value(sy, "gate_thk"), "width_mm": mould_systems.value(sy, "gate_width"),
             "freeze_share": float(share) if share not in (None, "") else None,
             "source": f"gate(s) of the mould design ({', '.join(sorted({g['kind'] for g in gates}))}, Mould systems)"}
@@ -4902,14 +4967,18 @@ def flow_simulation_run(part_id: int, gates: int = 1, gate_point: list | None = 
     d, rev, part_type, verts, tris, cres, facts = _concept_inputs(part_id)
     density = _density(d["material"])[0]
     gd = None
-    if gate_point is None and gate_from == "design" and part_type in ("plastic", "die_casting", "eps"):
+    if gate_point is None and gate_from == "design" and part_type in ("plastic", "die_casting", "eps", "foundry", "blow"):
         say(3, "Taking the gates of the mould design")
         gd = design_gates(part_id)
-        if gd:
-            gate_point, gates = gd["points"], max(gates, len(gd["points"]))
+        if gd:                                    # stage 80 R6: foundry (ingate + riser) and blow moulds too
+            gate_point, gates = (gd["points"] or None), max(gates, len(gd["points"]))
+    if part_type == "plastic":                    # stage 80 R6: the moulded-in inserts, where the 3D assembly placed them
+        facts = facts | {"insert_places": insert_places(part_id)}
     try:
         res = flow_sim.run(verts, tris, part_type, flow_sim.material(d["material"]), process_params.window(d["material"]),
-                           facts | {"density_g_cm3": density}, cres["opening_axis"], gates, gate_point, say, gate_design=gd,
+                           facts | {"density_g_cm3": density},
+                           blow_opening_axis(rev.get("geometry") or {}, cres["opening_axis"]) if part_type == "blow" else cres["opening_axis"],
+                           gates, gate_point, say, gate_design=gd,
                            fixes=(gd or {}).get("fixes"))
     except flow_sim.FlowError as exc:
         raise ToolNotApplicable(str(exc)) from None

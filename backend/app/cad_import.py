@@ -241,16 +241,24 @@ def detect_inserts(defs: dict, min_share: float, offset_mm: float, points: int) 
                     continue
                 e = enclosure(body, ins, offset_mm, points)
                 if e["covered_share"] >= min_share:
-                    h = hits.setdefault((bk, ik), {"instances": 0, "share": 0.0, "overlap_mm3": 0.0})
+                    h = hits.setdefault((bk, ik), {"instances": 0, "share": 0.0, "overlap_mm3": 0.0, "places": []})
                     h["instances"] += 1
                     h["share"] = max(h["share"], e["covered_share"])
                     h["overlap_mm3"] += e["overlap_mm3"]
+                    # stage 80 R6: where the insert sits in the body's own coordinates (its box), for the insert moulding check
+                    try:
+                        ib = ins.moved(body.location().inverse).BoundingBox()
+                        box = [round(v, 2) for v in (ib.xmin, ib.ymin, ib.zmin, ib.xmax, ib.ymax, ib.zmax)]
+                        if box not in h["places"]:
+                            h["places"].append(box)
+                    except Exception:  # noqa: BLE001 - the link is kept; the check then says the place is not known
+                        pass
         for (bk, ik), h in hits.items():
             n_bodies = sum(1 for k, _ in placed if k == bk) or 1
             found.append({"assembly": key, "body": bk, "insert": ik,
                           "quantity": max(1, round(h["instances"] / n_bodies)),
                           "covered_share": float(h["share"]),
-                          "overlap_mm3": round(h["overlap_mm3"] / n_bodies, 3)})
+                          "overlap_mm3": round(h["overlap_mm3"] / n_bodies, 3), "places": h["places"]})
     return found
 
 

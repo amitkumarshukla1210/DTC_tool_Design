@@ -159,6 +159,7 @@ part_inserts = Table(
     Column("quantity", Float, nullable=False),
     Column("detected", Boolean, default=False),   # found in the 3D assembly (and confirmed) rather than typed in
     Column("notes", Text, default=""),
+    Column("places", JSON),                       # stage 80 R6: [[xmin, ymin, zmin, xmax, ymax, zmax], ...] in the body's 3D (import)
     Column("created_at", DateTime, default=now),
     UniqueConstraint("part_id", "insert_part_id"),
 )

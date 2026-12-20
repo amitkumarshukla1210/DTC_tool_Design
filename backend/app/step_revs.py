@@ -44,17 +44,20 @@ OBS_ORDER = ORDER[:ORDER.index("tool_bom")] + ["tool_cost", "tool_bom", "output"
 USES = {"tool_bom": ("tool_cost",)}                     # made from, besides the steps before it
 CHECKS = ("sim1", "sim2", "fea")                       # a Fail here stops the Tool BOM, cost and output
 FEA_TYPES = ("plastic", "die_casting", "sheet_metal", "forging", "eps")
-SIM2_TYPES = ("plastic", "die_casting", "eps")
+SIM2_TYPES = ("plastic", "die_casting", "eps", "foundry", "blow")   # stage 80 R6: foundry and blow moulds checked on their design
 MOULD_TYPES = ("plastic", "die_casting", "foundry", "eps", "blow")
 RESULTS = ("Pass", "Watch", "Fail", "Not run", "N/A")
 # Hard limits of the flow simulation (Simulation 2), from the start of its correction texts (flow_sim._corrections, register
 # flow_simulation_run): the part cannot be made this way. The other corrections (air trap, weld line, sink, corner …) = Watch.
-SIM2_HARD = ("Short shot", "Misrun", "Walls too thin to fill", "Injection pressure", "No '", "The production machine")
+SIM2_HARD = ("Short shot", "Misrun", "Walls too thin to fill", "Injection pressure", "No '", "The production machine",
+             "Thin wall after stretching", "Stretch ratio")              # stage 80 R6: blow moulding (owner: block like moulds)
 SIM2_HARD_IN = ("is not connected to the gate",)
 # Stage 80 (owner 19 Dec 2026, R5 decision 1): the defects of the flow simulation on the mould design are a Fail too - gas
 # porosity / blow hole, air trap, cold shut, weak weld line, shrinkage porosity, sink mark / void - fixed by 'Fix mould
 # design' or accepted with Go with risk. Weld lines with hot fronts, thick sections, sharp corners and stress stay Watch.
-SIM2_DEFECTS = ("Gas porosity", "Air traps", "Cold-shut", "Weak / visible weld", "Shrinkage porosity", "Sink mark")
+SIM2_DEFECTS = ("Gas porosity", "Air traps", "Cold-shut", "Weak / visible weld", "Shrinkage porosity", "Sink mark",
+                # stage 80 R6 (owner 20 Dec 2026): the insert moulding check blocks like the other defects
+                "Plastic freezes at the cold insert", "Weak weld line at the insert", "Insert can move")
 SIM1_HARD = ("No '",)                                  # Simulation 1: no machine takes the clamp force
 _LOCK = threading.Lock()
 
@@ -216,11 +219,10 @@ def _tool_design(part_id, pt, ctx):
 def _sim2(part_id, pt, ctx):
     from . import process_basis, register
     if pt not in SIM2_TYPES:
-        return _r("N/A", "simulation of this mould type with its design: stage 80" if pt in ("blow", "foundry")
-                  else "no mould simulation for this process")
+        return _r("N/A", "no mould simulation for this process")
     if register.tool_design_kept(part_id) is None:
         return _r("Not run", "no tool design for the current data")
-    run = process_basis._sim2_run(part_id, pt, ctx["rev"])
+    run = process_basis._sim2_run(part_id, pt, ctx["rev"], check=True)
     stale = False
     if not run:                                 # a Simulation 2 on an older tool design / part revision: recorded, out of date
         with db.engine().connect() as conn:
@@ -250,7 +252,7 @@ def _process_params(part_id, pt, ctx):
     from . import process_basis, register
     if pt not in ("plastic", "die_casting", "eps", "blow", "foundry", "sheet_metal", "forging"):
         return _r("N/A", "no process parameters for this process")
-    if pt in SIM2_TYPES and register.tool_design_kept(part_id) is None:
+    if pt in process_basis.SIM2_TYPES and register.tool_design_kept(part_id) is None:
         b = {"source": "sim1", "provisional": True, "run_id": None, "machine": None, "label": process_basis.PROVISIONAL}
     else:
         try:

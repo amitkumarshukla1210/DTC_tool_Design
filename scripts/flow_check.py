@@ -75,7 +75,10 @@ def register(f: Flow, name: str) -> tuple[int, str]:
     with open(path, "rb") as fh:
         m = f.c.post("/api/import/step", files={"file": (path.name, fh)}).json()
     key = next((k for k, v in m["defs"].items() if not v["is_assembly"] and (v.get("suggestion") or {}).get("process") == proc), m["root"])
-    f.post(f"/api/import/{m['token']}/commit", {"project_id": proj["id"], "items": {key: {"material": mat, "process": proc, "part_code": code}}})
+    # R6: the inserts the import found in the body are confirmed, as on the import page (their places go with them)
+    ins = sorted({d["insert"] for d in m.get("inserts") or [] if d["body"] == key})
+    f.post(f"/api/import/{m['token']}/commit", {"project_id": proj["id"], "items": {key: {"material": mat, "process": proc, "part_code": code}
+                                                                                    | ({"inserts": ins} if ins else {})}})
     pid = next(x["id"] for x in f.c.get("/api/parts", params={"q": code, "limit": 50}).json()["rows"] if x["part_code"] == code)
     if vol:
         f.c.put(f"/api/parts/{pid}", json={"annual_volume": vol})
@@ -259,7 +262,19 @@ def simulation_2(f, P, pt):
                            f"₹{after.get('rm_inr') or 0:,.2f}",
                   shot_cm3=round(sh["shot_cm3"], 3), feed_cm3=round(sh["feed_cm3"], 3), gross_formula=before.get("gross"),
                   gross_shot=after.get("gross"), rm_formula=before.get("rm_inr"), rm_shot=after.get("rm_inr"))
-    return _v("Not built", "simulation of this mould type with its design: stage 80")
+    # R6 (owner 20 Dec 2026): foundry (poured through the designed ingate, fed by the designed riser) and blow moulds
+    st, j = f.post(f"{P}/flow-simulation", {"gate_from": "design", "video": False})
+    if st != 200:
+        return _v("Fail", _detail(j))
+    from backend.app import sim_jobs
+    j = sim_jobs.wait(j["id"], 1200) or {}
+    if j.get("status") != "done":
+        return _v("Fail", f"flow simulation {j.get('status')}: {j.get('error', '')}"[:300])
+    state, det = _sim2_state(f, P)
+    if state == "Fail":
+        return _v("Fail", "Fail (defect on the mould design, R6): " + det[:300])
+    return _v("Watch" if state == "Watch" else "Pass", f"Simulation 2 on the {'pattern' if pt == 'foundry' else 'blow mould'} design: "
+              f"{state}; {det[:250]}")
 
 
 def _sim2_state(f, P):
@@ -272,8 +287,8 @@ def fix_mould(f, P, pt):
     """Stage 80 (R5): Fix mould design as on the Simulation page - when Simulation 2 fails, the draft of mould fixes is approved
     once (tool design Rev n+1) and Simulation 2 runs again on it (as the background re-run does in the app). A defect still
     there is shown (owner's decision: stop and show)."""
-    if pt not in ("plastic", "die_casting", "eps"):
-        return _v("N/A", "mould fixes are for plastic, die-casting and EPS moulds")
+    if pt not in ("plastic", "die_casting", "eps", "foundry", "blow"):       # R6: foundry and blow moulds too
+        return _v("N/A", "mould fixes are for plastic, die-casting, EPS, foundry and blow moulds")
     state, _ = _sim2_state(f, P)
     if state != "Fail":
         return _v("Pass", f"Simulation 2 {state or 'not run'}: nothing to fix")

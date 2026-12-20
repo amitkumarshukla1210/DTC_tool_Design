@@ -281,7 +281,7 @@ class _Run:
             note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c)" if sup.get("pillars")
                     else "No FEA correction of the B plate (stage 78c)")
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": note})
-        elif name in ("mf_vents", "mf_overflows", "mf_vacuum", "mf_coolers", "mf_squeeze", "mf_gates"):
+        elif name.startswith("mf_"):                  # stage 80 / R6: fixes of Fix mould design (mould_fix.VARS)
             from . import mould_fix
             fx = i.mould_fix or {}
             value = mould_fix.counts(fx)[name]
