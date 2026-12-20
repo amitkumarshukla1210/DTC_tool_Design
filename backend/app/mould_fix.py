@@ -25,6 +25,20 @@ Owner's decisions (19 Dec 2026):
      "Check FEA in draft": a ticked squeeze pin needs the FEA of the core insert with its bores before the approval; when it
      fails, the draft shows it and offers a jet cooler at that place instead. The user still ticks and approves.
 
+Round R6, part 1 (owner's decisions 20 Dec 2026):
+  1. Foundry and blow moulds get a Simulation 2 on their design (foundry: poured through the designed ingate, fed by the
+     designed riser; blow: the blow mould with its fixes); a problem blocks the Tool BOM and cost like the other moulds.
+  2. Foundry fixes: riser (a bigger riser where a designed one is, else an extra riser, sized by the modulus method, on a
+     shrinkage porosity above the parting plane), chill (a shrinkage porosity below the parting plane, where no riser
+     reaches), added ingate (cold shut / misrun), vent (gas porosity).
+  3. Blow fixes: a larger preform (thin wall / over-stretch: diameter and length × fix_preform_factor), mould vent (air
+     trapped at a corner), base cooling (a slow, thick area at the base end); sharp corners: a part change ('Fix part 3D').
+  4. Sink marks / porosity left after a mould fix: the draft only shows the 'Fix part 3D' button (no draft of its own).
+  5. Insert moulding: the insert check (plastic freezing at a cold insert, weak weld line at an insert, insert moving)
+     blocks like the other defects; fixes: added gate (weld line), holding pins / magnet (insert moving), pre-heating the
+     insert (freezing) - no part change.
+  6. Approval and prices as R5 (one draft with ticks, any logged-in user, EXAMPLE prices in master data).
+
 The fixes are stored on the part (tool_inputs.mould_fix: rev, items, history), next to the FEA corrections of stage 78c
 (tool_inputs.mould_support): both count the same tool design revision."""
 
@@ -38,8 +52,9 @@ import time
 from . import mould_db
 
 EX = "EXAMPLE - replace with your mould-shop practice"
-TYPES = ("plastic", "die_casting", "eps")
-KINDS = ("vent", "overflow", "vacuum", "cooler", "squeeze", "gate")
+TYPES = ("plastic", "die_casting", "eps", "foundry", "blow")
+KINDS = ("vent", "overflow", "vacuum", "cooler", "squeeze", "gate", "riser", "chill", "preform", "base_cooler", "pin", "preheat")
+KEEP = ("id", "kind", "defect", "label", "area_cm2", "run_id", "rev", "d_mm", "factor", "insert")   # stored with each fix
 FEA_KINDS = ("squeeze",)          # decision 8: fixes whose bores go through the core insert get its FEA in the draft
 _FEA: dict[int, dict] = {}        # part id -> the last FEA check of the draft {design_rev, run_id, ids, status, result}
 _FEA_LOCK = threading.Lock()
@@ -63,7 +78,21 @@ RULES = {
     "eps": (("fix_vent_d_mm", 8.0, "mm", "Fix mould design (stage 80): steam vent diameter at an air trap"),
             ("fix_vent_len_mm", 6.0, "mm", "Fix mould design (stage 80): steam vent length"),
             ("fix_max_per_defect", 6.0, "-", "Fix mould design (stage 80): most fixes offered for one kind of defect")),
+    # round R6 (owner 20 Dec 2026)
+    "foundry": (("fix_vent_d_mm", 6.0, "mm", "Fix mould design (R6): vent pin / whistler diameter at a gas porosity"),
+                ("fix_chill_l_mm", 60.0, "mm", "Fix mould design (R6): chill block length and width"),
+                ("fix_chill_t_mm", 25.0, "mm", "Fix mould design (R6): chill block thickness"),
+                ("fix_riser_round_mm", 10.0, "mm", "Fix mould design (R6): a riser diameter is rounded up to this"),
+                ("fix_riser_margin", 1.1, "-", "Fix mould design (R6): riser diameter × this over the modulus method"),
+                ("fix_max_per_defect", 4.0, "-", "Fix mould design (R6): most fixes offered for one kind of defect")),
+    "blow": (("fix_vent_d_mm", 6.0, "mm", "Fix mould design (R6): vent insert diameter at an air trap"),
+             ("fix_vent_len_mm", 10.0, "mm", "Fix mould design (R6): vent insert length"),
+             ("fix_base_cool_d_mm", 6.0, "mm", "Fix mould design (R6): base cooling channel diameter"),
+             ("fix_base_cool_gap_mm", 8.0, "mm", "Fix mould design (R6): steel between the base cooling channel and the bottle"),
+             ("fix_max_per_defect", 12.0, "-", "Fix mould design (R6): most fixes offered for one kind of defect")),
 }
+RULES["plastic"] = RULES["plastic"] + (
+    ("fix_pin_d_mm", 4.0, "mm", "Fix mould design (R6): insert holding pin diameter"),)
 _BOM_BASE = {"unit_cost_rule": "0", "weight_rule": "0", "hours_rule": "0", "amount_rule": "0", "process_code": "", "material_code": "",
              "operations": "", "make": "", "std_part": "", "price_each_inr": 0, "is_example": True,
              "notes": EX + " Stage 80: added by Fix mould design (0 until a fix adds it)."}
@@ -87,23 +116,54 @@ BOM = {
                     {"element": "Added gate & runner machining (mould fix)", "category": "process", "quantity_rule": "mf_gates * cavities",
                      "hours_rule": "2", "process_code": "CNC milling"}),
     "eps": ({"element": "Steam vent (mould fix)", "category": "bought_out", "quantity_rule": "mf_vents * cavities", "unit_cost_rule": "250"},),
+    # round R6 (owner 20 Dec 2026), EXAMPLE prices
+    "foundry": ({"element": "Riser pattern (mould fix)", "category": "process", "quantity_rule": "mf_risers * cavities", "hours_rule": "3",
+                 "process_code": "CNC milling"},
+                {"element": "Chill block (mould fix)", "category": "bought_out", "quantity_rule": "mf_chills * cavities", "unit_cost_rule": "2500"},
+                {"element": "Added ingate pattern (mould fix)", "category": "process", "quantity_rule": "mf_gates * cavities", "hours_rule": "1.5",
+                 "process_code": "CNC milling"},
+                {"element": "Vent pin / whistler (mould fix)", "category": "bought_out", "quantity_rule": "mf_vents * cavities", "unit_cost_rule": "300"}),
+    "blow": ({"element": "Mould vent insert (mould fix)", "category": "bought_out", "quantity_rule": "mf_vents * cavities", "unit_cost_rule": "800"},
+             {"element": "Base cooling channel drilling (mould fix)", "category": "process", "quantity_rule": "mf_base_cool * cavities",
+              "hours_rule": "2", "process_code": "Deep-hole drilling"},
+             {"element": "Preform change - preform mould core / cavity (mould fix)", "category": "bought_out", "quantity_rule": "mf_preform",
+              "unit_cost_rule": "150000"}),
 }
+BOM["plastic"] = BOM["plastic"] + (
+    {"element": "Insert holding pin / magnet (mould fix)", "category": "bought_out", "quantity_rule": "mf_pins * cavities", "unit_cost_rule": "1200"},
+    {"element": "Insert pre-heater (mould fix)", "category": "bought_out", "quantity_rule": "min(mf_preheat, 1)", "unit_cost_rule": "85000"})
 VARS = {"mf_vents": ("vent", "Vent plugs / steam vents added by Fix mould design"),
         "mf_overflows": ("overflow", "Overflows with vent added by Fix mould design"),
         "mf_vacuum": ("vacuum", "Vacuum valves added by Fix mould design"),
         "mf_coolers": ("cooler", "Bubblers / jet coolers added by Fix mould design"),
         "mf_squeeze": ("squeeze", "Squeeze pins added by Fix mould design"),
-        "mf_gates": ("gate", "Gates added by Fix mould design")}
+        "mf_gates": ("gate", "Gates added by Fix mould design"),
+        # round R6
+        "mf_risers": ("riser", "Risers added / made bigger by Fix mould design (foundry)"),
+        "mf_chills": ("chill", "Chills added by Fix mould design (foundry)"),
+        "mf_preform": ("preform", "Preform changes by Fix mould design (blow moulding)"),
+        "mf_base_cool": ("base_cooler", "Base cooling channels added by Fix mould design (blow moulding)"),
+        "mf_pins": ("pin", "Insert holding pins / magnets added by Fix mould design (insert moulding)"),
+        "mf_preheat": ("preheat", "Inserts pre-heated by Fix mould design (insert moulding)")}
 # the defect maps of the flow simulation, by part type: what it is called, and its fix
 DEFECTS = {
     "plastic": {"air_trap": ("Air trap", "vent"), "weak_weld": ("Weak / visible weld line", "vent"),
-                "porosity": ("Sink mark / void", "cooler"), "short_shot": ("Short shot / hesitation", "gate")},
+                "porosity": ("Sink mark / void", "cooler"), "short_shot": ("Short shot / hesitation", "gate"),
+                # round R6: the insert moulding check
+                "insert_weld": ("Weak weld line at an insert", "gate"), "insert_flow": ("Plastic freezes at a cold insert", "preheat"),
+                "insert_shift": ("Insert can move", "pin")},
+    "foundry": {"air_trap": ("Gas porosity / blow hole", "vent"), "weak_weld": ("Cold shut", "gate"),
+                "porosity": ("Shrinkage porosity", "riser"), "short_shot": ("Misrun", "gate")},
+    "blow": {"thin": ("Thin wall after stretching", "preform"), "over_stretch": ("Over-stretched wall", "preform"),
+             "air_trap": ("Air trapped at a corner", "vent"), "hot_spot": ("Thick area cools slowly", "base_cooler")},
     "die_casting": {"air_trap": ("Gas porosity / blow hole", "overflow"), "weak_weld": ("Cold shut", "overflow"),
                     "porosity": ("Shrinkage porosity", "squeeze"), "short_shot": ("Misrun", "gate")},
     "eps": {"air_trap": ("Air trap", "vent"), "short_shot": ("Walls too thin for the beads", None)},
 }
 NAMES = {"vent": "Vent", "overflow": "Overflow with vent", "vacuum": "Vacuum valve", "cooler": "Cooler", "squeeze": "Squeeze pin",
-         "gate": "Added gate"}
+         "gate": "Added gate", "riser": "Riser", "chill": "Chill", "preform": "Larger preform", "base_cooler": "Base cooling",
+         "pin": "Holding pins", "preheat": "Pre-heat the insert"}
+PART_FIX = ("porosity",)          # R6 decision 4: a sink mark / porosity left after a mould fix shows the 'Fix part 3D' button
 
 
 class FixError(ValueError):
@@ -163,7 +223,7 @@ def validate(v) -> dict | None:
         at = [float(x) for x in i.get("at_mm") or []]
         if len(at) != 3:
             raise FixError("mould_fix: a fix needs its place at_mm [x, y, z].")
-        items.append({k: i[k] for k in ("id", "kind", "defect", "label", "area_cm2", "run_id", "rev") if k in i} | {"at_mm": at})
+        items.append({k: i[k] for k in KEEP if k in i} | {"at_mm": at})
     return {"rev": int(v.get("rev") or 0), "items": items, "history": list(v.get("history") or [])[-50:]}
 
 
@@ -216,6 +276,8 @@ def apply_design(des: dict, fix: dict | None, ops, part_type: str) -> dict:
     rev = max(int(des.get("design_rev") or 0), int((fix or {}).get("rev") or 0))
     if not items:
         return des | {"design_rev": rev, "mould_fixes": []}
+    if part_type == "foundry":
+        return _apply_foundry(des, items, ops, rev)
     g = _geom(des)
     if g is None or not ops:
         return des | {"design_rev": rev, "mould_fixes": [], "notes": list(des.get("notes") or [])
@@ -245,6 +307,39 @@ def apply_design(des: dict, fix: dict | None, ops, part_type: str) -> dict:
         at_model = list(it["at_mm"])
         drawn = False
         for k, (cx, cy) in enumerate(cells):
+            if kind == "preform":                        # R6 blow: the preform is not in the blow mould (its own mould)
+                drawn = True
+                break
+            if kind == "preheat":                        # R6 insert moulding: a pre-heating station beside the mould
+                if "preheat" not in std:
+                    add_std("preheat", "Insert pre-heater (mould fix)", _box(0, 0, 0, 120, 80, 60), (il / 2 + 150, -40, pl),
+                            "Insert pre-heating station (induction / hot plate) beside the mould, loading the hot inserts", (120, 80, 60))
+                drawn = True
+                break
+            if kind == "pin":                            # R6 insert moulding: a holding pin from the nearer side into the insert
+                d = R.get("fix_pin_d_mm", 4.0)
+                up = z >= pl
+                half = next((c for c in comps if c.name.startswith("Cavity insert" if up else "Core insert")), None)
+                if half is None:
+                    continue
+                z_end = (half.locs[0][2] + half.size[2] + 1) if up else (half.locs[0][2] - 1)
+                cut(comps, ("Cavity insert", "A plate") if up else ("Core insert", "B plate"),
+                    _bar((cx + x, cy + y, z_end), (cx + x, cy + y, z), d + 0.02), f"Insert holding pin bore Ø{d:g} (Fix mould design)")
+                add_std("pin", f"Insert holding pin / magnet Ø{d:g} (mould fix)", cq.Solid.makeCylinder(d / 2, abs(z - z_end)),
+                        (cx + x, cy + y, min(z, z_end)), f"Insert holding pin Ø{d:g} with magnet, holds the insert against the melt",
+                        (d, d, abs(z - z_end)))
+                drawn = True
+                continue
+            if kind == "base_cooler":                    # R6 blow: a cooling channel through the base insert, near the bottle
+                d, gap = R.get("fix_base_cool_d_mm", 6.0), R.get("fix_base_cool_gap_mm", 8.0)
+                above = z >= pl
+                zc = (max(zs) + gap + d / 2) if (zs and above) else (min(zs) - gap - d / 2) if zs else (pl + (gap if above else -gap))
+                ch = _bar((cx + x, cy - iw / 2 - 1, zc), (cx + x, cy + iw / 2 + 1, zc), d)
+                if not cut(comps, ("Base (push-up) insert", "Cavity insert" if above else "Core insert"), ch,
+                           f"Base cooling channel Ø{d:g} (Fix mould design)"):
+                    continue
+                drawn = True
+                continue
             if kind in ("vent", "cooler", "squeeze"):
                 below = z < zmid
                 if kind == "vent" and not zs:            # nothing above / below: a vent slot on the parting line to the insert edge
@@ -346,7 +441,8 @@ def apply_design(des: dict, fix: dict | None, ops, part_type: str) -> dict:
                     if k == 0:
                         at_model = [round(v, 2) for v in mould_design.to_model((ex, ey, pl + gh / 2), ops)]
         if drawn:
-            sim.append({"kind": kind, "at_mm": at_model, "id": it.get("id"), "defect": it.get("defect")})
+            sim.append({"kind": kind, "at_mm": at_model, "id": it.get("id"), "defect": it.get("defect")}
+                       | {k: it[k] for k in ("factor", "d_mm", "insert") if it.get(k) is not None})
         else:                                            # not drawn = not in the simulation either (the defect stays)
             unplaced.append(it.get("id"))
             notes.append(f"Fix mould design: {NAMES[kind].lower()} at ({', '.join(f'{v:g}' for v in it['at_mm'])}) could not be "
@@ -360,6 +456,106 @@ def apply_design(des: dict, fix: dict | None, ops, part_type: str) -> dict:
         by[it["kind"]] = by.get(it["kind"], 0) + 1
     notes.append(f"Fix mould design (tool design Rev{rev:02d}, stage 80): " + ", ".join(f"{n} × {NAMES[k].lower()}" for k, n in by.items())
                  + " per cavity" + (" (vacuum valve per mould)" if "vacuum" in by else "") + ", from Simulation 2.")
+    if "preform" in by:
+        f = next(i.get("factor") for i in items if i["kind"] == "preform")
+        notes.append(f"Fix mould design: the preform is larger (diameter and length × {float(f or 0):g}) - its preform mould "
+                     "core / cavity changes (Tool BOM).")
+    return des | {"components": order, "notes": notes, "gates": gates, "design_rev": rev, "mould_fixes": sim,
+                  "mould_fix_unplaced": unplaced}
+
+
+def _apply_foundry(des: dict, items: list[dict], ops, rev: int) -> dict:
+    """R6: the fixes of a foundry pattern design - a riser pattern on the casting top over the hot spot (bigger where the
+    designed riser is), a chill block against the casting face, an added ingate pattern on the parting plane at the nearest
+    casting edge, a vent pin / whistler from the casting up through the cope; des['mould_fixes'] = where Simulation 2 models
+    each one (part model coordinates), an added ingate joins des['gates']."""
+    import cadquery as cq
+
+    from . import mould_design
+    from .mould_features import _bar, _box, _hits
+    from .tool_design import Comp
+    ref = next((c for c in des["components"] if c.kind == "ref"), None)
+    if ref is None or not ops or des.get("pl") is None:
+        return des | {"design_rev": rev, "mould_fixes": [], "notes": list(des.get("notes") or [])
+                      + ["Fix mould design: the fixes could not be placed (no casting in this design)."]}
+    s, bb, pl = ref.shape, ref.shape.BoundingBox(), float(des["pl"])
+    cells = [(x, y) for x, y, _ in ref.locs]
+    R = rules("foundry")
+    comps = list(des["components"])
+    notes = list(des.get("notes") or [])
+    gates = list(des.get("gates") or [])
+    pat = next((c for c in comps if c.name.startswith("Cope pattern")), None)
+    pm = pat.material if pat else ""
+    sim, unplaced, made = [], [], {}
+    for it in items:
+        kind = it["kind"]
+        x, y, z = mould_design.to_design(tuple(it["at_mm"]), ops)
+        zs = _hits(s, x, y)
+        at_model = list(it["at_mm"])
+        drawn = False
+        if kind == "riser" and zs:
+            d = float(it.get("d_mm") or 0) or 60.0
+            h = max(1.5 * d, 40.0)
+            top = max(zs)
+            key = f"Riser pattern Ø{d:g} (mould fix)"
+            c = made.get(key) or Comp(key, cq.Solid.makeCylinder(d / 2, h), [], material=pm, color="std", size=(d, d, h), drawing="solid",
+                                      notes=[f"Fix mould design (tool design Rev{rev:02d}): riser on the casting top over the hot spot, "
+                                             "modulus method (Simulation 2)"])
+            made[key] = c
+            c.locs += [(cx + x, cy + y, top) for cx, cy in cells]
+            at_model = [round(v, 2) for v in mould_design.to_model((x, y, top), ops)]
+            drawn = True
+        elif kind == "chill" and zs:
+            L, T = R["fix_chill_l_mm"], R["fix_chill_t_mm"]
+            zb = min(zs)
+            key = "Chill block (mould fix)"
+            c = made.get(key) or Comp(key, _box(0, 0, 0, L, L, T), [], kind="std", std=f"Chill block {L:g} × {L:g} × {T:g} (cast iron, "
+                                      "rammed against the casting face)", size=(L, L, T), color="std", drawing="none")
+            made[key] = c
+            c.locs += [(cx + x - L / 2, cy + y - L / 2, zb - T) for cx, cy in cells]
+            drawn = True
+        elif kind == "vent" and zs:
+            dv = R["fix_vent_d_mm"]
+            top = max(zs)
+            h = max(float(des.get("shut_height") or 200) / 2 - top, 20.0)
+            key = f"Vent pin / whistler Ø{dv:g} (mould fix)"
+            c = made.get(key) or Comp(key, cq.Solid.makeCylinder(dv / 2, h), [], kind="std", std=f"Vent pin / whistler Ø{dv:g} × {h:.0f}",
+                                      size=(dv, dv, h), color="std", drawing="none")
+            made[key] = c
+            c.locs += [(cx + x, cy + y, top) for cx, cy in cells]
+            drawn = True
+        elif kind == "gate":
+            ux, uy, ex, ey = _edge(bb, x, y)
+            w = float(mould_db.design_rules("foundry").get("ingate_w_mm", {}).get("value") or 30)
+            t = max(w * 0.3, 6.0)
+            g = (_box(0, 0, 0, 40, w, t) if ux else _box(0, 0, 0, w, 40, t))
+            key = "Added ingate pattern (mould fix)"
+            c = made.get(key) or Comp(key, g, [], material=pm, color="std", size=((40, w, t) if ux else (w, 40, t)), drawing="solid",
+                                      notes=[f"Fix mould design (tool design Rev{rev:02d}): a second ingate at the casting edge nearest the "
+                                             "cold shut / misrun, joined to the runner bar by the pattern maker"])
+            made[key] = c
+            for cx, cy in cells:
+                c.locs.append((cx + ex + (0 if ux > 0 else -40) if ux else cx + ex - w / 2,
+                               cy + ey - w / 2 if ux else cy + ey + (0 if uy > 0 else -40), pl))
+                gates.append({"cell": (cx, cy), "x": ex, "y": ey, "z": pl, "kind": "added ingate (mould fix)"})
+            at_model = [round(v, 2) for v in mould_design.to_model((ex, ey, pl), ops)]
+            drawn = True
+        if drawn:
+            sim.append({"kind": kind, "at_mm": at_model, "id": it.get("id"), "defect": it.get("defect")}
+                       | {k: it[k] for k in ("d_mm",) if it.get(k) is not None})
+        else:
+            unplaced.append(it.get("id"))
+            notes.append(f"Fix mould design: {NAMES[kind].lower()} at ({', '.join(f'{v:g}' for v in it['at_mm'])}) could not be "
+                         "placed (no casting face under / over that point): for the pattern maker.")
+    comps += list(made.values())
+    order = [x for x in comps if x.kind == "made"] + [x for x in comps if x.kind == "std"] + [x for x in comps if x.kind == "ref"]
+    for i, x in enumerate(order, start=1):
+        x.no = f"{i:02d}" if x.kind != "ref" else "REF"
+    by = {}
+    for it in items:
+        by[it["kind"]] = by.get(it["kind"], 0) + 1
+    notes.append(f"Fix mould design (tool design Rev{rev:02d}, R6): " + ", ".join(f"{n} × {NAMES[k].lower()}" for k, n in by.items())
+                 + " per casting, from Simulation 2.")
     return des | {"components": order, "notes": notes, "gates": gates, "design_rev": rev, "mould_fixes": sim,
                   "mould_fix_unplaced": unplaced}
 
@@ -406,7 +602,7 @@ def _summary(part_id: int, part_type: str, rev: str) -> tuple[dict, dict] | None
 
     from . import process_basis
     from . import projects_db as db
-    run = process_basis._sim2_run(part_id, part_type, rev)
+    run = process_basis._sim2_run(part_id, part_type, rev, check=True)
     with db.engine().connect() as conn:
         if run:
             row = conn.execute(select(db.sim_runs.c.id, db.sim_runs.c.rev, db.sim_runs.c.summary).where(
@@ -430,7 +626,21 @@ def _not_mould(part_type: str, summ: dict) -> list[dict]:
         elif c.startswith("Walls too thin to fill") and part_type == "eps":
             out.append({"what": "Walls too thin for the beads", "why": "No mould fix (owner's decision): the part designer makes the "
                         "wall thicker, or a smaller bead grade, or Go with risk. " + c[:200]})
+        elif c.startswith("Sharp corners on") and part_type == "blow":     # R6 decision 3: a part change
+            out.append({"what": "Sharp corners", "why": "Round the base and shoulder in the part 3D ('Fix part 3D'). " + c[:200],
+                        "part_fix": True})
+        elif c.startswith("Insert check not made"):
+            out.append({"what": "Insert place not known", "why": c[:240]})
     return out
+
+
+def _flow_rule(summ: dict, name: str, wall: float = 2.0) -> float:
+    """A Flow rules value of the run (its steps), else the built-in default of the simulation."""
+    from . import flow_sim
+    for st in summ.get("steps") or []:
+        if isinstance(st, dict) and st.get("name") == name and st.get("value") is not None:
+            return float(st["value"])
+    return float(flow_sim.FIX_DEFAULTS[name](wall))
 
 
 def propose(part_id: int) -> dict:
@@ -442,7 +652,7 @@ def propose(part_id: int) -> dict:
     from . import output_pack
     pt = output_pack.part_type(part_id)
     if pt not in TYPES:
-        raise FixError("Fix mould design is for plastic, die-casting and EPS moulds (Simulation 2).")
+        raise FixError("Fix mould design is for plastic, die-casting, EPS, foundry and blow moulds (Simulation 2).")
     rev = d["revisions"][0]["rev"] if d.get("revisions") else ""
     got = _summary(part_id, pt, rev)
     if not got:
@@ -454,13 +664,29 @@ def propose(part_id: int) -> dict:
     items, left = [], []
     env = {st["name"]: st.get("value") for st in summ.get("steps") or [] if isinstance(st, dict) and st.get("name")}
     reach = {k: float(env.get(f"fix_{k}_reach_mm") or 0) for k in ("vent", "overflow", "cooler", "squeeze")}
+    wall = float(summ.get("wall_mm") or 2.0)
+    if pt == "foundry":                                   # R6: the reach of each new kind of fix
+        reach |= {"chill": _flow_rule(summ, "fix_chill_reach_mm", wall), "riser": 50.0, "gate": 15.0}
+    elif pt == "blow":
+        reach |= {"vent": _flow_rule(summ, "fix_blow_vent_reach_mm", wall), "base_cooler": _flow_rule(summ, "fix_base_cool_reach_mm", wall)}
+    elif pt == "plastic":
+        reach |= {"pin": _flow_rule(summ, "fix_insert_reach_mm", wall), "preheat": _flow_rule(summ, "fix_insert_reach_mm", wall)}
+    gd = None
+    if pt in ("foundry", "blow"):
+        try:
+            gd = register.design_gates(part_id) or {}
+        except Exception:  # noqa: BLE001 - without the design the draft still offers the defaults (riser / no base filter)
+            gd = {}
 
     def placed(kind, at):
         for f in cur["items"]:
             if f["kind"] == kind and math.dist(f["at_mm"], at) <= max(5.0, reach.get(kind, 15.0)):
                 return f
         return None
+    preform_done = False
     for key, (label, kind) in DEFECTS.get(pt, {}).items():
+        if key.startswith("insert_"):
+            continue                                      # R6: the insert moulding check is offered per insert (below)
         cls = cl.get(key) or []
         for n, c in enumerate(cls[:int(R["fix_max_per_defect"])], start=1):
             at = [float(v) for v in c["centre_mm"]]
@@ -468,15 +694,64 @@ def propose(part_id: int) -> dict:
             if kind is None:
                 continue
             k = kind
+            extra = {}
             if pt == "die_casting" and key == "porosity" and c["area_cm2"] > R["fix_squeeze_max_cm2"]:
                 k = "cooler"
-            old = placed(k, at)
+            if pt == "foundry" and key == "porosity":
+                # R6 decision 2: a riser on top for a hot spot above the parting plane, a chill below it (no riser reaches it)
+                par = (gd or {}).get("parting")
+                below = bool(par) and sum((a - b) * u for a, b, u in zip(at, par["at_mm"], par["up"])) < 0
+                if below:
+                    k = "chill"
+                else:
+                    rec = min(summ.get("risers") or [{"centre_mm": at, "riser_d_mm": 60.0}],
+                              key=lambda r: math.dist(r["centre_mm"], at))
+                    near_designed = [r for r in (gd or {}).get("risers") or [] if math.dist(r["at_mm"], at) <= 2 * float(r["d_mm"])]
+                    base = max([float(rec.get("riser_d_mm") or 0)] + [float(r["d_mm"]) for r in near_designed])
+                    rnd = R["fix_riser_round_mm"]
+                    extra["d_mm"] = math.ceil(base * R["fix_riser_margin"] / rnd) * rnd
+                    if near_designed:
+                        extra["bigger"] = f"Ø{float(near_designed[0]['d_mm']):g} → Ø{extra['d_mm']:g}"
+            if pt == "blow" and k == "preform":
+                if preform_done:
+                    continue
+                preform_done = True
+                extra["factor"] = _flow_rule(summ, "fix_preform_factor", wall)
+            if pt == "blow" and k == "base_cooler" and gd and gd.get("base_at_mm") and gd.get("neck_at_mm"):
+                if math.dist(at, gd["base_at_mm"]) > math.dist(at, gd["neck_at_mm"]):
+                    continue                              # a thick neck / shoulder comes from the preform: no base cooling
+            old = placed(k, at) if k != "preform" else next((f for f in cur["items"] if f["kind"] == "preform"), None)
             if old:
                 left.append({"defect": label, "where": where, "fix": f"{NAMES[k]} of tool design Rev{cur['rev']:02d}",
-                             "why": "Still there after the fix: the mould designer decides (bigger fix, another place) or Go with risk."})
+                             "why": ("Still there after the mould fix: a part change ('Fix part 3D') or Go with risk."
+                                     if key in PART_FIX else
+                                     "Still there after the fix: the mould designer decides (bigger fix, another place) or Go with risk."),
+                             "part_fix": key in PART_FIX})
                 continue
             items.append({"id": f"{k}-{key}-{n}", "kind": k, "defect": key, "label": label, "area_cm2": round(c["area_cm2"], 2),
-                          "at_mm": at, "where": where, "fix": NAMES[k], "why": _why(pt, k, label), "run_id": run["id"]})
+                          "at_mm": at, "where": where, "fix": NAMES[k] + (f" Ø{extra['d_mm']:g}" if extra.get("d_mm") else "")
+                          + (f" ({extra['bigger']})" if extra.get("bigger") else "")
+                          + (f" (× {extra['factor']:g})" if extra.get("factor") else ""),
+                          "why": _why(pt, k, label), "run_id": run["id"]} | {x: v for x, v in extra.items() if x != "bigger"})
+    for row in summ.get("inserts") or [] if pt == "plastic" else []:     # R6 decision 5: per insert
+        if not row.get("checked"):
+            continue
+        at = [float(v) for v in row["at_mm"]]
+        name = f"insert {row.get('part_code') or row['no']}"
+        where = f"{name} at ({', '.join(f'{v:g}' for v in at)})"
+        for key, flag in (("insert_weld", row.get("weak_weld_faces")), ("insert_flow", row.get("frozen_cm2")), ("insert_shift", row.get("moves"))):
+            if not flag:
+                continue
+            label, k = DEFECTS["plastic"][key]
+            old = placed(k, at)
+            if old and key == "insert_weld" and not placed("preheat", at):
+                k, old = "preheat", None                  # the added gate did not move the weld line: pre-heat that insert
+                left.append({"defect": label, "where": where, "fix": f"{NAMES[k]} of tool design Rev{cur['rev']:02d}",
+                             "why": "Still there after the fix: the mould designer decides or Go with risk.", "part_fix": False})
+                continue
+            items.append({"id": f"{k}-{key}-{row['no']}", "kind": k, "defect": key, "label": label, "area_cm2": float(row.get("frozen_cm2") or 0),
+                          "at_mm": at, "where": where, "fix": NAMES[k], "why": _why(pt, k, label), "run_id": run["id"],
+                          "insert": row.get("part_code")})
     chk = _fea_state(part_id, design_rev(d.get("tool_inputs")), run["id"])
     if chk and chk.get("status") == "done" and not chk["result"].get("ok"):          # decision 8: a jet cooler instead
         bad = set(chk["ids"])
@@ -614,7 +889,18 @@ def _why(pt: str, kind: str, label: str) -> str:
         "cooler": f"{label}: this thick area cools last - a {'jet cooler' if pt == 'die_casting' else 'bubbler'} under it cools the "
                   "steel there harder.",
         "squeeze": f"{label}: the hot spot solidifies after its feed path - a squeeze pin pushes metal into it after the fill.",
-        "gate": f"{label}: the melt does not reach this area in time - a gate at the nearest part edge fills it.",
+        "gate": (f"{label}: the metal fronts meet cold here - a second ingate at the nearest casting edge brings hot metal to it."
+                 if pt == "foundry" else
+                 f"{label}: the fronts meet round the insert - a gate at the part edge nearest the insert moves the meeting line."
+                 if label.startswith("Weak weld line at an insert") else
+                 f"{label}: the melt does not reach this area in time - a gate at the nearest part edge fills it."),
+        # round R6
+        "riser": f"{label}: the hot spot sets after its feed path - a riser on the casting top over it feeds it (modulus method).",
+        "chill": f"{label}: below the parting plane no riser reaches this hot spot - a chill against the casting face sets it faster.",
+        "preform": f"{label}: the preform is stretched too far here - a larger preform (diameter and length) stretches less.",
+        "base_cooler": f"{label}: the thick base cools last and sets the cycle - a cooling channel in the base insert cools it faster.",
+        "pin": f"{label}: the melt pressure on one side pushes the insert off its seat - holding pins / a magnet hold it.",
+        "preheat": f"{label}: the cold insert freezes the melt round it - a pre-heated insert keeps the front hot.",
     }[kind]
 
 
@@ -623,7 +909,7 @@ def with_items(tool_inputs: dict | None, new: list[dict], by: str = "", note: st
     ti = dict(tool_inputs or {})
     cur = current(ti)
     rev = design_rev(ti) + 1
-    keep = [{k: i[k] for k in ("id", "kind", "defect", "label", "area_cm2", "at_mm", "run_id") if k in i} | {"rev": rev} for i in new]
+    keep = [{k: i[k] for k in KEEP + ("at_mm",) if k in i} | {"rev": rev} for i in new]
     hist = cur["history"] + [{"rev": rev, "by": by, "note": note.strip(), "fixes": [
         {k: i.get(k) for k in ("id", "kind", "label", "where", "area_cm2", "run_id")} for i in new]}]
     ti["mould_fix"] = {"rev": rev, "items": cur["items"] + keep, "history": hist[-50:]}

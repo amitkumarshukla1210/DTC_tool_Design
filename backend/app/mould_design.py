@@ -742,6 +742,9 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     shrink = rules("shrinkage_pct") / 100
     s = _orient(shape, axis).scale(1 + shrink)
     bb = s.BoundingBox()
+    # stage 80 R6: how the model was moved (to_model / to_design), so Simulation 2 pours through the designed ingate and
+    # feeds through the designed riser, and Fix mould design places its fixes, in the coordinates of the part model
+    ops = [("orient", axis), ("scale", 1 + shrink), ("move", (-bb.center.x, -bb.center.y, -bb.zmin))]
     s = s.translate(cq.Vector(-bb.center.x, -bb.center.y, -bb.zmin))
     bb = s.BoundingBox()
     H = bb.zlen
@@ -864,6 +867,11 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     # stage 78b: the poured metal of the feed system (sprue, runner, ingate, riser) for the shot 3D: the patterns stand on the
     # match plate (tp / 2 above the parting plane), the metal meets the casting at the parting plane
     feed = [("Sprue, runner, ingate and riser", g.translate(cq.Vector(0, 0, -tp / 2))) for g in gating]
-    return {"feed": feed, "systems": systems, "name": f"Pattern equipment · {len(cells)} pattern{'s' if len(cells) > 1 else ''}", "key": "pattern", "components": order,
+    # stage 80 R6: where the metal enters each casting (the ingate mouth at the casting edge on the parting plane) and the
+    # riser on its top, in cavity coordinates - Simulation 2 (gate_from 'design') and Fix mould design use them
+    gates = [{"cell": (cx, cy), "x": round(-bb.xlen / 2, 2), "y": 0.0, "z": round(pl, 2), "kind": "ingate"} for cx, cy in cells]
+    risers = [{"cell": (cx, cy), "x": 0.0, "y": 0.0, "z": round(bb.zmax, 2), "d_mm": round(rd, 1), "h_mm": round(max(rd * 1.5, 40), 1),
+               "kind": "riser"} for cx, cy in cells]
+    return {"feed": feed, "systems": systems, "ops": ops, "gates": gates, "risers": risers, "pl": pl, "name": f"Pattern equipment · {len(cells)} pattern{'s' if len(cells) > 1 else ''}", "key": "pattern", "components": order,
             "notes": notes, "shut_height": round(hc + hd + tp, 1), "die_set": f"{b.get('series', '')} {b.get('size_code', '')} {L:.0f} × {W:.0f}",
             "rules_are_examples": rules.is_example, "part_type": "foundry"}

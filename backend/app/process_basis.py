@@ -26,7 +26,10 @@ from sqlalchemy import select
 from . import projects_db as db
 
 SIM2_TYPES = ("plastic", "die_casting", "eps")         # flow simulation with the mould design's gates, cycle and clamp force
-DESIGN_GATE_TYPES = SIM2_TYPES
+# stage 80 R6: foundry and blow moulds get a Simulation 2 too (the check on their design: ingate + riser, blow mould with its
+# fixes); their process numbers stay from Simulation 1 (their flow simulation gives no production cycle / clamp force)
+CHECK_TYPES = SIM2_TYPES + ("foundry", "blow")
+DESIGN_GATE_TYPES = CHECK_TYPES
 CYCLE_ADD = {"plastic": ("insert_load_s",), "die_casting": ("ladle_s",), "eps": ("steam_s",)}   # Simulation 1 steps Sim 2 lacks
 PROVISIONAL = "Provisional - run Simulation 2 (flow simulation with the mould design's gates) on the latest tool design"
 
@@ -52,9 +55,10 @@ def design_sig(part_id: int, part_type: str) -> str:
     return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:16]
 
 
-def _sim2_run(part_id: int, part_type: str, rev: str) -> dict | None:
-    """The latest flow simulation run that counts as Simulation 2 for the current part and tool design, else None."""
-    if part_type not in SIM2_TYPES:
+def _sim2_run(part_id: int, part_type: str, rev: str, check: bool = False) -> dict | None:
+    """The latest flow simulation run that counts as Simulation 2 for the current part and tool design, else None.
+    check: as the Simulation 2 check (foundry and blow moulds too; no cycle / clamp force needed)."""
+    if part_type not in (CHECK_TYPES if check else SIM2_TYPES):
         return None
     with db.engine().connect() as conn:
         rows = conn.execute(select(db.sim_runs.c.id, db.sim_runs.c.rev, db.sim_runs.c.summary, db.sim_runs.c.created_at)
@@ -74,7 +78,7 @@ def _sim2_run(part_id: int, part_type: str, rev: str) -> dict | None:
             if not sig or st.get("design_sig") != sig:
                 continue
         res = s.get("results") or {}
-        if not res.get("cycle_s") or not res.get("clamp_t"):
+        if not check and (not res.get("cycle_s") or not res.get("clamp_t")):
             continue
         return {"id": r["id"], "results": res, "machine": s.get("machine") or {},
                 "at": r["created_at"].isoformat() if r["created_at"] else None}

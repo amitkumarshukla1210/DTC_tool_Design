@@ -1263,6 +1263,7 @@ ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "pfRefresh") return partFixLoad(partFixTicked());
   if (e.target.id === "pfApprove") return partFixApprove();
   if (e.target.id === "mfOpen") return mouldFixLoad(null);
+  if (e.target.closest?.("[data-pf-open]")) return partFixFromMould();
   if (e.target.id === "mfRefresh") return mouldFixLoad(mouldFixTicked());
   if (e.target.id === "mfApprove") return mouldFixApprove();
   if (e.target.id === "mfFea") return mouldFixFea();
@@ -2087,13 +2088,23 @@ async function mouldFixLoad(ids) {
       <p class="note">Your name and the date are kept with the approval for ever.</p>` : ""}
     <p class="status" id="mfStatus"></p>
     ${r.left.length ? `<h4>Still there after an earlier fix (${r.left.length})</h4><ul>${r.left.map((x) =>
-      `<li><b>${esc(x.defect)}</b> ${esc(x.where)} · ${esc(x.fix)} · ${esc(x.why)}</li>`).join("")}</ul>` : ""}
+      `<li><b>${esc(x.defect)}</b> ${esc(x.where)} · ${esc(x.fix)} · ${esc(x.why)}${x.part_fix ? partFixButton() : ""}</li>`).join("")}</ul>` : ""}
     ${r.not_mould.length ? `<h4>Not fixed by the mould (${r.not_mould.length})</h4><ul>${r.not_mould.map((x) =>
-      `<li><b>${esc(x.what)}</b>: ${esc(x.why)}</li>`).join("")}</ul>` : ""}
+      `<li><b>${esc(x.what)}</b>: ${esc(x.why)}${x.part_fix ? partFixButton() : ""}</li>`).join("")}</ul>` : ""}
+    <div id="mfPartFix"></div>
     ${hist.length ? `<details><summary>Approved mould fixes (${hist.length})</summary><ul>${hist.map((h) =>
       `<li>${esc(h.at)} · ${esc(h.by)} · Rev${String(h.from_design_rev).padStart(2, "0")} → <b>Rev${String(h.design_rev).padStart(2, "0")}</b> ·
         ${h.fixes.map((x) => esc(x.fix) + " (" + esc(x.label) + ")").join(", ")}</li>`).join("")}</ul></details>` : ""}
     </form>`;
+}
+// R6 decision 4 (owner 20 Dec 2026): a sink mark / porosity left after a mould fix (and the sharp corners of a bottle) only
+// shows the 'Fix part 3D' button - the part change is drafted in its own panel (R4) when you click it
+function partFixButton() {
+  return ' <button type="button" class="btn btn-primary small" data-pf-open="1">Fix part 3D</button>';
+}
+function partFixFromMould() {
+  if (!$("fixBox")) $("mfPartFix").innerHTML = '<div id="fixBox"></div>';
+  return partFixLoad(null);
 }
 // decision 8 (R5): a ticked squeeze pin needs the FEA of the core insert with its bores; a failing one comes back as a jet cooler
 async function mouldFixFea() {
