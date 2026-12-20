@@ -10,6 +10,8 @@ open until it is cleared.
                                side action whose shape is cut from the part (side core of a hole), not left to the designer;
                                each half comes off the part along the opening (release check: no face locks the cavity or
                                the core, stage 78e)
+    forging dies               the finisher impression: no undercut locks a die half, walls have draft, the flash is thick
+                               enough and fits the gutter, the parting plane is at the largest section (R6 part 2)
     sheet-metal dies           every hole of the 3D model has a punch in some die (flat piercing or cam piercing); no hole
                                is so close to a bend that piercing it flat cracks or distorts it (crack check, red)
 Only facts are compared here; every limit comes from master data (sizing / design / crack rules).
@@ -125,6 +127,10 @@ def apply(part_id: int, rev: dict, designs: list) -> list:
                 _mould(part_id, rev, des)
         elif pt == "sheet_metal":
             _sheet(part_id, designs)
+        elif pt == "forging":                 # R6 part 2: forging die self-check (undercut, draft, flash, parting plane)
+            for _, des in designs:
+                for text in (des.get("self_check") or {}).get("issues") or []:
+                    _say(des, text)
     except Exception as exc:  # noqa: BLE001 - a self-check must never stop a design; say so instead
         _say(designs[-1][1], f"the design self-check could not run ({exc}); check the design by hand.")
     for _, des in designs:

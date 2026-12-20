@@ -113,6 +113,16 @@ RULES = [  # Design rules, part type forging: parameter, value, text, unit, desc
     ("lap_ratio", 1.6, "", "× section", "Fill check: preform section above this × forging section folds over (lap risk)"),
     ("billet_ld_ratio", 1.8, "", "L/D", "Sequence: billet length ÷ diameter"),
     ("bust_d_ratio", 0.85, "", "× D", "Sequence: bust (upset) diameter ÷ the circle of the forging's plan area"),
+    # die self-check (R6 part 2)
+    ("forge_undercut_min_mm2", 2, "", "mm²", "Self-check: faces that lock a die half (undercut) larger than this in total are a note"),
+    ("forge_draft_min_deg", 3, "", "°", "Self-check: side walls of the impression need at least this draft (outside walls 3-5°, "
+                                         "inside walls 5-7° are usual)"),
+    ("forge_draft_area_pct", 2, "", "%", "Self-check: walls under the minimum draft are a note when more than this share of the "
+                                          "impression surface"),
+    ("forge_flash_t_min_mm", 0.8, "", "mm", "Self-check: flash thinner than this chills at once and needs too much force"),
+    ("forge_gutter_fill_max_pct", 80, "", "%", "Self-check: the flash may fill at most this share of the gutter (both halves)"),
+    ("forge_parting_section_pct", 95, "", "%", "Self-check: the section at the parting plane must be at least this share of the "
+                                               "largest section of the forging"),
 ]
 FEA_PARTS = "Finisher top die, Finisher bottom die"
 FEA_VALUES = {  # forging dies differ from moulds: hot-work die steel at 38-44 HRC, forging tolerances of tenths of a mm
@@ -384,6 +394,7 @@ def designs(d: dict, rev: dict, shape, tr: dict) -> list[tuple[int, dict]]:
                     holes, web, fin_notes)
     fin["notes"].append(f"Sunk in 3D: {fin['sunk_cm3']:,.0f} cm³ incl. hot shrinkage (die cost: impression_cm3 "
                         f"{cx.v('impression_cm3'):,.0f} cm³ for all {int(round(cx.v('impressions')))} impression(s)).")
+    fin["self_check"] = self_check(cx, impression, outline, flash, flash_t, abs(k - 1) > 1e-3)
     out.append((n, fin))
     if cx.v("needs_blocker") >= 1:
         sp = R("blocker_spread_pct") / 100
@@ -409,6 +420,92 @@ def designs(d: dict, rev: dict, shape, tr: dict) -> list[tuple[int, dict]]:
         n += 1
         out.append((n, _trim_design(cx, outline, holes, impression)))
     return out
+
+
+def _at(box) -> str:
+    return "x {:.0f} to {:.0f}, y {:.0f} to {:.0f}, z {:.0f} to {:.0f} mm".format(box[0], box[3], box[1], box[4], box[2], box[5])
+
+
+def self_check(cx: _Ctx, impression, outline: list, flash: bool, flash_t: float, machined: bool) -> dict:
+    """Die self-check (R6 part 2) of the finisher impression (parting plane at z = 0, the top die lifts along +Z):
+        undercut   a face above the parting plane facing down (or below it facing up) has die steel under (over) it that
+                   cannot come off the forging: the die half is locked
+        draft      side walls with less than forge_draft_min_deg draft stick in the die
+        flash      the flash is thick enough and the gutter holds it
+        parting    the parting plane is at the largest section (else the die halves lock on the part)
+    Facts only; every limit is a Design rule (part type forging). Each problem is one text, said as a
+    'Designer review needed' note by the design self-check, which blocks the release until a designer clears it."""
+    from shapely.geometry import Polygon
+    R = cx.rules
+    issues, facts = [], {}
+    lock = {"top": [0.0, None], "bottom": [0.0, None]}
+    total = low = walls = 0.0
+    sin_d = math.sin(math.radians(R("forge_draft_min_deg")))
+    for f in impression.Faces():
+        vs, tris = f.tessellate(0.2, 0.3)
+        for a, b, c in tris:
+            p0, p1, p2 = vs[a], vs[b], vs[c]
+            nrm = (p1 - p0).cross(p2 - p0)
+            area = nrm.Length / 2
+            if area < 1e-6:
+                continue
+            cen = (p0 + p1 + p2) * (1 / 3)
+            nrm = f.normalAt(cen)                         # the surface's own outward normal (long thin triangles tilt)
+            total += area
+            if abs(cen.z) < 0.05 and abs(nrm.z) > 0.9:
+                continue                                  # on the parting plane
+            if abs(nrm.z) < 0.7:
+                walls += area
+                if abs(nrm.z) < sin_d:
+                    low += area
+            half = "top" if cen.z > 0.05 and nrm.z < -0.02 else "bottom" if cen.z < -0.05 and nrm.z > 0.02 else None
+            if half:
+                lk = lock[half]
+                lk[0] += area
+                bx = [min(p.x for p in (p0, p1, p2)), min(p.y for p in (p0, p1, p2)), min(p.z for p in (p0, p1, p2)),
+                      max(p.x for p in (p0, p1, p2)), max(p.y for p in (p0, p1, p2)), max(p.z for p in (p0, p1, p2))]
+                lk[1] = bx if lk[1] is None else [min(lk[1][i], bx[i]) for i in range(3)] + [max(lk[1][i], bx[i]) for i in range(3, 6)]
+    for half, (area, box) in lock.items():
+        facts[f"undercut_{half}_mm2"] = round(area, 1)
+        if area > R("forge_undercut_min_mm2"):
+            issues.append(f"Forging die: undercut, {area:,.0f} mm² of the forging lock the {half} die (it cannot lift off the part) at "
+                          f"{_at(box)} from the impression centre: change the part or the parting line, or forge it in a split die.")
+    facts |= {"surface_mm2": round(total, 1), "wall_mm2": round(walls, 1), "low_draft_mm2": round(low, 1)}
+    pct = 100 * low / total if total else 0.0
+    if pct > R("forge_draft_area_pct"):
+        why = " (the 3D model is the machined part: its walls are straight)" if machined else ""
+        issues.append(f"Forging die: draft, {low:,.0f} mm² of side walls ({pct:.0f} % of the impression) have less than "
+                      f"{R('forge_draft_min_deg'):g}° draft{why}: add draft to the impression walls (Design rules forge_draft_min_deg).")
+    if flash:
+        fg = (cx.nodes.get("rm:calc:flash_g") or {}).get("value")
+        rho = (cx.nodes.get("rm:density") or {}).get("value")
+        gut = cx.v("gutter_cm3")
+        facts["flash_t_mm"] = round(flash_t, 2)
+        if flash_t < R("forge_flash_t_min_mm"):
+            issues.append(f"Forging die: flash {flash_t:.2f} mm thick is under {R('forge_flash_t_min_mm'):g} mm: it chills at once and "
+                          "needs too much force; check flash_t_factor or the press.")
+        if fg and rho:
+            fcm3 = float(fg) / float(rho)
+            out = max(fcm3 - cx.v("land_cm3"), 0.0)       # the flash beyond the land runs into the gutter
+            facts |= {"flash_cm3": round(fcm3, 2), "flash_in_gutter_cm3": round(out, 2), "gutter_cm3": round(gut, 2)}
+            if out > gut * R("forge_gutter_fill_max_pct") / 100:
+                issues.append(f"Forging die: the flash beyond the land ({out:,.1f} cm³) fills more than "
+                              f"{R('forge_gutter_fill_max_pct'):g} % of the gutter ({gut:,.1f} cm³): the dies will not close; make the "
+                              "gutter larger (gutter_w_ratio, gutter_d_ratio) or check flash_overfill_pct.")
+    bb = impression.BoundingBox()
+    best, best_z = 0.0, 0.0
+    for i in range(24):
+        z = bb.zmin + bb.zlen * (i + 0.5) / 24
+        o = _outline_at(impression, z)
+        a = Polygon(o).area if o else 0.0
+        if a > best:
+            best, best_z = a, z
+    at_pl = Polygon(outline).area if outline else 0.0
+    facts |= {"parting_section_mm2": round(at_pl, 1), "largest_section_mm2": round(best, 1)}
+    if best > 0 and at_pl < best * R("forge_parting_section_pct") / 100:
+        issues.append(f"Forging die: the parting plane cuts a section of {at_pl:,.0f} mm², but the largest section is {best:,.0f} mm² "
+                      f"at {best_z:+.0f} mm: move the parting plane to the largest section.")
+    return {"issues": issues, "facts": facts}
 
 
 def _trim_design(cx: _Ctx, outline: list, holes: list, impression) -> dict:
