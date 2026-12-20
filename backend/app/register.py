@@ -2404,7 +2404,9 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
         sources[k] = you if k in typed else {"type": "register", "note": "Default (none); set it under Tool features"}
     for k, n in (("slides_per_cavity", "slides"), ("lifters_per_cavity", "lifters")):
         if k not in typed and found[n]:
-            sources[k] = cad | {"note": (f"Found in the 3D model: {found[n]} {n[:-1]}(s) shaped from the part (R6)"
+            unshaped = int(found.get("open_" + n) or 0)
+            sources[k] = cad | {"note": (f"Found in the 3D model: {found[n]} {n[:-1]}(s) (R6: "
+                                         f"{found[n] - unshaped} shaped from the part, {unshaped} to be shaped by the designer)"
                                          if "concept_slides" in found else
                                          f"Found in the 3D model (mould concept): {found[n]} {n[:-1]}(s) for "
                                          f"{found['regions']} undercut region(s)") + "; type your own under Tool features"}
@@ -2805,6 +2807,7 @@ def _found_actions(rev: dict, part_type: str) -> dict:
             out = out | {"slides": f["slides"], "lifters": f["lifters"] if part_type == "plastic" else 0,
                          "concept_slides": out["slides"], "concept_lifters": out["lifters"], "stepped": f["stepped"],
                          "steps": f.get("steps", 0), "step_mm": f.get("step_mm", 0.0),
+                         "open_slides": f.get("open_slides", 0), "open_lifters": f.get("open_lifters", 0),
                          "open": f["open"], "threads": f.get("threads") or []}
         except Exception:  # noqa: BLE001 - the concept count stays
             pass

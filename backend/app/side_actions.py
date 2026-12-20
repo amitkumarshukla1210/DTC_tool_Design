@@ -173,21 +173,27 @@ def _clear(plan: _Plan, steel_plan, ztop: float, dx: float = 0.0, dy: float = 0.
     return moved.intersection(plan.below(ztop)).area < 0.5
 
 
-def _free_down(plan: _Plan, steel, pl: float) -> bool:
+def _free_down(plan, steel, pl: float, tol: float = 1.0) -> bool:
     """Stage 82d: the steel stands on the parting plane in every column, so no part material is under it anywhere - it can
-    stay with the core while the part is pushed off (+Z). Each piece of the steel is checked on its own: its plan view is
-    covered by its own section just above the parting plane."""
-    pieces = [q for q in steel.Solids() if q.Volume() > 0.5] if _vol(steel) > 0 else []
-    if not pieces:
+    stay with the core while the part is pushed off (+Z). Exact test: the steel has no face looking down above the
+    parting plane (such a face sits on the part; steel above and below a part feature in one column is caught too)."""
+    if _vol(steel) < 0.5:
         return False
-    for q in pieces:
-        b = q.BoundingBox()
-        if b.zmin > pl + 0.05:
-            return False
-        top = plan.of(q)
-        foot = plan.of(q.intersect(_box(b.xmin - 1, b.ymin - 1, pl, b.xmax + 1, b.ymax + 1, pl + 0.1)))
-        if top is None or foot is None or top.difference(foot.buffer(0.05)).area > max(1.0, 0.01 * top.area):
-            return False
+    if steel.BoundingBox().zmin > pl + 0.05:
+        return False
+    down = 0.0
+    for f in steel.Faces():
+        vs, tris = f.tessellate(0.1, 0.3)
+        for a, b, c in tris:
+            p0, p1, p2 = vs[a], vs[b], vs[c]
+            area = (p1 - p0).cross(p2 - p0).Length / 2
+            if area < 1e-9:
+                continue
+            cen = (p0 + p1 + p2) * (1 / 3)
+            if cen.z > pl + 0.05 and f.normalAt(cen).z < -0.05:
+                down += area
+                if down > tol:
+                    return False
     return True
 
 
@@ -511,6 +517,25 @@ def drive(cavities: int, typed: str | None, turns: float = 0.0, part_type: str =
                     f"{travel:.0f} mm ≤ {tmax:g} mm (EXAMPLE rules)")
 
 
+def open_counts(res: dict, merge: float, part_type: str = "plastic") -> tuple[int, int]:
+    """Owner's decision (R6 part 2): a slide or lifter that could not be shaped still counts in the tool cost. Places not
+    freed, grouped like the shaped ones (within merge mm): (slides per cavity, lifters per cavity). A locked place of the
+    cavity is a slide; of the core a lifter (plastic moulds; dies have no lifters)."""
+    out = []
+    for half in ("cavity", "core"):
+        groups: list = []
+        for o in res.get("open") or []:
+            if o["half"] != half or not o.get("at"):
+                continue
+            g = next((g for g in groups if any(math.dist(o["at"][:2], q[:2]) <= merge for q in g)), None)
+            if g is None:
+                groups.append([o["at"]])
+            else:
+                g.append(o["at"])
+        out.append(len(groups))
+    return out[0], (out[1] if part_type == "plastic" else 0)
+
+
 def counts(res: dict, merge: float) -> dict:
     """Slides per cavity (side holes and shaped slides on the same side within merge mm are one slide) and lifters."""
     groups: list = []
@@ -543,7 +568,8 @@ def found(shape, part_type: str, axis: str, key=None) -> dict:
     res = analyse(sp, part_type)
     merge = float((mould_db.sizing_rules(part_type).get("undercut_merge_mm") or {}).get("value") or 120.0)
     c = counts(res, merge)
-    out = {"slides": c["slides"], "lifters": c["lifters"], "steps": len(steps),
+    os_, ol = open_counts(res, merge, part_type)
+    out = {"slides": c["slides"] + os_, "lifters": c["lifters"] + ol, "open_slides": os_, "open_lifters": ol, "steps": len(steps),
            "step_mm": max((g["height"] for g in steps), default=0.0), "stepped": len(res["stepped"]), "open": len(res["open"]),
            "threads": [{k: t[k] for k in ("pitch", "length", "turns", "r_out")} for t in res.get("threads") or []]}
     if key is not None:

@@ -425,6 +425,16 @@ def _side_slides(ctx) -> tuple:
     return made, groups
 
 
+def _open(ctx) -> tuple[int, int]:
+    """(slides, lifters) per cavity for places no shaped side action frees (they still count in the cost)."""
+    from . import mould_db, side_actions
+    acts = ctx.get("actions")
+    if not acts:
+        return 0, 0
+    merge = float((mould_db.sizing_rules(ctx["part_type"]).get("undercut_merge_mm") or {}).get("value") or 120.0)
+    return tuple(side_actions.open_counts(acts, merge, ctx["part_type"]))
+
+
 def _side_actions(ctx):
     """R6 part 2: the slides and lifters worked out from the part (side_actions.analyse) for this mould."""
     from . import mould_systems, side_actions
@@ -445,8 +455,10 @@ def _slides(ctx):
     if acts is not None and acts["slides"]:
         return _slides_from_holes(ctx, n)
     if acts is not None and not acts["slides"] and n > 0:
-        ctx["notes"].append(f"Designer review needed: the tool cost has {n} slide(s) per cavity, the 3D model needs none "
-                            "(Tool features → slides per cavity).")
+        unshaped = _open(ctx)[0]
+        if n != unshaped:
+            ctx["notes"].append(f"Designer review needed: the tool cost has {n} slide(s) per cavity, the 3D model needs "
+                                f"{unshaped or 'none'} (Tool features → slides per cavity).")
         return
     if ctx.get("side_holes"):
         return _slides_from_holes(ctx, n)
@@ -548,8 +560,9 @@ def _slides_from_holes(ctx, n: int):
     if scrape > 0:
         ctx["notes"].append(f"Split slides: the part is scraped by {scrape:.1f} mm³ per cavity where the slides part "
                             "(a thread is flattened there by the designer, within slide_scrape_max_pct).")
-    if n != per:
-        ctx["notes"].append(f"Designer review needed: the tool cost has {n} slide(s) per cavity, the 3D model needs {per} "
+    need = per + _open(ctx)[0]                  # owner's decision: a slide not shaped still counts in the cost
+    if n != need:
+        ctx["notes"].append(f"Designer review needed: the tool cost has {n} slide(s) per cavity, the 3D model needs {need} "
                             "(Tool features → slides per cavity).")
 
 
@@ -608,9 +621,10 @@ def _shaped_lifters(ctx, n: int, lifters: list):
     push (angle from the stroke and the ejector stroke)."""
     R, comps, cells = ctx["rules"], ctx["comps"], ctx["cells"]
     if not lifters:
-        if n > 0:
+        unshaped = _open(ctx)[1]
+        if n > 0 and n != unshaped:
             ctx["notes"].append(f"Designer review needed: the tool cost has {n} lifter(s) per cavity, the 3D model needs "
-                                "none (Tool features → lifters per cavity).")
+                                f"{unshaped or 'none'} (Tool features → lifters per cavity).")
         return
     if not ctx.get("ejection"):
         ctx["notes"].append("Designer review needed: lifters are needed but this mould has no ejector plates.")
@@ -646,9 +660,9 @@ def _shaped_lifters(ctx, n: int, lifters: list):
                                      f"({'+' if (dx or dy) > 0 else '-'}{'X' if dx else 'Y'}) while ejecting"]))
     ctx["notes"].append(f"Lifters: {len(lifters)} per cavity, heads shaped from the part, on inclined bars from the ejector "
                         "retainer plate.")
-    if n != len(lifters):
+    if n != len(lifters) + _open(ctx)[1]:
         ctx["notes"].append(f"Designer review needed: the tool cost has {n} lifter(s) per cavity, the 3D model needs "
-                            f"{len(lifters)} (Tool features → lifters per cavity).")
+                            f"{len(lifters) + _open(ctx)[1]} (Tool features → lifters per cavity).")
 
 
 def _unscrew(ctx):

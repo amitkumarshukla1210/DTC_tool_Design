@@ -184,6 +184,24 @@ def test_two_bumps_close_together_are_one_step_and_a_flat_tub_has_none():
     assert side_actions.step_parting(sp, "plastic") == []
 
 
+def test_steel_trapped_in_a_long_tube_is_a_review_note_and_still_in_the_cost():
+    """TEST SHAPE: a hollow square tube 90 mm long standing out of the tub wall. The steel under the tube is a step of the
+    parting line; the steel inside the tube has the tube wall under it (a hook) and only a 92 mm core pull frees it, more
+    than slide_stroke_max_mm (80). Owner's decision: it stays a review note (release blocked) and the slide still counts in
+    the tool cost - before this round the cost had no slide for it."""
+    tube = cq.Solid.makeBox(20, 90, 20, cq.Vector(-10, -W / 2 - 90, 30)).cut(cq.Solid.makeBox(14, 92, 14, cq.Vector(-7, -W / 2 - 91, 33)))
+    pid = _mould(_tub().fuse(tube), "SA9")
+    notes = _review_notes(pid)
+    assert len(notes) == 1 and "is not freed by a shaped slide or lifter (no side movement frees the steel" in notes[0], notes
+    assert "the tool cost has" not in notes[0]                                    # no count mismatch note on top
+    c = _cost(pid)
+    assert c["Slide block"] == 1 and c["Stepped parting line machining (core and cavity, per step)"] == 1
+    tt = register.tool_trace(pid)
+    node = next(n for k, n in tt["nodes"].items() if k.endswith("slides_per_cavity"))
+    assert "0 shaped from the part, 1 to be shaped by the designer" in node["source"]["note"]
+    assert _row(pid)[0]["blocks_release"]
+
+
 # ---------- piece 2 (stage 82b): unscrewing core for a thread inside the part ----------
 # Owner's decisions: all 3 drives (rack and gear, electric servo, hydraulic) with their cost; the software suggests one by
 # an EXAMPLE rule and the user can switch under Tool features, the cost following.

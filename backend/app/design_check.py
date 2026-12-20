@@ -43,8 +43,8 @@ def _mould(part_id: int, rev: dict, des: dict) -> None:
     cores = sum(1 for c in comps if c.name.startswith("Side core box"))
     per_cavity = max(1, sum(len(c.locs) for c in comps if c.name == "Cavity insert"))
     covered = (shaped // per_cavity if shaped else 0) + cores
-    if found["slides"] > covered:
-        _say(des, f"{found['slides'] - covered} undercut(s) found in the 3D model are not holes through a side wall (e.g. a "
+    if found["slides"] - int(found.get("open_slides") or 0) > covered:      # R6: unshaped places have their own notes
+        _say(des, f"{found['slides'] - int(found.get('open_slides') or 0) - covered} undercut(s) found in the 3D model are not holes through a side wall (e.g. a "
                   "snap fit, boss, rib or outside thread): no side core is cut for them - shape the slide face from the part "
                   "and check the slide stroke.")
     rel = des.get("release") or {}
@@ -53,8 +53,8 @@ def _mould(part_id: int, rev: dict, des: dict) -> None:
         # R6 part 2: slides and lifters were shaped from the part; only what none of them frees is left to the designer
         lifted = sum(1 for c in comps if c.name.startswith("Lifter ") and any("shaped from the part" in str(x)
                                                                                for x in (c.notes or [])))
-        if found["lifters"] > lifted // per_cavity:
-            _say(des, f"{found['lifters'] - lifted // per_cavity} inward undercut(s) need lifters that could not be shaped "
+        if found["lifters"] - int(found.get("open_lifters") or 0) > lifted // per_cavity:
+            _say(des, f"{found['lifters'] - int(found.get('open_lifters') or 0) - lifted // per_cavity} inward undercut(s) need lifters that could not be shaped "
                       "- shape them from the part and check the lifter angle and stroke.")
         for o in acts.get("open") or []:
             half = "cavity cannot lift off" if o["half"] == "cavity" else "core cannot draw out of"
