@@ -42,7 +42,39 @@ RULES = {pt: [
 RULES["plastic"] += [
     ("lifter_clearance_mm", 1.0, "mm", "Shaped lifter (R6): it moves this far past the undercut while ejecting"),
     ("lifter_angle_max_deg", 12.0, "°", "Shaped lifter (R6): steepest lifter angle; a deeper undercut is a review note"),
+    # stage 82b: unscrewing core for a thread inside the part (owner's decision: 3 drives, suggested by a rule, switchable)
+    ("unscrew_extra_turns", 1.0, "turns", "Unscrewing core (R6): turns past the thread length before the part is free"),
+    ("unscrew_rack_max_cavities", 4.0, "cavities", "Unscrewing core (R6): up to this many cavities the rack and gear "
+     "(driven by the mould opening) is suggested; more cavities: electric servo motor"),
+    ("unscrew_rpm", 60.0, "rpm", "Unscrewing core (R6): turning speed of a motor-driven unscrewing core"),
+    ("unscrew_rack_extra_s", 1.0, "s", "Unscrewing core (R6): slower mould opening with a rack and gear, per cycle"),
+    ("unscrew_gear_factor", 1.6, "-", "Unscrewing core (R6): gear pitch diameter = this × the threaded core diameter"),
+    ("unscrew_gear_t_mm", 20.0, "mm", "Unscrewing core (R6): gear thickness"),
+    ("unscrew_pinion_d_mm", 30.0, "mm", "Unscrewing core (R6): pinion the rack drives (on the step-up gear shaft)"),
+    ("unscrew_step_up", 3.0, "-", "Unscrewing core (R6): step-up ratio of the gear train (drive gear Ø / core gear Ø)"),
+    ("unscrew_rack_travel_max_mm", 150.0, "mm", "Unscrewing core (R6): longest rack travel; the rule suggests a servo "
+     "motor when the rack would travel more"),
 ]
+DRIVES = {"rack": "Rack and gear (driven by the mould opening)", "servo": "Electric servo motor with gears",
+          "hydraulic": "Hydraulic motor with gears"}
+_EX = "EXAMPLE placeholder - replace with your supplier / catalogue value."
+_BOM_BASE = {"unit_cost_rule": "0", "weight_rule": "0", "hours_rule": "0", "amount_rule": "0", "process_code": "", "material_code": "",
+             "operations": "", "make": "", "std_part": "", "price_each_inr": 0, "is_example": True,
+             "notes": _EX + " R6 stage 82b: unscrewing core (0 until a thread inside the part is found)."}
+BOM = {"plastic": (
+    {"element": "Unscrewing core (threaded, turned and ground)", "category": "made", "quantity_rule": "us_cores * cavities",
+     "material_code": "H13 (1.2344)", "weight_rule": "1.5", "process_code": "Grinding", "hours_rule": "6 + 2 * us_turns"},
+    {"element": "Unscrewing gear train (gear, bearings, gear plate)", "category": "bought_out",
+     "quantity_rule": "us_cores * cavities", "unit_cost_rule": "18000"},
+    {"element": "Rack and rack guide (unscrewing drive)", "category": "bought_out", "quantity_rule": "us_rack",
+     "unit_cost_rule": "45000"},
+    {"element": "Electric servo motor and drive (unscrewing)", "category": "bought_out", "quantity_rule": "us_servo",
+     "unit_cost_rule": "350000"},
+    {"element": "Hydraulic motor and valve (unscrewing)", "category": "bought_out", "quantity_rule": "us_hyd",
+     "unit_cost_rule": "220000"},
+    {"element": "Unscrewing mechanism fitting", "category": "process", "quantity_rule": "min(us_cores, 1)",
+     "process_code": "Fitting & assembly", "hours_rule": "16"},
+)}
 DIRS = ((1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0))
 TYPES = ("plastic", "die_casting")
 
@@ -57,6 +89,12 @@ def seed() -> dict:
             if (pt, name) not in have:
                 d["design_rules"].append({"part_type": pt, "parameter": name, "value": value, "text": "", "unit": unit,
                                           "description": desc, "is_example": True})
+                added += 1
+    have = {(r["part_type"], r["element"]) for r in d["bom_elements"]}
+    for pt, rows in BOM.items():
+        for row in rows:
+            if (pt, row["element"]) not in have:
+                d["bom_elements"].append({"part_type": pt} | _BOM_BASE | row)
                 added += 1
     if added:
         mould_db.write(d)
@@ -182,7 +220,7 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
 
     Returns {"slides": [{"dir", "core" (solid), "centre", "stroke", "kind": "hole" | "shaped"}], "lifters": [{"head",
     "dir", "stroke", "angle_deg", "at"}], "stepped": [{"steel", "at"}], "open": [{"half", "at", "why"}]}."""
-    out = {"slides": [], "lifters": [], "stepped": [], "open": []}
+    out = {"slides": [], "lifters": [], "stepped": [], "open": [], "threads": []}
     for h in sp.get("side_holes") or []:
         out["slides"].append({"dir": tuple(h["dir"]), "core": h["core"], "centre": tuple(h["centre"]), "stroke": None,
                               "kind": "hole"})
@@ -245,6 +283,19 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                     continue
                 out["open"].append({"half": "cavity", "at": at, "why": "no side movement frees the steel under it"})
             else:
+                ring = p.get("ring")
+                if ring and ring.get("helix"):
+                    # stage 82b: a thread inside the part - an unscrewing core turns out of it
+                    if part_type != "plastic":
+                        out["open"].append({"half": "core", "at": at, "why": "a thread inside a die-cast part: machine it, "
+                                            "or an unscrewing core by the designer"})
+                        continue
+                    out["threads"].append(_thread(p, ring, core, R))
+                    continue
+                if ring:
+                    out["open"].append({"half": "core", "at": at, "why": "a groove or rib all round the inside: it needs a "
+                                        "collapsible core"})
+                    continue
                 if part_type != "plastic":
                     out["open"].append({"half": "core", "at": at, "why": "dies have no lifters"})
                     continue
@@ -279,6 +330,46 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
     return out
 
 
+def _thread(p: dict, ring: dict, core, R: dict) -> dict:
+    """The threaded core: the core steel inside the thread's outer radius (+0.5 mm) from the parting plane up, turned out
+    by thread length / pitch + unscrew_extra_turns turns."""
+    cx, cy = ring["centre"]
+    x0, y0, z0, x1, y1, z1 = p["box"]
+    r_out = max(x1 - x0, y1 - y0) / 2 + 0.5
+    cb = core.BoundingBox()
+    cyl = cq.Solid.makeCylinder(r_out, cb.zmax - cb.zmin + 2, cq.Vector(cx, cy, cb.zmin - 1))
+    steel = core.intersect(cyl)
+    pieces = sorted(steel.Solids(), key=lambda q: -q.Volume()) if _vol(steel) > 0 else []
+    steel = pieces[0] if pieces else steel
+    length = z1 - z0
+    pitch = float(ring.get("pitch") or length)
+    turns = length / pitch + R["unscrew_extra_turns"]
+    return {"steel": steel, "centre": (cx, cy), "r_out": round(r_out, 2), "z0": z0, "z1": z1, "pitch": round(pitch, 2),
+            "length": round(length, 1), "turns": round(turns, 2), "at": p.get("at")}
+
+
+def rack_travel(turns: float, part_type: str = "plastic") -> float:
+    """Rack travel (mm) for the turns: the rack drives a pinion on the step-up gear shaft."""
+    R = rules(part_type)
+    return turns * math.pi * R["unscrew_pinion_d_mm"] / max(R["unscrew_step_up"], 1e-6)
+
+
+def drive(cavities: int, typed: str | None, turns: float = 0.0, part_type: str = "plastic") -> tuple[str, str]:
+    """(drive, why) of an unscrewing core: what you chose under Tool features, else the rule (owner's decision): a rack
+    and gear up to unscrew_rack_max_cavities when its travel fits unscrew_rack_travel_max_mm, else an electric servo motor."""
+    if typed in DRIVES:
+        return typed, "your choice under Tool features"
+    R = rules(part_type)
+    lim, tmax = R["unscrew_rack_max_cavities"], R["unscrew_rack_travel_max_mm"]
+    travel = rack_travel(turns, part_type)
+    if cavities > lim:
+        return "servo", f"{cavities} cavities > unscrew_rack_max_cavities {lim:g} (EXAMPLE rule)"
+    if travel > tmax:
+        return "servo", (f"the rack would travel {travel:.0f} mm > unscrew_rack_travel_max_mm {tmax:g} (EXAMPLE rule)")
+    return "rack", (f"{cavities} cavit{'y' if cavities == 1 else 'ies'} ≤ unscrew_rack_max_cavities {lim:g} and rack travel "
+                    f"{travel:.0f} mm ≤ {tmax:g} mm (EXAMPLE rules)")
+
+
 def counts(res: dict, merge: float) -> dict:
     """Slides per cavity (side holes and shaped slides on the same side within merge mm are one slide) and lifters."""
     groups: list = []
@@ -310,7 +401,8 @@ def found(shape, part_type: str, axis: str, key=None) -> dict:
     res = analyse(sp, part_type)
     merge = float((mould_db.sizing_rules(part_type).get("undercut_merge_mm") or {}).get("value") or 120.0)
     c = counts(res, merge)
-    out = {"slides": c["slides"], "lifters": c["lifters"], "stepped": len(res["stepped"]), "open": len(res["open"])}
+    out = {"slides": c["slides"], "lifters": c["lifters"], "stepped": len(res["stepped"]), "open": len(res["open"]),
+           "threads": [{k: t[k] for k in ("pitch", "length", "turns", "r_out")} for t in res.get("threads") or []]}
     if key is not None:
         _FOUND[key] = out
     return out

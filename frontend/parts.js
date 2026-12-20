@@ -589,6 +589,10 @@ function toolBlock(p) {
       <label>Slides per cavity <input type="number" min="0" step="1" name="slides_per_cavity" value="${typed.slides_per_cavity ?? ""}" placeholder="0" /></label>
       ${live.part_type === "plastic" ? `<label>Lifters per cavity <input type="number" min="0" step="1" name="lifters_per_cavity" value="${typed.lifters_per_cavity ?? ""}" placeholder="0" /></label>` : ""}
       <label>Small inserts per cavity <input type="number" min="0" step="1" name="inserts_per_cavity" value="${typed.inserts_per_cavity ?? ""}" placeholder="0" /></label>
+      ${live.unscrew?.cores ? `<label>Unscrewing core drive <select name="unscrew_drive">
+        <option value="">Suggested by the rule: ${esc(unscrewName(live.unscrew.drive))}</option>
+        ${["rack", "servo", "hydraulic"].map((k) => `<option value="${k}" ${typed.unscrew_drive === k ? "selected" : ""}>${esc(unscrewName(k))}</option>`).join("")}</select></label>
+        <p class="note span2">Thread inside the part: ${esc(live.unscrew.detail || "")}; ${esc(String(live.unscrew.turns))} turns. Drive: ${esc(unscrewName(live.unscrew.drive))} (${esc(live.unscrew.why || "")}).</p>` : ""}
       <label class="check"><input type="checkbox" name="warranty" ${typed.warranty === false ? "" : "checked"} /> Warranty / spares</label>
       <p class="note span2">${esc(live.stage_c?.note ?? "")}. Leave cavities empty to follow Stage C.</p>
       <div class="span2 dialog-actions"><button type="submit" class="btn btn-primary">Save and calculate</button></div>
@@ -1088,7 +1092,7 @@ ROOT.addEventListener("submit", async (e) => {
     const f = new FormData(e.target);
     const inputs = { warranty: f.has("warranty"), hot_runner: f.has("hot_runner") };
     for (const k of ["cavities", "slides_per_cavity", "lifters_per_cavity", "inserts_per_cavity", "setups"]) if (f.get(k)) inputs[k] = Number(f.get(k));
-    for (const k of ["route", "stock_shape", "model"]) if (f.get(k)) inputs[k] = f.get(k);
+    for (const k of ["route", "stock_shape", "model", "unscrew_drive"]) if (f.get(k)) inputs[k] = f.get(k);
     for (const k of ["heat_treat_on", "shot_blast_on"]) if (f.get(k)) inputs[k] = f.get(k) === "true";
     if (inputs.warranty || !e.target.elements.warranty) delete inputs.warranty; // the default; machined / forged parts have no warranty box
     if (!inputs.hot_runner) delete inputs.hot_runner;
@@ -3200,3 +3204,8 @@ document.addEventListener("click", async (e) => {
     if (part === p) { $("finFea").innerHTML = finFeaHtml(p, f); if (job.status === "failed") $("finFeaStatus").textContent = `FEA failed: ${job.error}`; }
   } catch (err) { $("finFeaStatus").textContent = err.message; }
 });
+
+
+function unscrewName(k) {   // R6 stage 82b: unscrewing core drives
+  return { rack: "Rack and gear (driven by the mould opening)", servo: "Electric servo motor with gears", hydraulic: "Hydraulic motor with gears" }[k] || k || "";
+}

@@ -95,6 +95,7 @@ def apply(ctx: dict) -> None:
         _side_actions(ctx)
         _slides(ctx)
         _lifters(ctx)
+        _unscrew(ctx)
     elif pt == "eps":
         _eps(ctx)
     elif pt == "blow":
@@ -648,6 +649,105 @@ def _shaped_lifters(ctx, n: int, lifters: list):
     if n != len(lifters):
         ctx["notes"].append(f"Designer review needed: the tool cost has {n} lifter(s) per cavity, the 3D model needs "
                             f"{len(lifters)} (Tool features → lifters per cavity).")
+
+
+def _unscrew(ctx):
+    """R6 stage 82b: an unscrewing core per thread inside the part (plastic): the threaded core steel, shaped from the
+    part, on a shaft to a gear in a pocket under the core insert; driven by a rack and gear, an electric servo motor or a
+    hydraulic motor (the drive of the tool cost: your choice under Tool features, else the rule)."""
+    acts = ctx.get("actions")
+    threads = (acts or {}).get("threads") or []
+    val, notes, comps, cells, pl, R = ctx["val"], ctx["notes"], ctx["comps"], ctx["cells"], ctx["pl"], ctx["rules"]
+    cost_cores = int(round(val("v:us_cores", 0)))
+    if not threads:
+        if cost_cores:
+            notes.append(f"Designer review needed: the tool cost has {cost_cores} unscrewing core(s) per cavity, the 3D "
+                         "model has no thread inside the part.")
+        return
+    from . import side_actions
+    SR = side_actions.rules("plastic")
+    drive = "rack" if val("v:us_rack", 0) else "servo" if val("v:us_servo", 0) else "hydraulic" if val("v:us_hyd", 0) else ""
+    if not drive:
+        drive, _ = side_actions.drive(len(cells), None, max(t["turns"] for t in threads))
+    hb = ctx["hb"]
+    gt = SR["unscrew_gear_t_mm"]
+    z_gear = pl - hb - gt - 2                              # gear in a pocket at the top of the B plate, under the core insert
+    gears = []
+    for cx, cy in cells:
+        for k, th in enumerate(threads, start=1):
+            tx, ty = th["centre"]
+            gx, gy = cx + tx, cy + ty
+            steel = th["steel"].translate(cq.Vector(cx, cy, 0))
+            sb = steel.BoundingBox()
+            r_sh = max(6.0, 0.6 * th["r_out"])
+            gd = SR["unscrew_gear_factor"] * 2 * th["r_out"]
+            shaft = cq.Solid.makeCylinder(r_sh, sb.zmin - z_gear + 1, cq.Vector(gx, gy, z_gear))
+            gear = cq.Solid.makeCylinder(gd / 2, gt, cq.Vector(gx, gy, z_gear))
+            body = steel.fuse(shaft).clean()
+            cut(comps, ("Core insert",), steel, "Unscrewing core pocket")
+            cut(comps, ("Core insert", "B plate"), cq.Solid.makeCylinder(r_sh + 0.5, sb.zmin - z_gear + 2,
+                                                                         cq.Vector(gx, gy, z_gear - 1)), "Unscrewing core bore")
+            cut(comps, ("B plate", "Core insert"), cq.Solid.makeCylinder(gd / 2 + 3, gt + 4, cq.Vector(gx, gy, z_gear - 2)),
+                "Gear pocket")
+            b = body.BoundingBox()
+            comps.append(Comp(f"Unscrewing core {len(gears) + 1}", body.translate(cq.Vector(-b.xmin, -b.ymin, -b.zmin)),
+                              [(b.xmin, b.ymin, b.zmin)], material="H13 (1.2344)", color="hard", size=(b.xlen, b.ylen, b.zlen),
+                              drawing="solid",
+                              notes=[f"Threaded core shaped from the part (R6): pitch {th['pitch']:g} mm, thread length "
+                                     f"{th['length']:g} mm, turns out {th['turns']:g} turns",
+                                     "The part must be held against turning (ribs or knurl on the cavity side): check"]))
+            comps.append(Comp(f"Unscrewing gear {len(gears) + 1} Ø{gd:.0f}", gear.translate(cq.Vector(-gx + gd / 2, -gy + gd / 2, -z_gear)),
+                              [(gx - gd / 2, gy - gd / 2, z_gear)], kind="std", std=f"Spur gear Ø{gd:.0f} × {gt:g}, bearings",
+                              size=(gd, gd, gt), color="std", drawing="none"))
+            gears.append((gx, gy, gd, th))
+    turns = max(g[3]["turns"] for g in gears)
+    if drive == "rack":
+        # the rack drives a pinion on the shaft of a step-up drive gear, which turns the core gear
+        dp, up = SR["unscrew_pinion_d_mm"], SR["unscrew_step_up"]
+        travel = side_actions.rack_travel(turns)
+        racks: dict = {}
+        for k, (gx, gy, gd, th) in enumerate(gears, start=1):
+            dD = gd * up
+            sx, sy = gx, gy + (gd + dD) / 2
+            drive_gear = cq.Solid.makeCylinder(dD / 2, gt, cq.Vector(sx, sy, z_gear))
+            pinion = cq.Solid.makeCylinder(dp / 2, gt, cq.Vector(sx, sy, z_gear - gt - 2))
+            cut(comps, ("B plate",), cq.Solid.makeCylinder(dD / 2 + 3, 2 * gt + 6, cq.Vector(sx, sy, z_gear - gt - 4)),
+                "Step-up gear pocket")
+            dg = drive_gear.fuse(pinion).clean()
+            b = dg.BoundingBox()
+            comps.append(Comp(f"Step-up gear {k} Ø{dD:.0f} / pinion Ø{dp:g}", dg.translate(cq.Vector(-b.xmin, -b.ymin, -b.zmin)),
+                              [(b.xmin, b.ymin, b.zmin)], kind="std", std=f"Step-up gear Ø{dD:.0f} with pinion Ø{dp:g}, "
+                              f"ratio {up:g}, on bearings", size=(b.xlen, b.ylen, b.zlen), color="std", drawing="none"))
+            racks.setdefault(round(sy + dp / 2, 1), []).append(sx)
+        for k, (ry, xs) in enumerate(sorted(racks.items()), start=1):
+            x0, x1 = min(xs) - dp, max(xs) + dp + travel
+            z0 = z_gear - gt - 2
+            rack = _box(x0, ry, z0, x1, ry + 20, z0 + gt)
+            cut(comps, ("B plate",), _box(x0 - 2, ry - 1, z0 - 2, x1 + 2, ry + 22, z0 + gt + 2), "Rack slot")
+            rb = rack.BoundingBox()
+            comps.append(Comp(f"Unscrewing rack {k}", rack.translate(cq.Vector(-rb.xmin, -rb.ymin, -rb.zmin)),
+                              [(rb.xmin, rb.ymin, rb.zmin)], kind="std", std=f"Rack {rb.xlen:.0f} mm with guide, travel "
+                              f"{travel:.0f} mm, driven by the mould opening", size=(rb.xlen, rb.ylen, rb.zlen), color="std",
+                              drawing="none"))
+        opening = mould_systems.value(ctx["systems"], "opening_stroke", None)
+        if opening and travel > opening:
+            notes.append(f"Designer review needed: the unscrewing rack must travel {travel:.0f} mm ({turns:g} turns, pinion "
+                         f"Ø{dp:g}, step-up {up:g}) but the mould opens only {opening:.0f} mm: choose a motor drive under "
+                         "Tool features, or a longer opening.")
+    else:
+        md_, ml = (80.0, 160.0) if drive == "servo" else (100.0, 120.0)
+        mx = ctx["L"] / 2
+        motor = cq.Solid.makeCylinder(md_ / 2, ml, cq.Vector(mx, 0, z_gear + gt / 2), cq.Vector(1, 0, 0))
+        mb = motor.BoundingBox()
+        comps.append(Comp("Unscrewing motor (" + ("electric servo" if drive == "servo" else "hydraulic") + ")",
+                          motor.translate(cq.Vector(-mb.xmin, -mb.ymin, -mb.zmin)), [(mb.xmin, mb.ymin, mb.zmin)], kind="std",
+                          std=side_actions.DRIVES[drive] + ", mounted on the mould side, drive pinion to the gears",
+                          size=(mb.xlen, mb.ylen, mb.zlen), color="std", drawing="none"))
+    notes.append(f"Unscrewing: {len(threads)} threaded core(s) per cavity shaped from the part, {turns:g} turns; drive: "
+                 f"{side_actions.DRIVES[drive]}.")
+    if cost_cores != len(threads):
+        notes.append(f"Designer review needed: the tool cost has {cost_cores} unscrewing core(s) per cavity, the 3D model "
+                     f"needs {len(threads)}.")
 
 
 # ---------- EPS ----------

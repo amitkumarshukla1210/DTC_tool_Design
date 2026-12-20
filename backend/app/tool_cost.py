@@ -76,6 +76,7 @@ class ToolInput(mould.MouldInput):
     overrides: dict = Field(default_factory=dict)  # your changes of traced values for this part: {node id: {value | formula}}
     mould_support: dict = Field(default_factory=dict)  # stage 78c: support pillars under the B plate (FEA correction)
     mould_fix: dict = Field(default_factory=dict)      # stage 80: fixes of 'Fix mould design' (vents, overflows, coolers …)
+    unscrew: dict = Field(default_factory=dict)        # R6 stage 82b: {cores, turns, drive, why} of the unscrewing cores
 
 
 def default_country() -> str:
@@ -281,6 +282,19 @@ class _Run:
             note = (f"FEA correction of the tool design (Rev{int(sup.get('rev') or 0):02d}, stage 78c)" if sup.get("pillars")
                     else "No FEA correction of the B plate (stage 78c)")
             t.add_input(nid, label, float(value), unit, {"type": "register", "note": note})
+        elif name in ("us_cores", "us_turns", "us_rack", "us_servo", "us_hyd"):     # R6 stage 82b: unscrewing cores
+            us = i.unscrew or {}
+            cores = float(us.get("cores") or 0)
+            dv = us.get("drive") or ""
+            value, label, unit = {
+                "us_cores": (cores, "Unscrewing cores per cavity (threads inside the part)", "pcs"),
+                "us_turns": (float(us.get("turns") or 0) if cores else 0.0, "Turns of the unscrewing core", "turns"),
+                "us_rack": (1.0 if cores and dv == "rack" else 0.0, "Unscrewing drive: rack and gear", "-"),
+                "us_servo": (1.0 if cores and dv == "servo" else 0.0, "Unscrewing drive: electric servo motor", "-"),
+                "us_hyd": (1.0 if cores and dv == "hydraulic" else 0.0, "Unscrewing drive: hydraulic motor", "-")}[name]
+            note = (f"Thread inside the part found in the 3D model (R6): {us.get('detail', '')}; drive {dv} - {us.get('why', '')}"
+                    if cores else "No thread inside the part (R6 stage 82b)")
+            t.add_input(nid, label, value, unit, {"type": "register", "note": note})
         elif name.startswith("mf_"):                  # stage 80 / R6: fixes of Fix mould design (mould_fix.VARS)
             from . import mould_fix
             fx = i.mould_fix or {}

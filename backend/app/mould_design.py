@@ -365,10 +365,40 @@ def release_check(s, pl: float, cavity, core, cos_min: float = 0.2, offset: floa
                     # R6 part 2: the place itself (box of its faces), so the side action that frees it can be shaped
                     pts = tri[g].reshape(-1, 3)
                     out["places"].append({"half": name, "box": [float(x) for x in (*pts.min(axis=0), *pts.max(axis=0))],
-                                          "at": [round(float(v), 1) for v in c[top[0]]], "area": float(area[g].sum())})
+                                          "at": [round(float(v), 1) for v in c[top[0]]], "area": float(area[g].sum()),
+                                          "ring": _ring(pts, c[g])})
     except Exception:  # noqa: BLE001 - a check that cannot run says nothing here; the design self-check reports it
         out["error"] = True
     return out
+
+
+def _ring(pts, cent):
+    """R6 part 2: a place that goes all round an axis along the opening direction (a groove or a thread round a hole or a
+    boss): its centre, radii, height and - when its faces climb round the axis (a helix, i.e. a thread) - its pitch.
+    None for any other place."""
+    import numpy as np
+    ctr = (pts.min(axis=0) + pts.max(axis=0))[:2] / 2
+    d = cent[:, :2] - ctr
+    r = np.hypot(d[:, 0], d[:, 1])
+    if len(r) < 12 or r.mean() < 1.0 or r.std() > 0.15 * r.mean():
+        return None
+    ang = np.degrees(np.arctan2(d[:, 1], d[:, 0])) % 360
+    if len(np.unique((ang // 10).astype(int))) < 34:              # not all round
+        return None
+    z = cent[:, 2]
+    helix = float(np.ptp(z)) > 0.5
+    pitch = None
+    if helix:
+        gaps = []
+        for b in range(36):
+            lv = np.sort(z[(ang // 10).astype(int) == b])
+            if len(lv) > 1:
+                dz = np.diff(lv)
+                gaps += [float(g) for g in dz if g > 0.5]
+        pitch = float(np.median(gaps)) if gaps else float(np.ptp(z))
+    return {"centre": [float(ctr[0]), float(ctr[1])], "r_min": float(r.min()), "r_max": float(r.max()),
+            "z0": float(pts[:, 2].min()), "z1": float(pts[:, 2].max()), "helix": helix,
+            "pitch": round(pitch, 2) if pitch else None}
 
 
 def _rot(p, axis: str, deg: float):
@@ -689,6 +719,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
             "lifters": [{"dir": list(a["dir"]), "stroke": a["stroke"], "angle_deg": a["angle_deg"], "at": a["at"]}
                         for a in acts["lifters"]],
             "stepped": [{"at": a["at"]} for a in acts["stepped"]],
+            "threads": [{k: t[k] for k in ("pitch", "length", "turns", "r_out", "at")} for t in acts.get("threads") or []],
             "open": acts["open"]}
     if ejection and tsp:
         # stage 78c: the room under the support plate between the spacer blocks, for support pillars (FEA correction of

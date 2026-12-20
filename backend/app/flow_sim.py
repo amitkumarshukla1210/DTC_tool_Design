@@ -837,6 +837,9 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
         if any(f["kind"] == "preheat" for f in fx):                    # R6: loading pre-heated inserts takes a little longer
             cycle += fix_reach("fix_preheat_s")
             res["preheat_s"] = fix_reach("fix_preheat_s")
+        if float(facts.get("unscrew_s") or 0) > 0:                      # R6 stage 82b: unscrewing cores turn the part out
+            cycle += float(facts["unscrew_s"])
+            res["unscrew_s"] = float(facts["unscrew_s"])
         res |= {"injection_bar": p_machine, "cavity_bar": p_cav, "hold_bar": env["pack_pct"] / 100 * p_cav,
                 "cooling_s": float(np.quantile(t_cool, 0.95))}
     elif part_type == "die_casting":

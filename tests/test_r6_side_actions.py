@@ -147,3 +147,96 @@ def test_outer_bump_needs_a_step_in_the_parting_line_until_piece_4():
     assert "stepped parting line (a step under them)" in note and "y -69.8" in note
     assert "Slide block" not in _cost(pid)                             # no slide in the cost for a step
     assert _row(pid)[0]["status"] == "issue"
+
+
+# ---------- piece 2 (stage 82b): unscrewing core for a thread inside the part ----------
+# Owner's decisions: all 3 drives (rack and gear, electric servo, hydraulic) with their cost; the software suggests one by
+# an EXAMPLE rule and the user can switch under Tool features, the cost following.
+
+def _cap(turns=3, ring=False, R=20.0, H=25.0, T=2.5, pitch=4.0, z0=3.0):
+    """A cap open at the bottom with a thread inside (a helical rib 1.3 mm deep), or a plain rib all round (ring)."""
+    c = cq.Solid.makeCylinder(R, H).cut(cq.Solid.makeCylinder(R - T, H - T))
+    if ring:
+        return c.fuse(cq.Solid.makeCylinder(R - T + 0.01, 1.6, cq.Vector(0, 0, 8)).cut(
+            cq.Solid.makeCylinder(R - T - 1.3, 1.6, cq.Vector(0, 0, 8)))).clean()
+    helix = cq.Wire.makeHelix(pitch, pitch * turns, R - T, cq.Vector(0, 0, z0))
+    prof = cq.Workplane("XZ").center(R - T - 0.55, z0).rect(1.3, 1.6).val()
+    return c.fuse(cq.Solid.sweep(prof, [], helix, isFrenet=True)).clean()
+
+
+def test_a_thread_inside_is_found_with_its_pitch_and_turns():
+    sp, r = _analyse(_cap(), il=80, iw=80)
+    (th,) = r["threads"]
+    assert abs(th["pitch"] - 4.0 * 1.005) < 0.15 and abs(th["turns"] - (th["length"] / th["pitch"] + 1)) < 0.02
+    assert r["open"] == [] and r["lifters"] == []
+    assert th["steel"].intersect(sp["part"]).Volume() < 0.5                  # the threaded core is the part's own thread
+    _, r = _analyse(_cap(ring=True), il=80, iw=80)                           # a plain rib all round: no unscrewing
+    assert r["threads"] == [] and "collapsible core" in r["open"][0]["why"]
+    _, r = _analyse(_cap(), part_type="die_casting", il=80, iw=80)
+    assert r["threads"] == [] and "machine it" in r["open"][0]["why"]
+
+
+def test_drive_rule():
+    assert side_actions.drive(2, None, 2.5)[0] == "rack"                       # few cavities, short travel
+    assert side_actions.drive(8, None, 2.5)[0] == "servo"                      # more than unscrew_rack_max_cavities
+    d, why = side_actions.drive(1, None, 20)
+    assert d == "servo" and "unscrew_rack_travel_max_mm" in why                # the rack would travel too far
+    assert side_actions.drive(8, "hydraulic", 2.5) == ("hydraulic", "your choice under Tool features")
+    assert abs(side_actions.rack_travel(3) - 3 * 3.14159265 * 30 / 3) < 0.01
+
+
+def test_unscrewing_cap_through_the_app_and_switching_the_drive():
+    from tests.test_design_self_check import client
+    pid = _mould(_cap(turns=2), "US1")
+    cost = _cost(pid)
+    assert cost["Unscrewing core (threaded, turned and ground)"] == cost["Unscrewing gear train (gear, bearings, gear plate)"]
+    assert cost["Rack and rack guide (unscrewing drive)"] == 1 and "Electric servo motor and drive (unscrewing)" not in cost
+    (core, des), = _comps(pid, "Unscrewing core")[:1]
+    assert "Threaded core shaped from the part" in core.notes[0]
+    assert _placed(core).intersect(_ref(des)).Volume() < 1.0
+    assert _comps(pid, "Unscrewing rack") and _comps(pid, "Step-up gear")
+    assert _review_notes(pid) == []                                            # 3 turns: 94 mm rack travel ≤ the opening
+    assert register.unscrew_time(pid) == side_actions.rules("plastic")["unscrew_rack_extra_s"]
+    live = register.tool_summary(register.part_detail(pid, with_rm=False))["live"]["unscrew"]
+    assert live["drive"] == "rack" and "EXAMPLE" in live["why"]
+    # the user switches to the electric servo motor: cost, 3D and cycle follow
+    r = client.post(f"/api/parts/{pid}/tool-cost", json={"tool_inputs": {"unscrew_drive": "servo"}, "reason": "test"})
+    assert r.status_code == 200, r.text
+    cost = _cost(pid)
+    assert cost["Electric servo motor and drive (unscrewing)"] == 1 and "Rack and rack guide (unscrewing drive)" not in cost
+    assert _comps(pid, "Unscrewing motor (electric servo)") and not _comps(pid, "Unscrewing rack")
+    turns = register.tool_summary(register.part_detail(pid, with_rm=False))["live"]["unscrew"]["turns"]
+    assert register.unscrew_time(pid) == round(turns / side_actions.rules("plastic")["unscrew_rpm"] * 60, 2)
+    bad = client.post(f"/api/parts/{pid}/tool-cost", json={"tool_inputs": {"unscrew_drive": "chain"}, "reason": "test"})
+    assert bad.status_code == 400 and "rack, servo, hydraulic" in bad.text
+
+
+def test_rack_longer_than_the_mould_opening_is_a_review_note():
+    pid = _mould(_cap(turns=3), "US2")                                         # 4 turns: 128 mm of rack, the mould opens 100
+    (note,) = _review_notes(pid)
+    assert "unscrewing rack must travel 128 mm" in note and "choose a motor drive" in note
+
+
+def test_unscrewing_time_is_in_the_simulation_2_cycle(monkeypatch):
+    """Solver: the cycle grows by the unscrewing time. App: Simulation 2 is given that time (rack: unscrew_rack_extra_s)."""
+    from tests.test_r6_better_checks import _run
+    cap = _cap(turns=2)
+    r0 = _run(cap, "plastic", "PP (polypropylene)", [0, 0, 25], wall=2.5)
+    r1 = _run(cap, "plastic", "PP (polypropylene)", [0, 0, 25], wall=2.5, extra={"unscrew_s": 4.0})
+    assert r1["results"]["cycle_s"] == pytest.approx(r0["results"]["cycle_s"] + 4.0, abs=0.01) and r1["results"]["unscrew_s"] == 4.0
+    pid = _mould(cap, "US3")
+    from backend.app import flow_sim
+    seen = {}
+
+    def fake(verts, tris, pt, mat, window, facts, *a, **k):
+        seen.update(facts)
+        raise RuntimeError("stop here")
+    monkeypatch.setattr(flow_sim, "run", fake)
+    with pytest.raises(Exception):
+        register.flow_simulation_run(pid, video=False)
+    assert seen["unscrew_s"] == side_actions.rules("plastic")["unscrew_rack_extra_s"]
+
+
+def test_screen_has_the_drive_choice():
+    js = open("frontend/parts.js", encoding="utf-8").read()
+    assert 'name="unscrew_drive"' in js and '"unscrew_drive"]) if (f.get(k))' in js and "function unscrewName" in js
