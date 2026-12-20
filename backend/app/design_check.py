@@ -45,10 +45,29 @@ def _mould(part_id: int, rev: dict, des: dict) -> None:
         _say(des, f"{found['slides'] - covered} undercut(s) found in the 3D model are not holes through a side wall (e.g. a "
                   "snap fit, boss, rib or outside thread): no side core is cut for them - shape the slide face from the part "
                   "and check the slide stroke.")
+    rel = des.get("release") or {}
+    acts = rel.get("side_actions")
+    if acts is not None:
+        # R6 part 2: slides and lifters were shaped from the part; only what none of them frees is left to the designer
+        lifted = sum(1 for c in comps if c.name.startswith("Lifter ") and any("shaped from the part" in str(x)
+                                                                               for x in (c.notes or [])))
+        if found["lifters"] > lifted // per_cavity:
+            _say(des, f"{found['lifters'] - lifted // per_cavity} inward undercut(s) need lifters that could not be shaped "
+                      "- shape them from the part and check the lifter angle and stroke.")
+        for o in acts.get("open") or []:
+            half = "cavity cannot lift off" if o["half"] == "cavity" else "core cannot draw out of"
+            _say(des, f"a place where the {half} the part at {_at([o['at']])} is not freed by a shaped slide or lifter "
+                      f"({o['why']}): shape the side action by hand.")
+        if acts.get("stepped"):
+            _say(des, f"{len(acts['stepped'])} place(s) where the cavity cannot lift off the part with a flat parting line "
+                      f"(a bump or ledge on the outside wall), at {_at([a['at'] for a in acts['stepped']])}: it needs a "
+                      "stepped parting line (a step under them).")
+        if separated and rel.get("error"):
+            _say(des, "the release check (can each half come off the part) could not run: check the draft by hand.")
+        return
     if found["lifters"]:
         _say(des, f"{found['lifters']} inward undercut(s) need lifters: the lifter heads are not shaped - shape them from "
                   "the part and check the lifter angle and stroke.")
-    rel = des.get("release") or {}
     if separated and rel.get("error"):
         _say(des, "the release check (can each half come off the part) could not run: check the draft by hand.")
     where = rel.get("where") or []

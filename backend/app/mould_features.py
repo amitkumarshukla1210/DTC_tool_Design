@@ -92,6 +92,7 @@ def apply(ctx: dict) -> None:
         _cooling(ctx)
     if pt in ("plastic", "die_casting"):
         _gating(ctx)
+        _side_actions(ctx)
         _slides(ctx)
         _lifters(ctx)
     elif pt == "eps":
@@ -384,18 +385,21 @@ def _side_slides(ctx) -> tuple:
         merge = float((mould_db.sizing_rules(ctx["part_type"]).get("undercut_merge_mm") or {}).get("value") or merge)
     except Exception:  # noqa: BLE001
         pass
-    groups: list = []
-    for h in ctx["side_holes"]:
-        g = next((g for g in groups if g["dir"] == h["dir"] and any(math.dist(h["centre"], q["centre"]) <= merge for q in g["holes"])), None)
-        if g is None:
-            groups.append({"dir": h["dir"], "holes": [h]})
-        else:
-            g["holes"].append(h)
+    from . import side_actions
+    acts = ctx.get("actions")
+    if acts is not None:
+        items = acts["slides"]
+    else:
+        items = [{"dir": tuple(h["dir"]), "core": h["core"], "centre": tuple(h["centre"]), "kind": "hole", "stroke": None}
+                 for h in ctx["side_holes"]]
+    groups = [{"dir": g["dir"], "holes": [a for a in g["items"] if a["kind"] == "hole"],
+               "shaped": [a for a in g["items"] if a["kind"] != "hole"], "items": g["items"]}
+              for g in side_actions.counts({"slides": items, "lifters": []}, merge)["groups"]]
     made = []
     for cx, cy in cells:
         for g in groups:
             ux, uy = g["dir"]
-            cores = [h["core"].translate(cq.Vector(cx, cy, 0)) for h in g["holes"]]
+            cores = [h["core"].translate(cq.Vector(cx, cy, 0)) for h in g["items"]]
             core = cores[0].fuse(*cores[1:]).clean() if len(cores) > 1 else cores[0]
             b = core.BoundingBox()
             z1 = b.zmax + 10
@@ -412,13 +416,37 @@ def _side_slides(ctx) -> tuple:
             slide = body.cut(shell).fuse(core).clean()
             pocket = body.fuse(core).clean()
             cut(comps, ("Cavity insert", "Core insert", "A plate", "B plate"), pocket, "Slide pocket")
+            strokes = [a["stroke"] for a in g["shaped"] if a.get("stroke")]
             made.append({"slide": slide, "dir": (ux, uy), "cell": (cx, cy), "span": span, "e1": e1, "z1": z1,
-                         "holes": len(g["holes"])})
+                         "holes": len(g["holes"]), "shaped": len(g["shaped"]), "stroke": max(strokes) if strokes else None,
+                         "scrape": sum(a.get("scrape_mm3") or 0.0 for a in g["shaped"]),
+                         "ring": max((a.get("ring") or 0) for a in g["shaped"]) if g["shaped"] else 0})
     return made, groups
+
+
+def _side_actions(ctx):
+    """R6 part 2: the slides and lifters worked out from the part (side_actions.analyse) for this mould."""
+    from . import mould_systems, side_actions
+    ctx["actions"] = None
+    sp = ctx.get("split")
+    if not sp:
+        return
+    try:
+        stroke = mould_systems.value(ctx["systems"], "eject_stroke", None)
+        ctx["actions"] = side_actions.analyse(sp, ctx["part_type"], eject_stroke=stroke)
+    except Exception as exc:  # noqa: BLE001 - no analysis: slides and lifters as before (counted, plain blocks)
+        ctx["notes"].append(f"Side actions could not be shaped from the part ({exc}): slides and lifters as plain blocks.")
 
 
 def _slides(ctx):
     n = int(round(ctx["val"]("v:slides_per_cavity", 0)))
+    acts = ctx.get("actions")
+    if acts is not None and acts["slides"]:
+        return _slides_from_holes(ctx, n)
+    if acts is not None and not acts["slides"] and n > 0:
+        ctx["notes"].append(f"Designer review needed: the tool cost has {n} slide(s) per cavity, the 3D model needs none "
+                            "(Tool features → slides per cavity).")
+        return
     if ctx.get("side_holes"):
         return _slides_from_holes(ctx, n)
     if n <= 0:
@@ -486,9 +514,7 @@ def _slides_from_holes(ctx, n: int):
         comps.append(Comp(f"Slide {k}", sl.translate(cq.Vector(-b.xmin, -b.ymin, -b.zmin)), [(b.xmin, b.ymin, b.zmin)],
                           material=sm.get("grade") or ctx["core_mat"], hardness="", color="hard", size=(b.xlen, b.ylen, b.zlen),
                           drawing="solid",
-                          notes=[f"Side core of {m['holes']} hole(s) through the side wall: the exact hole shape, from the part "
-                                 "(stage 78d)", f"Moves {'+' if (ux or uy) > 0 else '-'}{'X' if ux else 'Y'} on "
-                                 f"{math.degrees(ang):g}° angle pin; wear plates and lock as Slide mechanism"]))
+                          notes=_slide_notes(m, ux, uy, ang)))
         e1, (s0, s1) = m["e1"], m["span"]
         ta = ctx["ta"]
         if ux:
@@ -511,15 +537,39 @@ def _slides_from_holes(ctx, n: int):
                           kind="std", make=am.get("make") or "", std=f"Angle pin Ø{apd:g} at {math.degrees(ang):g}°",
                           size=(pb.xlen, pb.ylen, pb.zlen), color="std", drawing="none"))
     per = len(groups)
-    ctx["notes"].append(f"Slides: {per} per cavity for {len(ctx['side_holes'])} hole(s) through the side walls, each with its "
-                        f"side core cut to the hole, a heel block and a {math.degrees(ang):g}° angle pin.")
+    nh = sum(len(g["holes"]) for g in groups)
+    ns = sum(1 for g in groups if g["shaped"])
+    what = ([f"{nh} hole(s) through the side walls"] if nh else []) + \
+        ([f"{ns} shaped from the part (groove, thread, hook)"] if ns else [])
+    ctx["notes"].append(f"Slides: {per} per cavity for {' and '.join(what)}, each with its side core cut from the part, a "
+                        f"heel block and a {math.degrees(ang):g}° angle pin.")
+    scrape = sum(m["scrape"] for m in made) / max(len(ctx["cells"]), 1)
+    if scrape > 0:
+        ctx["notes"].append(f"Split slides: the part is scraped by {scrape:.1f} mm³ per cavity where the slides part "
+                            "(a thread is flattened there by the designer, within slide_scrape_max_pct).")
     if n != per:
         ctx["notes"].append(f"Designer review needed: the tool cost has {n} slide(s) per cavity, the 3D model needs {per} "
                             "(Tool features → slides per cavity).")
 
 
+def _slide_notes(m, ux, uy, ang) -> list:
+    move = f"Moves {'+' if (ux or uy) > 0 else '-'}{'X' if ux else 'Y'} on {math.degrees(ang):g}° angle pin"
+    if m.get("stroke"):
+        move += f", stroke {m['stroke']:g} mm"
+    out = []
+    if m["holes"]:
+        out.append(f"Side core of {m['holes']} hole(s) through the side wall: the exact hole shape, from the part (stage 78d)")
+    if m.get("shaped"):
+        out.append("Side core shaped from the part (R6): the steel that locks the cavity (groove, thread, hook)"
+                   + (f"; one of {m['ring']} pieces round the part" if m.get("ring") else ""))
+    return out + [move + "; wear plates and lock as Slide mechanism"]
+
+
 def _lifters(ctx):
     n = int(round(ctx["val"]("v:lifters_per_cavity", 0)))
+    acts = ctx.get("actions")
+    if acts is not None and ctx["part_type"] == "plastic":
+        return _shaped_lifters(ctx, n, acts["lifters"])
     if n <= 0 or not ctx.get("ejection"):
         return
     R, comps, bb, cells, s = ctx["rules"], ctx["comps"], ctx["bb"], ctx["cells"], ctx["part"]
@@ -549,6 +599,55 @@ def _lifters(ctx):
                           notes=[f"Inclined {math.degrees(ang):g}°: moves inwards while ejecting; head shaped by the designer to the undercut"]))
     if made:
         ctx["notes"].append(f"Lifters: {len(made)} inclined lifter(s) {math.degrees(ang):g}° from the ejector retainer plate.")
+
+
+def _shaped_lifters(ctx, n: int, lifters: list):
+    """R6 part 2: each lifter = the core steel locked over an inside undercut (its head, shaped from the part) on an
+    inclined bar beside the undercut, from the ejector retainer plate; it moves inwards by its stroke while the ejectors
+    push (angle from the stroke and the ejector stroke)."""
+    R, comps, cells = ctx["rules"], ctx["comps"], ctx["cells"]
+    if not lifters:
+        if n > 0:
+            ctx["notes"].append(f"Designer review needed: the tool cost has {n} lifter(s) per cavity, the 3D model needs "
+                                "none (Tool features → lifters per cavity).")
+        return
+    if not ctx.get("ejection"):
+        ctx["notes"].append("Designer review needed: lifters are needed but this mould has no ejector plates.")
+        return
+    lw = R("lifter_w_mm", 12)
+    z0 = ctx["z_ret"] + ctx["ej_ret_h"]
+    lm = _line(ctx["lines"], "Lifter")
+    k = 0
+    for cx, cy in cells:
+        for a in lifters:
+            dx, dy = a["dir"]
+            x0, y0, zf, x1, y1, _ = a["box"]
+            ang = math.radians(a["angle_deg"])
+            # the bar runs beside the undercut, on its inner side, up to the face the head sits on
+            ex = (x0 if dx < 0 else x1 if dx > 0 else (x0 + x1) / 2) + dx * (lw / 2 + 0.5)
+            ey = (y0 if dy < 0 else y1 if dy > 0 else (y0 + y1) / 2) + dy * (lw / 2 + 0.5)
+            head = a["head"].translate(cq.Vector(cx, cy, 0))
+            hz = head.BoundingBox().zmin
+            top = (cx + ex, cy + ey, hz + min(5.0, head.BoundingBox().zlen / 2))
+            h = top[2] - z0
+            off = math.tan(ang) * h
+            bot = (top[0] - dx * off, top[1] - dy * off, z0)
+            body = head.fuse(_bar(bot, top, lw)).clean()
+            cut(comps, ("Core insert",), head, "Lifter head pocket")
+            cut(comps, ("Core insert", "B plate", "Support plate"), _bar(bot, top, lw + 1), "Lifter bore")
+            b = body.BoundingBox()
+            k += 1
+            comps.append(Comp(f"Lifter {k}", body.translate(cq.Vector(-b.xmin, -b.ymin, -b.zmin)), [(b.xmin, b.ymin, b.zmin)],
+                              material=lm.get("grade") or ctx["core_mat"], color="hard", size=(b.xlen, b.ylen, b.zlen),
+                              drawing="solid",
+                              notes=["Lifter head shaped from the part (R6): the core steel over the inside undercut",
+                                     f"Inclined {a['angle_deg']:g}°: moves {a['stroke']:g} mm inwards "
+                                     f"({'+' if (dx or dy) > 0 else '-'}{'X' if dx else 'Y'}) while ejecting"]))
+    ctx["notes"].append(f"Lifters: {len(lifters)} per cavity, heads shaped from the part, on inclined bars from the ejector "
+                        "retainer plate.")
+    if n != len(lifters):
+        ctx["notes"].append(f"Designer review needed: the tool cost has {n} lifter(s) per cavity, the 3D model needs "
+                            f"{len(lifters)} (Tool features → lifters per cavity).")
 
 
 # ---------- EPS ----------

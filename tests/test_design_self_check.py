@@ -124,11 +124,16 @@ def test_an_outside_snap_bump_gets_a_review_note_and_blocks_release():
     assert row["status"] == "issue" and row["blocks_release"] and not r["can_release"]
 
 
-def test_an_inner_snap_bump_gets_a_lifter_review_note():
+def test_an_inner_snap_bump_gets_a_shaped_lifter_and_no_review_note():
+    """R6 part 2 (owner's decision): the lifter head is now shaped from the part, so the note "lifter heads are not shaped"
+    is gone; the lifter is in the 3D model and in the cost (before: a review note and an open row)."""
     pid = _mould(_tub(inner_bump=True), "SC3")
-    notes = _review_notes(pid)
-    assert any("need lifters" in n for n in notes)
-    assert _row(pid)[0]["status"] == "issue"
+    assert _review_notes(pid) == []
+    lifters = [c for _, des in register.tool_designs(pid)[2] for c in des["components"] if c.name.startswith("Lifter ")]
+    assert len(lifters) == 1 and "shaped from the part" in lifters[0].notes[0]
+    tr = {ln["element"]: ln for ln in register.tool_trace(pid)["lines"] if ln.get("total")}
+    assert tr["Lifter"]["quantity"] == 1
+    assert _row(pid)[0]["status"] == "ok"
 
 
 def test_a_window_too_wide_to_close_gets_a_review_note():

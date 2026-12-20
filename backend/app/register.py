@@ -2738,6 +2738,9 @@ def _found_actions(rev: dict, part_type: str) -> dict:
     if part_type not in ("plastic", "die_casting", "eps", "foundry") or not rev or not rev.get("file_id"):
         return none
     rules = {k: (r["value"], r["is_example"]) for k, r in sorted(mould_db.sizing_rules(part_type).items()) if k.startswith("undercut")}
+    from . import side_actions
+    if part_type in side_actions.TYPES:
+        rules["side_actions"] = side_actions.rules(part_type)
     try:
         with db.engine().connect() as conn:
             row = conn.execute(select(db.files).where(db.files.c.id == rev["file_id"])).mappings().first()
@@ -2756,6 +2759,18 @@ def _found_actions(rev: dict, part_type: str) -> dict:
         out = {"slides": int(res["slides"]), "lifters": int(res["lifters"]), "regions": len(res["regions"])}
     except Exception:  # noqa: BLE001 - no model or no concept: none found, as before
         out = none
+    if out is not none and part_type in side_actions.TYPES:
+        # R6 part 2: the slides and lifters the mould design shapes from the part (one per side group: holes, grooves,
+        # threads, hooks; a lifter per inside undercut). The concept alone missed undercuts seen from below and counted
+        # steps of the parting line as slides.
+        try:
+            from .geometry import load_step
+            f = side_actions.found(load_step(str(path)), part_type, res["opening_axis"])
+            out = out | {"slides": f["slides"], "lifters": f["lifters"] if part_type == "plastic" else 0,
+                         "concept_slides": out["slides"], "concept_lifters": out["lifters"], "stepped": f["stepped"],
+                         "open": f["open"]}
+        except Exception:  # noqa: BLE001 - the concept count stays
+            pass
     _FOUND[key] = out
     return out
 
