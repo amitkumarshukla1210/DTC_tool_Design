@@ -82,6 +82,11 @@ def register(f: Flow, name: str) -> tuple[int, str]:
     pid = next(x["id"] for x in f.c.get("/api/parts", params={"q": code, "limit": 50}).json()["rows"] if x["part_code"] == code)
     if vol:
         f.c.put(f"/api/parts/{pid}", json={"annual_volume": vol})
+    # a confirmed insert is a bought-out part: the user gives its price per piece, or the part cost stops (EXAMPLE price here)
+    for link in f.c.get(f"/api/parts/{pid}").json().get("inserts") or []:
+        if link["insert"].get("unit_price") is None:
+            f.c.put(f"/api/parts/{link['insert']['id']}", json={"unit_price": 4.5, "price_currency": "INR",
+                                                                 "price_source": "EXAMPLE (flow check)", "price_month": "2026-12"})
     from backend.app import output_pack as op
     return pid, ("sheet_metal" if proc.startswith("sheet_metal") else op.part_type(pid))
 
