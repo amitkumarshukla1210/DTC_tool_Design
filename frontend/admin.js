@@ -122,7 +122,10 @@ $("users").addEventListener("click", async (e) => {
   if (!data.password) delete data.password;
   try {
     await api(`/api/users/${id}`, { method: "PUT", body: JSON.stringify(data) });
-    status($("status"), "Saved." + (data.password ? " The user is logged out and uses the new password from now on." : ""), "ok");
+    const self = info.me && info.me.id === id, changed = data.password || data.username !== u.username;
+    status($("status"), "Saved." + (!changed ? "" : self
+      ? " You stay logged in here; your other devices are logged out. Next time log in with the new " + (data.password ? "password." : "user ID.")
+      : " This user is logged out and uses the new " + (data.password ? "password" : "user ID") + " from now on."), "ok");
     await loadUsers();
   } catch (err) {
     status($("status"), err.message, "error");
@@ -147,7 +150,7 @@ $("pwForm").addEventListener("submit", async (e) => {
   try {
     await api("/api/auth/password", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
     e.target.reset();
-    status($("status"), "Password changed. Log in again on other devices.", "ok");
+    status($("status"), "Password changed. You stay logged in here; log in again on other devices.", "ok");
   } catch (err) {
     status($("status"), err.message, "error");
   }
