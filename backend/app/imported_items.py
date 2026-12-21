@@ -43,19 +43,21 @@ def validate(clean: dict) -> None:
             raise mould_db.MouldDbError(f"Imported items row {i} ({r['item']}): the weight must not be negative.")
 
 
-def row(kind: str, item: str, part_type: str = "") -> dict | None:
-    """The Imported items row of an item (a raw material row with a part type is only for parts of that type)."""
-    r = next((r for r in mould_db.tables().get("import_sources", []) if r["kind"] == kind and r["item"] == item), None)
+def row(kind: str, item: str, part_type: str = "", rows: list | None = None) -> dict | None:
+    """The Imported items row of an item (a raw material row with a part type is only for parts of that type).
+    rows: the table when the caller has already read it."""
+    rows = mould_db.tables().get("import_sources", []) if rows is None else rows
+    r = next((r for r in rows if r["kind"] == kind and r["item"] == item), None)
     if r and r.get("part_type") and part_type and r["part_type"] != part_type:
         return None
     return r
 
 
-def source(kind: str, item: str, part_type: str = "", override: dict | None = None) -> dict:
+def source(kind: str, item: str, part_type: str = "", override: dict | None = None, rows: list | None = None) -> dict:
     """Where an item comes from: {imported, bought_from, supplier, hs_code, weight_kg, why, row}.
     override: the tool's or part's own choice {bought_from, supplier, hs_code} (blank values = master data)."""
     ov = {k: str(v).strip() for k, v in (override or {}).items() if v not in (None, "")}
-    r = row(kind, item, part_type)
+    r = row(kind, item, part_type, rows)
     frm = (ov.get("bought_from") or (r or {}).get("bought_from") or HOME).upper()
     out = {"imported": frm != HOME, "bought_from": frm, "supplier": ov.get("supplier") or (r or {}).get("supplier") or "",
            "hs_code": ov.get("hs_code") or (r or {}).get("hs_code") or "", "weight_kg": float((r or {}).get("weight_kg") or 0),

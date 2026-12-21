@@ -1295,7 +1295,8 @@ def _rm_compute(part_id: int, country: str | None = None) -> dict:
                 **({"stock": [stock["shape"], stock["size_mm"], stock["width_mm"], stock["length_mm"]]} if stock else {}),
                 "overrides": t.overrides, "revision_id": rev["id"], "material": d["material"], "family": family, "country": country,
                 "as_of": as_of, "inputs": overrides, "net_weight_g": round(t.value("weight"), 6), "feed": feed["values"],
-                "rates": sorted(x["id"] for x in r["rates_used"]), "formulas": _formula_hash(family)}
+                "rates": sorted(x["id"] for x in r["rates_used"]), "formulas": _formula_hash(family),
+                **({"imported": {k: r["imported"][k] for k in ("bought_from", "hs_code", "supplier", "why")}} if r.get("imported") else {})}
     r["revision"] = {"id": rev["id"], "rev": rev["rev"]}
     r["process"] = d["process"]
     r["warnings"] = warnings
@@ -2328,6 +2329,9 @@ def _tool_master_hash(part_type: str) -> str:
                             "grade_rules", "standard_parts", "sheet_operations")},
         "parameters": master_data.parameters(part_type),
     }
+    imports = [r for r in mdb.get("import_sources", []) if r["kind"] != "raw_material"]
+    if imports:                                  # R6 part 3; left out when empty, so stored tool costs stay current
+        data["imports"] = imports
     return hashlib.sha1(json.dumps(data, sort_keys=True, default=str).encode()).hexdigest()[:12]
 
 

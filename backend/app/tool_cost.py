@@ -114,7 +114,7 @@ class _Run:
         from . import imported_items
         o = {k: (ov or {}).get(k) for k in self.IMPORT_KEYS if (ov or {}).get(k)}
         try:
-            src = imported_items.source(kind, item, "", o)
+            src = imported_items.source(kind, item, "", o, self.db.get("import_sources", []))
         except imported_items.ImportedItemError as exc:
             self.missing.append(f"{line}: {exc}")
             return None
