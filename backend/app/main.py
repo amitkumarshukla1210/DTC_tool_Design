@@ -2905,11 +2905,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if why:
             auth.reset(token)
             return JSONResponse({"detail": why}, status_code=403)
+        session = auth.set_session(request.cookies.get(auth.COOKIE))
         try:
             response = await call_next(request)
             _log_settings_change(request, response)
             return response
         finally:
+            auth.reset_session(session)
             auth.reset(token)
 
 

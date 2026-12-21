@@ -61,6 +61,7 @@ RATE_PATHS = ("/api/rates", "/api/settings", "/api/price-master")
 BOT_PATHS = ("/api/bot/",)
 
 _user: contextvars.ContextVar = contextvars.ContextVar("dtc_user", default=None)
+_session: contextvars.ContextVar = contextvars.ContextVar("dtc_session", default=None)   # this request's login cookie
 
 
 class AuthError(Exception):
@@ -89,6 +90,15 @@ def set_current(user: dict | None):
 
 def reset(token) -> None:
     _user.reset(token)
+
+
+def set_session(cookie: str | None):
+    """The login (cookie) of this request, so a change of one's own password or ID keeps this login and ends the others."""
+    return _session.set(cookie)
+
+
+def reset_session(token) -> None:
+    _session.reset(token)
 
 
 def has_role(minimum: str, user: dict | None = None) -> bool:
@@ -388,7 +398,11 @@ def update_user(uid: int, data: dict, by: dict) -> dict:
             if detail:
                 log(conn, "user", uid, "updated", {"username": old["username"], **detail})
         if "active" in vals and not vals["active"] or "password_hash" in vals or "username" in vals:
-            conn.execute(db.sessions.delete().where(db.sessions.c.user_id == uid))      # log the user out everywhere
+            gone = db.sessions.delete().where(db.sessions.c.user_id == uid)            # log the user out everywhere
+            mine = _session.get()
+            if by and by.get("id") == uid and mine and vals.get("active", True):
+                gone = gone.where(db.sessions.c.token_hash != _hash(mine))             # own change: this screen stays logged in
+            conn.execute(gone)
     return get_user(uid)
 
 
