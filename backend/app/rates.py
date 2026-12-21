@@ -7,6 +7,8 @@ is one row per version:
     value, unit, currency     the number and what it means
     month                     the month it is valid from, "YYYY-MM"
     source, source_url, fetched_date, comment, is_example
+    valid_to                  optional last month the rate applies ("YYYY-MM"; blank = no end). R6: anti-dumping duties
+                              end on a set date; after it the costing finds the rate ended and uses none (with a note)
     status                    draft -> reviewed -> approved   (or rejected)
     approved_by, approved_date
 
@@ -35,8 +37,8 @@ STATUSES = ("draft", "reviewed", "approved", "rejected")
 OPEN = ("draft", "reviewed")
 BASE_CURRENCY = "INR"
 COLUMNS = ("category", "item", "country", "value", "unit", "currency", "month", "source", "source_url",
-           "fetched_date", "status", "approved_by", "approved_date", "comment", "is_example", "origin", "created_at")
-EDITABLE = ("value", "unit", "currency", "month", "source", "source_url", "fetched_date", "comment", "is_example")
+           "fetched_date", "status", "approved_by", "approved_date", "comment", "is_example", "origin", "created_at", "valid_to")
+EDITABLE = ("value", "unit", "currency", "month", "source", "source_url", "fetched_date", "comment", "is_example", "valid_to")
 MONTH = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 DEFAULT_SETTINGS = {"approver_name": "", "review_threshold_pct": "5"}
 
@@ -58,6 +60,9 @@ def _connect():
         "approved_date TEXT, comment TEXT, is_example INTEGER DEFAULT 0, origin TEXT, created_at TEXT)"
     )
     con.execute("CREATE INDEX IF NOT EXISTS rates_key ON rates (category, item, country, month)")
+    if "valid_to" not in {r[1] for r in con.execute("PRAGMA table_info(rates)")}:     # R6: older databases
+        con.execute("ALTER TABLE rates ADD COLUMN valid_to TEXT")
+        con.commit()
     return con
 
 
@@ -127,6 +132,11 @@ def _clean(data: dict, where: str = "Rate") -> dict:
         raise RateError(f"{where}: currency '{out['currency']}' must be a 3-letter code such as INR or USD.")
     for k in ("unit", "source", "source_url", "fetched_date", "comment"):
         out[k] = str(data.get(k) or "").strip()
+    out["valid_to"] = str(data.get("valid_to") or "").strip()
+    if out["valid_to"] and not MONTH.match(out["valid_to"]):
+        raise RateError(f"{where}: valid to '{out['valid_to']}' must look like 2026-10 (or be blank: no end).")
+    if out["valid_to"] and out["valid_to"] < out["month"]:
+        raise RateError(f"{where}: valid to {out['valid_to']} is before the month it starts ({out['month']}).")
     out["is_example"] = bool(data.get("is_example"))
     return out
 
@@ -155,6 +165,13 @@ def lookup(category: str, item: str, country: str = "", as_of: str | None = None
         raise RateMissing(f"No approved rate '{category} / {item}'{where} for {as_of} or earlier. "
                           f"Add or approve one on the Rates page.")
     return _row(r)
+
+
+def stamp() -> str:
+    """Changes whenever an approved rate is added or changed (R6: kept results, e.g. the country comparison, are not reused)."""
+    with closing(_connect()) as con:
+        n, top, day = con.execute("SELECT COUNT(*), MAX(id), MAX(approved_date) FROM rates WHERE status = 'approved'").fetchone()
+    return f"{n}:{top}:{day}"
 
 
 def history(category: str, item: str, country: str = "") -> list[dict]:

@@ -33,6 +33,23 @@ class RMError(ValueError):
     pass
 
 
+def _import_src(family: str, material: str, bought: dict | None, country: str, missing: list, notes: list) -> dict | None:
+    """The source of the part's material when it is imported into India (R6 part 3), else None (local price)."""
+    from . import imported_items
+    try:
+        src = imported_items.source("raw_material", material, family, bought)
+    except imported_items.ImportedItemError as exc:
+        missing.append(str(exc))
+        return None
+    if not src["imported"]:
+        return None
+    if country != imported_items.HOME:
+        notes.append(f"{material} is marked bought from {src['bought_from']} ({src['why']}); the part is costed in {country}, "
+                     "so Indian import duties do not apply and its local price there is used.")
+        return None
+    return src
+
+
 def scope(family: str) -> str:
     return f"rm_{family}"
 
@@ -159,11 +176,14 @@ def overridable(family: str) -> list[dict]:
 
 
 def run(family: str, *, country: str, as_of: str | None = None, material: str = "", part: dict | None = None,
-        given: dict | None = None, given_source: dict | None = None, trace: Trace | None = None) -> dict:
+        given: dict | None = None, given_source: dict | None = None, trace: Trace | None = None,
+        bought: dict | None = None) -> dict:
     """RM cost of one part.
 
     part:   item -> node id already in `trace` (e.g. "weight") or {"value", "unit", "label", "source"}
     given:  variable -> value typed by you; replaces that input whatever its source
+    bought: this part's own choice of where the material is bought from {bought_from, supplier, hs_code} (R6 part 3);
+            else Mould & die database → Imported items. An imported material is priced at its landed price in India.
     """
     if family not in FAMILIES:
         raise RMError(f"There are no RM formulas for '{family}'. RM is worked out for {', '.join(FAMILIES)}.")
@@ -177,6 +197,7 @@ def run(family: str, *, country: str, as_of: str | None = None, material: str = 
     trace.currency = cur
     part, given = part or {}, given or {}
     names, missing, deferred, inputs = {}, [], [], []
+    imported, import_notes = None, []
 
     for inp in _inputs(setup, family):
         var, label = inp["variable"], inp["label"] or inp["variable"]
@@ -190,6 +211,19 @@ def run(family: str, *, country: str, as_of: str | None = None, material: str = 
                 msg = f"{label}: choose a material first."
                 missing.append(msg)
                 trace.add_input(nid, label, 0, inp["unit"], {"type": "missing", "note": msg}, money=bool(inp["is_money"]))
+            elif inp["category"] == "material" and "{material}" in inp["item"] and _import_src(
+                    family, material, bought, country, missing, import_notes):
+                src = _import_src(family, material, bought, country, [], [])
+                from . import imported_items
+                try:
+                    exw = imported_items.origin_rate_inr(trace, f"{nid}:exw", label, "material", item, src["bought_from"], as_of)
+                    node = imported_items.landed_node(trace, f"{nid}:landed", f"{label} · landed from {src['bought_from']}", exw,
+                                                      src, 1.0, as_of, "INR/kg")
+                    nid = rate_engine._convert(trace, node, label, "INR", cur, as_of)
+                    imported = trace.nodes[node]["import"] | {"node": node, "is_example": src["is_example"]}
+                except rates.RateMissing as exc:
+                    missing.append(str(exc))
+                    trace.add_input(nid, label, 0, inp["unit"], {"type": "missing", "note": str(exc)}, money=True)
             else:
                 try:
                     rate = rates.lookup(inp["category"], item, country, as_of)
@@ -273,6 +307,7 @@ def run(family: str, *, country: str, as_of: str | None = None, material: str = 
     out = trace.to_dict(result)
     out |= {"scope": scope(family), "family": family, "country": country, "currency": cur, "as_of": as_of,
             "material": material, "value": trace.value(result), "value_inr": trace.value("result:inr"),
+            "imported": imported, "import_notes": import_notes,
             "components": components, "named": named, "missing": missing, "priced": not missing,
             "nesting": nesting,
             "inputs": [{"variable": v, "node": names[v]} for v in inputs],

@@ -331,6 +331,7 @@ class RateIn(BaseModel):
     fetched_date: str = ""
     comment: str = ""
     is_example: bool = False
+    valid_to: str = ""                          # R6: last month the rate applies (anti-dumping duty end); blank = no end
     approve: bool = False
 
 
@@ -2243,7 +2244,12 @@ def _comparison(part_id: int, countries: Optional[str], mode: str, use_fta: bool
     if mode not in ("sea", "air"):
         raise HTTPException(400, "mode must be sea or air.")
     try:
-        key = (part_id, countries or "", mode, bool(use_fta), saved_files.state_hash(saved_files.part_state(part_id)))
+        # R6: a newly approved rate (e.g. an anti-dumping duty), the HS codes / imported items or the part's suppliers change it too
+        from . import suppliers as _sup
+        sup = tuple((r["name"], r.get("supplier_country")) for r in _sup.part_suppliers(part_id)["suppliers"])
+        mdb = mould_db.tables()
+        key = (part_id, countries or "", mode, bool(use_fta), saved_files.state_hash(saved_files.part_state(part_id)),
+               rates.stamp(), sup, repr(mdb.get("hs_codes")), repr(mdb.get("import_sources")))
         hit = _COMPARISON_KEPT.get(key)
         if hit and _time.time() - hit[0] < 120:          # same data of the part, asked again within 2 min
             return copy.deepcopy(hit[1])

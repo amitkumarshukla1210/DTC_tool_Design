@@ -1168,6 +1168,9 @@ RM_COLUMNS = ("id", "part_id", "version", "revision_id", "rev", "family", "proce
               "rates_used", "reason", "created_by", "created_at")
 
 
+RM_IMPORT_KEYS = ("rm_bought_from", "rm_supplier", "rm_hs_code")
+
+
 def _rm_inputs(v, where):
     """{variable: number} typed over per part, checked against the RM formula inputs of every family."""
     if v in (None, "", {}):
@@ -1181,6 +1184,9 @@ def _rm_inputs(v, where):
     out = {}
     for k, val in v.items():
         if val in (None, ""):
+            continue
+        if k in RM_IMPORT_KEYS:                  # R6 part 3: where this part's raw material is bought from
+            out[k] = _country_code(val, f"{where}: RM bought from") if k == "rm_bought_from" else str(val).strip()
             continue
         if k not in allowed:
             raise RegisterError(f"{where}: '{k}' is not an RM input you can type over ({', '.join(sorted(allowed))}).")
@@ -1277,9 +1283,10 @@ def _rm_compute(part_id: int, country: str | None = None) -> dict:
     t.overrides = (d.get("trace_overrides") or {}).get("rm") or {}
     you = {"type": "user", "note": f"Typed in the part register for {d['part_code']}"}
     feed = _rm_feed(part_id, d, rev, g, t, family, part, overrides, you)        # stage 69: gross weight from the tool design
-    given = {k: v for k, v in overrides.items() if k not in feed["taken"]}
+    given = {k: v for k, v in overrides.items() if k not in feed["taken"] and k not in RM_IMPORT_KEYS}
+    bought = {k[3:]: overrides[k] for k in RM_IMPORT_KEYS if overrides.get(k)}          # R6: this part's own choice
     r = rm_cost.run(family, country=country, as_of=as_of, material=d["material"], part=part, given=given,
-                    given_source=you, trace=t)
+                    given_source=you, trace=t, bought=bought)
     r["feed"] = {k: v for k, v in feed.items() if k != "taken"}
     r["blank"] = blank if family == "sheet_metal" else None
     r["stock"] = stock
@@ -1568,6 +1575,15 @@ def export_rm_excel(part_id: int, version: int | None = None) -> bytes:
         ["Rate versions used", ", ".join(f"#{x['id']}" for x in tr["rates_used"])],
         ["Includes EXAMPLE values", f"yes - {EXAMPLE_WARNING}. Replace them on the Rates page" if example else "no"],
         ["Calculated by / when", f"{tr.get('created_by', '')} {tr.get('created_at', '')}".strip()]], first=True)
+    imp = tr.get("imported")
+    if imp or tr.get("import_notes"):                 # R6 part 3: the material bought from another country, landed in India
+        land = (imp or {}).get("landed") or {}
+        sheet("Imported material", ["Item", "Value"],
+              ([["Bought from", imp["bought_from"]], ["HS code", imp["hs_code"]], ["Supplier", imp["supplier"] or "all suppliers"],
+                ["Why", imp["why"]]] + [[k, land.get(k)] for k in ("exw", "freight", "insurance", "cif", "bcd", "sws", "add", "igst",
+                                                                    "igst_credit", "clearance", "inland", "landed")]
+               + [["Anti-dumping duty", land.get("add_note") or "none"]] if imp else [])
+              + [["Note", n] for n in tr.get("import_notes") or []])
     sheet("Steps", ["Step", "Formula", "Value", "Unit"],
           [[n["label"], n["formula"], n["value"], n["unit"]] for n in nodes.values() if n["kind"] == "calculated"])
     sheet("Inputs", ["Input", "Value", "Unit", "Comes from", ""],
@@ -2230,7 +2246,7 @@ def _tool_inputs(v, where):
     return out or None
 
 
-BOM_FIELDS = ("grade", "make", "qty", "price_each", "std_part", "base")
+BOM_FIELDS = ("grade", "make", "qty", "price_each", "std_part", "base", "bought_from", "supplier", "hs_code")   # R6: import
 
 
 def _bom_overrides(v, where) -> dict:
@@ -2250,11 +2266,21 @@ def _bom_overrides(v, where) -> dict:
             if f in ("qty", "price_each"):
                 n = _num(val, f"{where}: {key} {f.replace('_', ' ')}")
                 clean[f] = n
+            elif f == "bought_from":
+                clean[f] = _country_code(val, f"{where}: {key} bought from")
             else:
                 clean[f] = str(val).strip()
         if clean:
             out[str(key)] = clean
     return out
+
+
+def _country_code(val, where) -> str:
+    """A country of Master data → Countries (R6: where an imported item is bought from)."""
+    code = str(val).strip().upper()
+    if code not in {c["code"] for c in costing_setup.tables()["countries"]}:
+        raise RegisterError(f"{where}: '{code}' is not a country of Master data → Countries.")
+    return code
 
 
 def tool_eligibility(p: dict) -> str:
@@ -3306,6 +3332,13 @@ def tool_cost_excel(tr: dict, part: dict | None = None, die: str | None = None) 
             (f"learned ({l['learned']})" if l.get("learned") else ""), l["weight_each_kg"], l["material_cost"],
             l["bought_out_cost"], l["process"], l["pricing"].replace("_", " "), l["hours"], l["amount"], l["process_cost"],
             l["total"], "EXAMPLE" if l["is_example"] else ""] for l in tr["lines"]])
+    if tr.get("imports") or tr.get("import_notes"):    # R6 part 3: imported steel, standard parts, mould base
+        sheet("Imported items", ["BOM line", "What", "Item", "Bought from", "HS code", "Supplier", "Why", "Ex-works (INR)",
+                                 "Anti-dumping duty (INR)", "Anti-dumping basis", "Landed in India (INR)", "Per", ""],
+              [[x["line"], x["kind"].replace("_", " "), x["item"], x["bought_from"], x["hs_code"], x["supplier"], x["why"],
+                x["exw_inr"], x["add_inr"], x["add_note"], x["landed_inr"], "kg" if x["unit"] == "INR/kg" else "piece",
+                "EXAMPLE" if x.get("is_example") else ""] for x in tr.get("imports") or []]
+              + [[n, "", "", "", "", "", "", None, None, "", None, "", ""] for n in tr.get("import_notes") or []])
     sheet("Steps", ["Step", "Formula", "Value", "Unit"],
           [[n["label"], n["formula"], n["value"], n["unit"]] for n in nodes.values() if n["kind"] == "calculated"])
     sheet("Inputs", ["Input", "Value", "Unit", "Comes from", ""],

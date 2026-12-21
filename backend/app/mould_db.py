@@ -248,6 +248,18 @@ TABLES = {
         col("is_example", "Example", "bool"),
         col("notes", "Notes"),
     ]},
+    "import_sources": {"title": "Imported items", "unique": ("kind", "item"), "columns": [   # R6 part 3
+        col("kind", "What (raw material, tool steel, standard part, mould base)", "import_kind",
+            ("raw_material", "tool_steel", "standard_part", "mould_base")),
+        col("part_type", "Part type (raw material only: only for this part type; blank = any)", "part_type", ("",) + PART_TYPES, required=False),
+        col("item", "Item (material / steel code / standard part code / mould base series)"),
+        col("bought_from", "Bought from (country code; IN = local)"),
+        col("supplier", "Supplier (for its own anti-dumping rate; blank = all suppliers)", required=False),
+        col("hs_code", "HS code (duty, anti-dumping duty and IGST rates use it)"),
+        col("weight_kg", "Weight each, kg (standard parts: freight and per-kg duty; blank = 0)", "number", required=False),
+        col("is_example", "Example", "bool"),
+        col("notes", "Notes"),
+    ]},
     "update_rules": {"title": "Update rules", "unique": ("category",), "columns": [
         col("category", "Rate category (rate library)"),
         col("series", "Index series"),
@@ -539,6 +551,8 @@ def _check(clean: dict) -> None:
     dim_tolerances.validate(clean)
     process_params.validate(clean)
     tool_review.validate(clean)
+    from . import imported_items
+    imported_items.validate(clean)
     for i, r in enumerate(clean.get("stock_sizes", []), start=2):
         if r["size_mm"] <= 0 or r["width_mm"] < 0 or not 0 < r["section_factor"] <= 1:
             raise MouldDbError(f"Stock sizes row {i}: size must be more than 0, width 0 or more and the section factor between 0 and 1.")

@@ -102,6 +102,69 @@ class _Run:
         self.machines = {m["machine_id"]: m for m in self.setup["machines"]}
         self.processes = {p["code"]: p for p in self.db["tool_processes"]}
         self.cache: dict = {}
+        self.imports: list[dict] = []           # R6 part 3: imported steel, standard parts, mould base (landed price)
+        self.import_notes: list[str] = []
+
+    # ---------- imported items (R6 part 3) ----------
+
+    IMPORT_KEYS = ("bought_from", "supplier", "hs_code")
+
+    def _src(self, kind: str, item: str, ov: dict | None, line: str) -> dict | None:
+        """The source of an item when it is imported into India for this tool, else None (local)."""
+        from . import imported_items
+        o = {k: (ov or {}).get(k) for k in self.IMPORT_KEYS if (ov or {}).get(k)}
+        try:
+            src = imported_items.source(kind, item, "", o)
+        except imported_items.ImportedItemError as exc:
+            self.missing.append(f"{line}: {exc}")
+            return None
+        if not src["imported"]:
+            return None
+        if self.country != imported_items.HOME:
+            note = (f"{line}: {item} is marked bought from {src['bought_from']} ({src['why']}); the tool is costed in "
+                    f"{self.country}, so Indian import duties do not apply and its local price there is used.")
+            if note not in self.import_notes:
+                self.import_notes.append(note)
+            return None
+        return src
+
+    def _landed(self, nid: str, label: str, exw_inr: str, src: dict, weight_kg: float, unit: str, line: str, kind: str,
+                item: str) -> str:
+        from . import imported_items
+        try:
+            node = imported_items.landed_node(self.trace, nid, label, exw_inr, src, weight_kg, self.as_of, unit)
+        except rates.RateMissing as exc:
+            return self.miss(nid, label, f"{line}: {exc}", unit, money=True)
+        land = self.trace.nodes[node]["import"]["landed"]
+        self.imports.append({"line": line, "kind": kind, "item": item, "bought_from": src["bought_from"], "hs_code": src["hs_code"],
+                             "supplier": src["supplier"], "why": src["why"], "unit": unit, "exw_inr": land["exw"],
+                             "add_inr": land["add"], "add_note": land["add_note"], "landed_inr": land["landed"], "node": node,
+                             "is_example": src["is_example"]})
+        return self.from_inr(node, label)
+
+    def steel(self, code: str, ov: dict | None = None, line: str = "") -> str | None:
+        """Node of the steel rate per kg in the tool's currency: the local approved rate, or (imported, R6) the landed price."""
+        src = self._src("tool_steel", code, ov, line or code)
+        if not src:
+            return self.rate(f"steel:{code}", f"Steel rate · {code}", "tool_material", code)
+        key = ("imp_steel", code, src["bought_from"], src["supplier"], src["hs_code"])
+        if key in self.cache:                    # the same landed steel on another line: that line shows it too
+            first = next((x for x in self.imports if x["node"] == self.cache.get(key + ("node",))), None)
+            if first and not any(x["line"] == (line or code) and x["node"] == first["node"] for x in self.imports):
+                self.imports.append(first | {"line": line or code})
+            return self.cache[key]
+        from . import imported_items
+        nid = f"steel:{code}:from:{src['bought_from']}" + (f":{src['supplier']}" if src["supplier"] else "")
+        try:
+            exw = imported_items.origin_rate_inr(self.trace, f"{nid}:exw", f"Steel rate · {code}", "tool_material", code,
+                                                 src["bought_from"], self.as_of)
+        except rates.RateMissing as exc:
+            self.cache[key] = self.miss(nid, f"Steel rate · {code}", str(exc), money=True)
+            return self.cache[key]
+        self.cache[key] = self._landed(nid, f"Steel rate · {code} · landed from {src['bought_from']}", exw, src, 1.0, "INR/kg",
+                                       line or code, "tool_steel", code)
+        self.cache[key + ("node",)] = self.imports[-1]["node"] if self.imports else None
+        return self.cache[key]
 
     # ---------- inputs ----------
 
@@ -445,7 +508,7 @@ class _Run:
                               "Mould & die database → Tool materials", bmat["code"], bmat["is_example"],
                               ref=_ref("mould_db", "tool_materials", {"code": bmat["code"]}, "density_g_cm3"))
             wt = self.var("base_weight_kg")
-            rate = self.rate(f"steel:{bmat['code']}", f"Steel rate · {bmat['code']}", "tool_material", bmat["code"])
+            rate = self.steel(bmat["code"], ov_base, base_label)
             steel_node = f"{base_key}:steel"
             t.compute(steel_node, f"{base_label} · plate steel {bmat['code']} (value)", "weight * rate", cur, money=True,
                       names={"weight": wt, "rate": rate},
@@ -474,7 +537,12 @@ class _Run:
                                    b["cost"], "INR", "Mould & die database → Mould bases", f"{b['series']} {b['size_code']}",
                                    b["is_example"], ref=base_ref)
             self.trace.nodes[base_inr]["money"] = True
-            base_cost = self.from_inr(base_inr, f"{base_label} price")
+            src = self._src("mould_base", b["series"], ov_base, base_label)
+            if src:                              # R6: an imported mould base: its catalogue price landed in India
+                base_cost = self._landed(f"{base_key}:landed", f"{base_label} · landed from {src['bought_from']}", base_inr, src,
+                                         float(b.get("weight_kg") or 0), "INR", base_label, "mould_base", b["series"])
+            else:
+                base_cost = self.from_inr(base_inr, f"{base_label} price")
             cat = materials.get(b.get("material") or "")
             if steel_node and ov_base.get("grade") and cat and cat["code"] != grade:
                 # stage 78c R3 (owner 18 Dec 2026, "cheapest fix first"): the catalogue price is for the base in its catalogue
@@ -482,11 +550,13 @@ class _Run:
                 # free. The base now costs its catalogue price + the steel value difference (weight × (rate new - rate catalogue))
                 rate0 = self.rate(f"steel:{cat['code']}", f"Steel rate · {cat['code']}", "tool_material", cat["code"], optional=True)
                 if rate0:
+                    rate0 = self.steel(cat["code"], ov_base, base_label)
+                if rate0:
                     extra = f"{base_key}:steel_extra"
                     t.compute(extra, f"{base_label} · plate steel {cat['code']} → {grade} (extra steel value)",
                               "max(0, weight * (rate_new - rate_cat))", cur, money=True,
                               names={"weight": self.var("base_weight_kg"),
-                                     "rate_new": self.rate(f"steel:{grade}", f"Steel rate · {grade}", "tool_material", grade),
+                                     "rate_new": self.steel(grade, ov_base, base_label),
                                      "rate_cat": rate0},
                               description="The catalogue price is for the catalogue plate steel; a stronger plate steel adds its "
                                           "extra steel value (base weight × rate difference, never below 0).")
@@ -570,8 +640,14 @@ class _Run:
                                    sp["currency"], "Mould & die database → Standard parts", sp["code"], sp["is_example"],
                                    ref=_ref("mould_db", "standard_parts", {"code": sp["code"]}, "price"))
                 t.nodes[node]["money"] = True
+                src = self._src("standard_part", sp["code"], ov, name)
                 try:
-                    each = rate_engine._convert(t, node, f"{name} · {sp['code']}", sp["currency"], cur, self.as_of)
+                    if src:                      # R6: imported standard part: catalogue price landed in India
+                        exw = rate_engine._convert(t, node, f"{name} · {sp['code']}", sp["currency"], "INR", self.as_of)
+                        each = self._landed(f"{tag}:sp:landed", f"{name} · {sp['code']} · landed from {src['bought_from']}", exw,
+                                            src, src["weight_kg"], "INR", name, "standard_part", sp["code"])
+                    else:
+                        each = rate_engine._convert(t, node, f"{name} · {sp['code']}", sp["currency"], cur, self.as_of)
                 except rates.RateMissing as exc:
                     each = self.miss(f"{tag}:sp:fx", f"{name} · {sp['code']} (currency)", str(exc), money=True)
                 line["bought_out_cost"] = t.compute(f"{tag}:bo", f"{name} · {sp['code']}", "qty * each", cur, money=True,
@@ -602,7 +678,7 @@ class _Run:
                 lines.append(line)
                 continue
             if mat:
-                steel = self.rate(f"steel:{mat['code']}", f"Steel rate · {mat['code']}", "tool_material", mat["code"])
+                steel = self.steel(mat["code"], ov, name)
                 line["material_cost"] = t.compute(f"{tag}:mat", f"{name} · steel {mat['code']}", "qty * weight * rate", cur, money=True,
                                                   names={"qty": q, "weight": f"{tag}:wt", "rate": steel},
                                                   description=f"Grade {mat['code']} ({mat.get('hardness') or ''}): {reason}"
@@ -828,6 +904,7 @@ class _Run:
         out = t.to_dict(result)
         for line in lines:  # values of the nodes, for the table
             line["total"] = t.value(line["nodes"]["total"])
+            line["imports"] = [x for x in self.imports if x["line"] == line["element"]]      # R6 part 3
         example = examples(out, lines)
         out |= {
             "part_type": inp.part_type, "country": self.country, "currency": cur, "as_of": self.as_of,
@@ -845,6 +922,7 @@ class _Run:
             "trial": {"force_node": trial["force_node"], "force_t": trial["force_t"], "process": trial["process"],
                       "machine": trial["machine"], "machine_node": "trial:machine"},
             "missing": self.missing, "priced": not self.missing, "warnings": self.sized["warnings"], "example": example,
+            "imports": self.imports, "import_notes": self.import_notes,
         }
         return out
 

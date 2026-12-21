@@ -207,7 +207,7 @@ function renderLibrary() {
       const i = library.indexOf(r);
       return `<tr><td>${esc(r.category)}</td><td>${esc(r.item)}</td><td>${esc(r.country || "global")}</td>
         <td class="calc num">${a ? `<button type="button" class="tv" data-lib="${i}">${num(a.value)}</button>` : "—"}</td>
-        <td>${esc(a?.unit ?? "")}</td><td>${esc(a?.month ?? "no approved version")}</td>
+        <td>${esc(a?.unit ?? "")}</td><td>${esc(a?.month ?? "no approved version")}${a?.valid_to ? ` → ${esc(a.valid_to)}${a.valid_to < month() ? " (ended)" : ""}` : ""}</td>
         <td>${a ? badge("approved") : ""} ${exampleTag(a?.is_example)}</td>
         <td class="src">${esc(a?.source ?? "")}</td>
         <td>${r.open_drafts ? `<button type="button" class="link-btn" data-goreview>${r.open_drafts} in review</button>` : ""}</td>
@@ -234,7 +234,7 @@ function openRateForm(entry, draft) {
   f.reset();
   editingId = draft?.id ?? null;
   const base = draft || entry?.approved || {};
-  for (const k of ["category", "item", "country", "unit", "currency", "source", "source_url", "comment", "fetched_date"]) {
+  for (const k of ["category", "item", "country", "unit", "currency", "source", "source_url", "comment", "fetched_date", "valid_to"]) {
     el(k).value = base[k] ?? entry?.[k] ?? "";
   }
   el("value").value = base.value ?? "";

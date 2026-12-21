@@ -303,6 +303,12 @@ function rmBlock(p) {
         ${rm.overridable.map((i) => `<label>${esc(i.label)} (${esc(i.unit)})
           <input type="number" min="0" step="any" name="in_${esc(i.variable)}" value="${typed[i.variable] ?? ""}"
             placeholder="${i.default != null ? esc(i.default) : i.source === "rate" ? "approved rate" : "from the 3D file"}" /></label>`).join("")}
+        <label>Material bought from (R6 import) <select name="rm_bought_from"><option value="">Master data (Imported items)</option>
+          ${rmMeta.countries.map((c) => `<option value="${esc(c.code)}" ${c.code === typed.rm_bought_from ? "selected" : ""}>${esc(c.name)}${c.code === "IN" ? " (local)" : ""}</option>`).join("")}</select></label>
+        <label>Material supplier (its own anti-dumping rate) <input name="rm_supplier" value="${esc(typed.rm_supplier || "")}" placeholder="blank = master data / all suppliers" /></label>
+        <label>Material HS code <input name="rm_hs_code" value="${esc(typed.rm_hs_code || "")}" placeholder="blank = master data" /></label>
+        <p class="note span2">An imported material is priced landed in India: its price in that country, freight, insurance, basic duty,
+          SWS, anti-dumping duty, IGST (credit when claimable), clearance and inland transport.</p>
         <div class="span2 dialog-actions"><button type="submit" class="btn btn-primary">Save and calculate</button></div>
         <p class="status span2" id="rmStatus"></p>
       </form></details>`;
@@ -338,7 +344,8 @@ function rmBlock(p) {
       ${has("calc:virgin_g") ? `<tr><td>Scrap used again (${fmt(node("in:scrap_reuse_pct").value, 1)} % of the scrap)</td><td class="calc num">${amount("calc:reused_g", "g")}</td></tr>
       <tr><td>Virgin material bought per part</td><td class="calc num">${amount("calc:virgin_g", "g")}</td></tr>
       <tr><td>Scrap left to sell</td><td class="calc num">${amount("calc:sold_g", "g")}</td></tr>` : ""}
-      <tr><td>Material rate (${esc(tr.country)}, ${esc(tr.as_of)})</td><td class="calc num">${amount("in:material_rate", cur + "/kg")}</td></tr>
+      <tr><td>Material rate (${esc(tr.country)}, ${esc(tr.as_of)})${tr.imported ? ` · imported from ${esc(tr.imported.bought_from)}, HS ${esc(tr.imported.hs_code)}, landed${tr.imported.landed.add ? ` incl. anti-dumping duty ${fmt(tr.imported.landed.add, 2)} INR/kg` : ""}` : ""}${(tr.import_notes || []).map((n) => `<div class="note">${esc(n)}</div>`).join("")}</td>
+        <td class="calc num">${amount((tr.inputs || []).find((i) => i.variable === "material_rate")?.node || "in:material_rate", cur + "/kg")}</td></tr>
       <tr><td>RM cost (${has("calc:virgin_g") ? "virgin" : "material used"} × rate)</td><td class="calc num">${amount("calc:rm_cost", cur)}</td></tr>
       ${has("calc:scrap_value") ? `<tr><td>Scrap selling rate (${node("in:scrap_rate_pct_of_rm").value > 0
         ? `${fmt(node("in:scrap_rate_pct_of_rm").value, 1)} % of the RM rate` : "fixed rate"})</td><td class="calc num">${amount("calc:scrap_value", cur + "/kg")}</td></tr>` : ""}
@@ -824,7 +831,7 @@ function applyVersus(p) {
       const span = 2 + (ownInr ? 1 : 0) + cs.reduce((a, b) => a + 1 + (inrCol(b) ? 1 : 0), 0);
       body.insertAdjacentHTML("beforeend", `<tr class="vs-head"><th colspan="${span}">Landed at the factory in India
         (${v.mode === "sea" ? "sea" : "air"} freight; IGST shown, its credit taken)</th></tr>`
-        + own.landed.map((l, i) => `<tr class="${l.key === "landed" ? "total" : ""}"><td>${esc(l.label)}${l.pct != null ? ` (${fmt(l.pct, 1)} %)` : ""}</td>
+        + own.landed.map((l, i) => `<tr class="${l.key === "landed" ? "total" : ""}"><td>${esc(l.label)}${l.pct != null ? ` (${fmt(l.pct, 1)} %)` : ""}${l.note ? ` <small>${esc(l.note)}</small>` : ""}</td>
           <td class="calc num">${f(ownInr ? l.local : l.inr)}</td>${ownInr ? `<td class="calc num">${f(l.inr)}</td>` : ""}
           ${cs.map((b) => { const bl = b.landed ? b.landed[block][i] : null;
             return bl ? `<td class="calc num">${f(inrCol(b) ? bl.local : bl.inr)}</td>${inrCol(b) ? `<td class="calc num">${f(bl.inr)}</td>` : ""}`
@@ -1076,6 +1083,7 @@ ROOT.addEventListener("submit", async (e) => {
     const f = new FormData(e.target);
     const inputs = {};
     for (const [k, v] of f.entries()) if (k.startsWith("in_") && v !== "") inputs[k.slice(3)] = Number(v);
+    for (const k of ["rm_bought_from", "rm_supplier", "rm_hs_code"]) if (f.get(k)) inputs[k] = f.get(k).trim();
     status($("rmStatus"), "Calculating…");
     try {
       await api(`/api/parts/${part.id}`, { method: "PUT", body: JSON.stringify({ compare_countries: f.getAll("compare_countries") }) });
@@ -1387,7 +1395,7 @@ const CMP_COLORS = ["#1f6feb", "#2da44e", "#bf8700", "#8250df", "#8b949e", "#096
 function renderCompare(res) {
   const ok = res.rows.filter((r) => !r.error);
   const seg = (r) => [r.components_inr.rm, r.components_inr.process, r.components_inr.tool, r.components_inr.packing, r.components_inr.other,
-    r.landed.freight + r.landed.insurance, r.landed.bcd + r.landed.sws + r.landed.igst - r.landed.igst_credit, r.landed.clearance + r.landed.inland];
+    r.landed.freight + r.landed.insurance, r.landed.bcd + r.landed.sws + (r.landed.add || 0) + r.landed.igst - r.landed.igst_credit, r.landed.clearance + r.landed.inland];
   const labels = ["RM", "Process", "Tool", "Packing", "Other", "Freight+ins.", "Duty+IGST net", "Clearance+inland"];
   const max = Math.max(...ok.map((r) => r.landed.landed), 1e-9);
   const bars = ok.map((r) => `<div style="display:flex;align-items:center;gap:6px;margin:2px 0"><b style="width:28px">${esc(r.country)}</b>
@@ -1398,17 +1406,20 @@ function renderCompare(res) {
   return `${ok.some((r) => r.is_example) ? '<p class="note"><span class="badge badge-example">EXAMPLE</span> Uses example rates and duties – not for negotiation.</p>' : ""}
     <div>${bars}</div><p class="note">${labels.map((l, i) => `<span style="color:${CMP_COLORS[i]}">■</span> ${l}`).join(" · ")}</p>
     <div class="table-wrap"><table class="cost-table"><thead><tr><th>Country</th><th class="num">Ex-works (local)</th><th class="num">USD</th><th class="num">Ex-works INR</th>
-      <th class="num">Freight+ins.</th><th class="num">BCD+SWS</th><th class="num">IGST</th><th class="num">IGST credit</th><th class="num">Landed INR</th>
+      <th class="num">Freight+ins.</th><th class="num">BCD+SWS</th><th class="num">Anti-dumping duty</th><th class="num">IGST</th><th class="num">IGST credit</th><th class="num">Landed INR</th>
       <th class="num">Forex −${res.fx_pct}% / +${res.fx_pct}%</th><th class="num">Tool cost (local)</th><th class="num">Tool ex-works INR</th><th class="num">Tool landed INR</th></tr></thead><tbody>
-    ${res.rows.map((r) => r.error ? `<tr><td>${esc(r.country)}</td><td colspan="12" class="empty">${esc(r.error)}</td></tr>` : `<tr class="${r.country === res.cheapest ? "total" : ""}">
+    ${res.rows.map((r) => r.error ? `<tr><td>${esc(r.country)}</td><td colspan="13" class="empty">${esc(r.error)}</td></tr>` : `<tr class="${r.country === res.cheapest ? "total" : ""}">
       <td>${esc(r.country)}</td><td class="calc num">${fmt(r.exw_local, 2)} ${esc(r.currency)}</td><td class="calc num">${fmt(r.exw_usd, 2)}</td><td class="calc num">${fmt(r.exw_inr, 2)}</td>
       <td class="calc num">${fmt(r.landed.freight + r.landed.insurance, 2)}</td><td class="calc num">${fmt(r.landed.bcd + r.landed.sws, 2)} <small>${esc(r.landed.duty_basis)}</small></td>
+      <td class="calc num" title="${esc(r.landed.add_note || "No anti-dumping duty on this HS code and country")}">${fmt(r.landed.add || 0, 2)}${r.landed.add_note ? " ⓘ" : ""}</td>
       <td class="calc num">${fmt(r.landed.igst, 2)}</td><td class="calc num">${fmt(r.landed.igst_credit, 2)}</td><td class="calc num"><b>${fmt(r.landed.landed, 2)}</b></td>
       <td class="calc num">${Object.entries(r.forex.scenario).filter(([k]) => k !== "0%").map(([, v]) => fmt(v, 2)).join(" / ")}</td>
       <td class="calc num">${fmt(r.tool.cost_local, 0)} ${esc(r.currency)}</td><td class="calc num">${fmt(r.tool.cost_inr, 0)}</td>
       <td class="calc num ${r.country === res.cheapest_tool ? "strong" : ""}">${fmt(r.tool.landed.landed, 0)}${r.country === res.cheapest_tool ? " ◀" : ""}</td></tr>`).join("")}</tbody></table></div>
     <p class="note">Part and tool made in each country with that country's approved rates; the landed cost adds freight, insurance, duty, IGST (credit shown apart),
-      clearance and inland transport in India. Cheapest tool landed: ${esc(res.cheapest_tool || "—")}.
+      clearance and inland transport in India. Anti-dumping duty (Rates page, category anti_dumping) by HS code, country and the part's supplier there.
+      ${ok.flatMap((r) => [["Part", r.landed], ["Tool", r.tool.landed]].filter(([, l]) => l.add_note).map(([w, l]) => `<br>${esc(r.country)} · ${w}: ${esc(l.add_note)}`)).join("")}
+      <br>Cheapest tool landed: ${esc(res.cheapest_tool || "—")}.
       <a class="link" href="/api/parts/${part.id}/country-comparison/export.xlsx?${q}">Excel</a> · <a class="link" href="/api/parts/${part.id}/country-comparison/export.pdf?${q}">PDF</a></p>`;
 }
 
@@ -1734,6 +1745,11 @@ function bomEditor(p, tr) {
       <td><input list="makeList" data-bf="make" value="${esc(l.make)}" placeholder="make" /></td>
       <td>${l.category === "bought_out" || l.std_part ? `<select data-bf="std_part">${spOpts(l)}</select>` : "—"}</td>
       <td><input type="number" min="0" step="any" data-bf="price_each" value="${own.price_each ?? ""}" placeholder="calculated" /></td>
+      <td>${l.grade || l.std_part || l.is_base ? `<select data-bf="bought_from"><option value="">master data</option>${(rmMeta?.countries || []).map((c) =>
+        `<option value="${esc(c.code)}" ${c.code === own.bought_from ? "selected" : ""}>${esc(c.code)}${c.code === "IN" ? " (local)" : ""}</option>`).join("")}</select>
+        <input data-bf="supplier" value="${esc(own.supplier || "")}" placeholder="supplier" />
+        <input data-bf="hs_code" value="${esc(own.hs_code || "")}" placeholder="HS code" size="8" />
+        ${(l.imports || []).map((x) => `<div class="note">${esc(x.item)}: from ${esc(x.bought_from)}, HS ${esc(x.hs_code)}, landed ${fmt(x.landed_inr, 2)} INR${x.unit === "INR/kg" ? "/kg" : ""}${x.add_inr ? ` incl. anti-dumping ${fmt(x.add_inr, 2)}` : ""} · ${esc(x.why)}</div>`).join("")}` : "—"}</td>
       <td class="calc num">${fmt(l.total, 0)}</td>
       <td class="row-actions"><button type="button" class="btn btn-outline small" data-bomsave>Save</button>
         ${Object.keys(own).length ? '<button type="button" class="btn btn-outline small" data-bomreset title="Back to the suggestion">Reset</button>' : ""}
@@ -1743,10 +1759,13 @@ function bomEditor(p, tr) {
     <p class="note">You normally do not need this table: click a value in the cost build-up and change the grade, price or base in the
       <b>traceability</b> window. Here every BOM line can be changed at once: suggested grade from Grade rules (or learned from your
       earlier parts), make from master data; Save recalculates the tool cost and remembers your choice for the next parts.
-      Price each is in INR and replaces the calculated cost of the line.</p>
+      Price each is in INR and replaces the calculated cost of the line. <b>Bought from</b> (R6): an imported steel, standard part or
+      mould base is priced landed in India (freight, duty, anti-dumping duty, IGST credit, clearance) by its HS code; "master data" =
+      Mould &amp; die database → Imported items; IN = local for this tool.</p>
+    ${(tr.import_notes || []).map((n) => `<p class="note">${esc(n)}</p>`).join("")}
     <datalist id="makeList">${ch.makes.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>
     <div class="table-wrap tall"><table class="cost-table bom-edit" id="bomTable"><thead><tr>${tr.dies ? "<th>Die</th>" : ""}<th>Element</th><th>Qty</th><th>Grade</th><th>Make</th>
-      <th>Standard part (part no.)</th><th>Price each (INR)</th><th class="num">Line (${esc(cur)})</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+      <th>Standard part (part no.)</th><th>Price each (INR)</th><th>Bought from (import)</th><th class="num">Line (${esc(cur)})</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
     <p class="status" id="bomStatus"></p>
     <details class="card add-insert"><summary class="btn btn-outline small">+ New grade</summary>
       <form id="newGrade" class="grid2">
