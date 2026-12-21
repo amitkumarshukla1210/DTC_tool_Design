@@ -15,4 +15,5 @@ backups/
 config/gpu_settings.json
 config/gpu_settings.tmp
 config/gpu_service_account.json
+config/password_view.key
 *.service-account.json

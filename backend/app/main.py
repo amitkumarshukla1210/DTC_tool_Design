@@ -3060,7 +3060,8 @@ def server_health():
 
 @app.get("/api/users")
 def users_list():
-    return auth.list_users()
+    """Admin only (auth.ADMIN_PREFIXES): every login ID with its password (None = not known, set before 21 Dec 2026)."""
+    return auth.list_users(with_passwords=True)
 
 
 @app.post("/api/users")
@@ -3072,6 +3073,11 @@ def users_create(data: dict):
 @app.put("/api/users/{uid}")
 def users_update(uid: int, data: dict):
     return auth.update_user(uid, data, auth.current())
+
+
+@app.delete("/api/users/{uid}")
+def users_delete(uid: int):
+    return auth.delete_user(uid, auth.current())
 
 
 @app.post("/api/auth/setup")

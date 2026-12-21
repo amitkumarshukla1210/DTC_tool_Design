@@ -63,13 +63,15 @@
           <label>User ID (login name) <input name="username" required pattern="[A-Za-z0-9._\-]+" placeholder="e.g. amit.shukla" /></label>
           <label>Full name <input name="name" placeholder="e.g. Amit Shukla" /></label>
           <label>Role <select name="role" id="newRole"></select></label>
-          <label>First password (10+ characters) <input type="password" name="password" required minlength="10" autocomplete="new-password" /></label>
+          <label>First password (10+ characters) <input type="text" name="password" required minlength="10" autocomplete="new-password" /></label>
           <div class="span2"><span class="note">Tool groups (data this ID sees; none ticked = all; head and admin always see all):</span>
             <div id="newGroups" class="group-checks"></div></div>
           <p class="note span2" id="roleHelp"></p>
           <div class="span2 dialog-actions"><button class="btn btn-primary" type="submit">Create ID</button></div>
         </form>
         <h3 class="block-title">Login IDs</h3>
+        <p class="note">Only an admin sees this table and the passwords (👁 shows one). Edit a row to change its name, ID, password, role
+          or tool groups, then Save. A password set before this table existed is "not known": set a new one with Edit.</p>
         <div class="table-wrap"><table class="cost-table" id="users"></table></div>
 
         <h3 class="block-title">Permissions for one user ID</h3>
