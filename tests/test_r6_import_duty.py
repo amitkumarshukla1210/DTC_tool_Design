@@ -212,9 +212,40 @@ def test_imported_item_without_hs_code_on_the_line_is_reported():
     pid = add_part(project("ADD4"))
     tr = tool(pid)
     gp = line(tr, "Guide pillar")
-    r = client.put(f"/api/parts/{pid}/tool-bom", json={"key": gp["key"], "line": {"std_part": "HAS-GP-25", "bought_from": "DE"}})
+    # a local Misumi part (no Imported items row, so no HS code) switched to "bought from Germany" on this line only
+    r = client.put(f"/api/parts/{pid}/tool-bom", json={"key": gp["key"], "line": {"std_part": "MIS-GP-25", "bought_from": "DE"}})
     assert r.status_code == 200 and r.json()["stored"] is False
-    assert "HAS-GP-25 is bought from DE but has no HS code" in r.json()["message"]       # not stored: told why, nothing guessed
+    assert "MIS-GP-25 is bought from DE but has no HS code" in r.json()["message"]       # not stored: told why, nothing guessed
+
+
+def test_foreign_standard_parts_are_imported_from_master_data():
+    """Owner's decision 21 Dec 2026: HASCO (DE), DME (US), YUDO (KR), Punch (JP), Danly (US) standard parts are imported:
+    Master data → Imported items has a row for each (EXAMPLE HS code and weight); Misumi / generic Indian parts stay local."""
+    approver()
+    rows = {r["item"]: r for r in client.get("/api/mould-db").json()["import_sources"] if r["kind"] == "standard_part"}
+    assert {k: (r["bought_from"], r["supplier"], r["hs_code"]) for k, r in rows.items()} == {
+        "HAS-GP-25": ("DE", "HASCO", "8480"), "DME-EP-6": ("US", "DME", "8480"), "YUDO-HN-1": ("KR", "YUDO", "8477"),
+        "PUN-PP-6": ("JP", "Punch Industry", "8207"), "DAN-SPR-25": ("US", "Danly", "7320")}
+    assert all(r["is_example"] and r["weight_kg"] > 0 for r in rows.values())
+    assert imported_items.seed_standard_parts() == {"import_sources": 0}              # never added twice
+    pid = add_part(project("ADD7"))
+    tr = tool(pid)
+    for code, from_ in (("DME-EP-6", "US"), ("MIS-EP-6", None)):
+        ep = line(tr, "Ejector pin")
+        r = client.put(f"/api/parts/{pid}/tool-bom", json={"key": ep["key"], "line": {"std_part": code}})
+        assert r.status_code == 200 and r.json()["stored"] is not False, r.text
+        e = line(client.get(f"/api/parts/{pid}/tool-cost/trace").json(), "Ejector pin")
+        assert e["std_part"] == code
+        if from_ is None:                                                              # Misumi India: plain catalogue price
+            assert e["imports"] == [] and e["total"] == pytest.approx(e["quantity"] * 160.0)
+            continue
+        imp = e["imports"][0]
+        assert (imp["bought_from"], imp["hs_code"], imp["supplier"]) == ("US", "8480", "DME")
+        assert not imp["why"].startswith("your choice")                                # from Master data, not the line
+        land = landed.import_cost(imp["exw_inr"], 0.04, "US", "8480", tr["as_of"], "sea", True, {}, "DME")
+        assert imp["landed_inr"] == pytest.approx(land["landed"]) and land["bcd"] > 0
+        assert e["total"] == pytest.approx(e["quantity"] * imp["landed_inr"]) and imp["landed_inr"] > imp["exw_inr"]
+        tr = client.get(f"/api/parts/{pid}/tool-cost/trace").json()
 
 
 # ---------- part made in India from imported raw material ----------
