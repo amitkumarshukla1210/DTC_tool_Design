@@ -342,7 +342,7 @@ def release_check(s, pl: float, cavity, core, cos_min: float = 0.2, offset: floa
     Returns {"cavity": places locked, "core": places locked, "where": [[x, y, z], ...] cavity places first, design mm}."""
     import numpy as np
     from .concept import _regions
-    out = {"cavity": 0, "core": 0, "where": []}
+    out = {"cavity": 0, "core": 0, "where": [], "places": []}
     try:
         sl = _Slicer(s, 0.2)
         tri = sl.v[sl.t]
@@ -362,9 +362,43 @@ def release_check(s, pl: float, cavity, core, cos_min: float = 0.2, offset: floa
                 if 2 * inside > len(top):
                     out[name] += 1
                     out["where"].append([round(float(v), 1) for v in c[top[0]]])          # a point on the face itself
+                    # R6 part 2: the place itself (box of its faces), so the side action that frees it can be shaped
+                    pts = tri[g].reshape(-1, 3)
+                    out["places"].append({"half": name, "box": [float(x) for x in (*pts.min(axis=0), *pts.max(axis=0))],
+                                          "at": [round(float(v), 1) for v in c[top[0]]], "area": float(area[g].sum()),
+                                          "ring": _ring(pts, c[g])})
     except Exception:  # noqa: BLE001 - a check that cannot run says nothing here; the design self-check reports it
         out["error"] = True
     return out
+
+
+def _ring(pts, cent):
+    """R6 part 2: a place that goes all round an axis along the opening direction (a groove or a thread round a hole or a
+    boss): its centre, radii, height and - when its faces climb round the axis (a helix, i.e. a thread) - its pitch.
+    None for any other place."""
+    import numpy as np
+    ctr = (pts.min(axis=0) + pts.max(axis=0))[:2] / 2
+    d = cent[:, :2] - ctr
+    r = np.hypot(d[:, 0], d[:, 1])
+    if len(r) < 12 or r.mean() < 1.0 or r.std() > 0.15 * r.mean():
+        return None
+    ang = np.degrees(np.arctan2(d[:, 1], d[:, 0])) % 360
+    if len(np.unique((ang // 10).astype(int))) < 34:              # not all round
+        return None
+    z = cent[:, 2]
+    helix = float(np.ptp(z)) > 0.5
+    pitch = None
+    if helix:
+        gaps = []
+        for b in range(36):
+            lv = np.sort(z[(ang // 10).astype(int) == b])
+            if len(lv) > 1:
+                dz = np.diff(lv)
+                gaps += [float(g) for g in dz if g > 0.5]
+        pitch = float(np.median(gaps)) if gaps else float(np.ptp(z))
+    return {"centre": [float(ctr[0]), float(ctr[1])], "r_min": float(r.min()), "r_max": float(r.max()),
+            "z0": float(pts[:, 2].min()), "z1": float(pts[:, 2].max()), "helix": helix,
+            "pitch": round(pitch, 2) if pitch else None}
 
 
 def _rot(p, axis: str, deg: float):
@@ -422,9 +456,21 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     backing = val("v:insert_backing_mm", rules("cavity_wall_mm"))
     sp = split_core_cavity(shape, axis, shrink, il, iw, backing, middle=part_type == "blow",
                            close_mm=rules("side_hole_close_mm", 0.0), step_mm=rules("side_hole_step_mm", 1.0))
+    steps = []
+    if part_type in ("plastic", "die_casting"):
+        from . import side_actions
+        try:                                    # R6 stage 82d: the parting line steps up under a bump / recess of the underside
+            steps = side_actions.step_parting(sp, part_type)
+        except Exception as exc:  # noqa: BLE001 - a flat parting line as before; the self-check names the places
+            sp["notes"] = sp["notes"] + [f"The stepped parting line could not be worked out ({exc})."]
     s, bb, H, pl, cavity, core, ha, hb = (sp[k] for k in ("part", "bb", "H", "pl", "cavity", "core", "ha", "hb"))
     notes = [f"Cavity and core = part × {1 + shrink:g} (shrinkage {rules('shrinkage_pct'):g} %)."] + sp["notes"] + \
         ["Vents at the parting line, polish and texture as the part drawing: by the mould designer."]
+    for k, g in enumerate(steps, start=1):
+        gb = g["box"]
+        notes.append(f"Stepped parting line (R6), step {k} of {len(steps)}: the core rises {g['height']:.1f} mm over "
+                     f"x {gb[0]:.0f} to {gb[3]:.0f}, y {gb[1]:.0f} to {gb[4]:.0f} mm ({g['places']} place(s) where a flat "
+                     "parting line left cavity steel under the part); the cavity is cut back to match.")
     if part_type == "blow":
         notes.append("Blow mould: parting plane through the middle.")
     # cavity centres
@@ -659,7 +705,8 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
            "pl": pl, "ha": ha, "hb": hb, "cells": cells, "il": il, "iw": iw, "L": L, "W": W, "ta": ta, "tb": tb, "tc": tc,
            "z_tc": z_tc, "z_ret": z_ret, "ej_ret_h": ej_ret_h, "ejection": ejection, "pocket_w": pocket_w, "base_mat": base_mat,
            "base_make": base_make, "core_mat": km, "stack": z_tc + (tc or 0) - z_bc if tc else (pl + ta) - (pl - tb),
-           "systems": systems, "cooling": cooling, "pocket_l": pocket_l, "side_holes": sp.get("side_holes") or []}
+           "systems": systems, "cooling": cooling, "pocket_l": pocket_l, "side_holes": sp.get("side_holes") or [],
+           "split": sp}
     mould_features.apply(ctx)
     # the moulded part (reference)
     comps.append(Comp("Moulded part (reference)", s, [(x, y, 0.0) for x, y in cells], kind="ref", size=(bb.xlen, bb.ylen, bb.zlen),
@@ -674,7 +721,19 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     des["gates"] = ctx.get("gates") or []
     des["cooling"] = [{k: v for k, v in c.items() if k != "xs"} for c in cooling]
     des["ops"] = sp["ops"]
-    des["release"] = sp.get("release") or {}
+    des["release"] = {k: v for k, v in (sp.get("release") or {}).items() if k != "places"}
+    # R6 part 2: what the side actions shaped from the part freed, and what is still open (design self-check)
+    acts = ctx.get("actions")
+    if acts is not None:
+        des["release"]["side_actions"] = {
+            "slides": [{"dir": list(a["dir"]), "stroke": a.get("stroke"), "kind": a["kind"], "at": a.get("at"),
+                        "scrape_mm3": a.get("scrape_mm3", 0.0)} for a in acts["slides"]],
+            "lifters": [{"dir": list(a["dir"]), "stroke": a["stroke"], "angle_deg": a["angle_deg"], "at": a["at"]}
+                        for a in acts["lifters"]],
+            "stepped": [{"at": a["at"]} for a in acts["stepped"]],
+            "steps": [{k: g[k] for k in ("at", "box", "height", "places")} for g in sp.get("steps") or []],
+            "threads": [{k: t[k] for k in ("pitch", "length", "turns", "r_out", "at")} for t in acts.get("threads") or []],
+            "open": acts["open"]}
     if ejection and tsp:
         # stage 78c: the room under the support plate between the spacer blocks, for support pillars (FEA correction of
         # the B plate): mould coordinates; keep_out = (x, y, r) of what passes through the ejector plates

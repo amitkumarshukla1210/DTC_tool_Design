@@ -57,7 +57,7 @@ FEA_ROWS = tuple((pt, "Strength check (FEA) of the load-carrying parts is within
 SELF_ROWS = tuple((pt, "Every feature of the part has a tool element (design self-check)", "review_needed == 0",
                    "The design self-check found features of the part the design does not tool yet (notes 'Designer review "
                    "needed' on the tool design): tool them, or waive this row with a comment.", 1)
-                  for pt in ("plastic", "die_casting", "foundry", "eps", "blow", "sheet_metal"))
+                  for pt in ("plastic", "die_casting", "foundry", "eps", "blow", "sheet_metal", "forging"))
 SYSTEM_ROWS = tuple((pt, "Mould systems checks pass (gate, overflow, ejection, cooling)", "systems_bad == 0",
                      "A Mould systems check fails: see Tool design → Mould systems.", 0) for pt in ("plastic", "die_casting", "foundry", "eps", "blow"))
 SIM = ("A flow simulation of the part is saved", "sim_runs >= 1", "No flow simulation is saved for this part: run one on the part page.", 0)

@@ -1620,9 +1620,10 @@ TOOL_INPUTS = {"cavities": "Cavities per tool", "hot_runner": "Hot runner", "sli
                "warranty": "Warranty / spares included",
                "route": "Machined: turned or milled", "stock_shape": "Machined: bar stock shape", "setups": "Machined: set-ups per part",
                "model": "Forged: 3D model is the machined part or the forging", "heat_treat_on": "Forged: heat treated",
-               "shot_blast_on": "Forged: shot blasted"}
+               "shot_blast_on": "Forged: shot blasted", "unscrew_drive": "Plastic: unscrewing core drive"}
 TOOL_FLAGS = ("hot_runner", "warranty", "heat_treat_on", "shot_blast_on")
-TOOL_CHOICES = {"route": ("turned", "milled"), "stock_shape": ("round", "hex", "square", "flat", "plate"), "model": ("machined", "forging")}
+TOOL_CHOICES = {"route": ("turned", "milled"), "stock_shape": ("round", "hex", "square", "flat", "plate"), "model": ("machined", "forging"),
+                "unscrew_drive": ("rack", "servo", "hydraulic")}
 TOOLED = tool_cost.PART_TYPES + ("sheet_metal", "machined", "fin", "forging")   # part types with a tool / fixture cost (fin: stage 60)
 
 
@@ -2371,7 +2372,10 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
-        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
+        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {},
+        unscrew=_unscrew_input(found, typed, cavities or typed.get("cavities") or cap["cavities_per_tool"], part_type),
+        stepped={"steps": int(found.get("steps") or 0), "step_mm": float(found.get("step_mm") or 0.0)},
+        part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
         part_length_mm=across[0], part_width_mm=across[1], part_height_mm=g["bbox_axes_mm"][pull],
         projected_area_cm2=g["projected_area_mm2"][pull] / 100, part_weight_g=t.value("weight"),
         part_volume_cm3=g["volume_cm3"], part_surface_cm2=g["surface_area_mm2"] / 100,
@@ -2400,8 +2404,12 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
         sources[k] = you if k in typed else {"type": "register", "note": "Default (none); set it under Tool features"}
     for k, n in (("slides_per_cavity", "slides"), ("lifters_per_cavity", "lifters")):
         if k not in typed and found[n]:
-            sources[k] = cad | {"note": f"Found in the 3D model (mould concept): {found[n]} {n[:-1]}(s) for "
-                                        f"{found['regions']} undercut region(s); type your own under Tool features"}
+            unshaped = int(found.get("open_" + n) or 0)
+            sources[k] = cad | {"note": (f"Found in the 3D model: {found[n]} {n[:-1]}(s) (R6: "
+                                         f"{found[n] - unshaped} shaped from the part, {unshaped} to be shaped by the designer)"
+                                         if "concept_slides" in found else
+                                         f"Found in the 3D model (mould concept): {found[n]} {n[:-1]}(s) for "
+                                         f"{found['regions']} undercut region(s)") + "; type your own under Tool features"}
     sources["warranty_on"] = you if "warranty" in typed else {"type": "register", "note": "Default: included"}
     if capture is not None:
         capture |= {"inp": inp, "sources": sources, "part": d, "rev": rev}
@@ -2414,6 +2422,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     r["process"] = d["process"]
     r["stage_c"] = {k: cap[k] for k in ("cavities_needed", "cavities_per_tool", "tools_for_capacity", "tools_for_life",
                                         "tool_sets_over_programme", "limited_by")} | {"note": stage_c}
+    r["unscrew"] = dict(inp.unscrew or {})            # R6 stage 82b: shown under Tool features
     return r
 
 
@@ -2728,6 +2737,35 @@ def bom_choices() -> dict:
 _FOUND: dict = {}
 
 
+def unscrew_time(part_id: int) -> float:
+    """R6 stage 82b: seconds per cycle the unscrewing cores add - a motor turns them at unscrew_rpm; a rack and gear turns
+    them while the mould opens (the opening is slower by unscrew_rack_extra_s). 0 when the part has no thread inside."""
+    try:
+        us = _tool_compute(part_id).get("unscrew") or {}
+    except Exception:  # noqa: BLE001 - no tool cost: no unscrewing time
+        return 0.0
+    if not us.get("cores"):
+        return 0.0
+    from . import side_actions
+    R = side_actions.rules("plastic")
+    if us.get("drive") == "rack":
+        return float(R["unscrew_rack_extra_s"])
+    return round(float(us.get("turns") or 0) / max(R["unscrew_rpm"], 1e-6) * 60, 2)
+
+
+def _unscrew_input(found: dict, typed: dict, cavities, part_type: str) -> dict:
+    """R6 stage 82b: the unscrewing cores of the tool cost - one per thread inside the part (found in the 3D model), the
+    drive you chose under Tool features or the rule's (rack and gear up to unscrew_rack_max_cavities, else servo)."""
+    threads = found.get("threads") or []
+    if part_type != "plastic" or not threads:
+        return {}
+    from . import side_actions
+    t = max(threads, key=lambda x: x["turns"])
+    dv, why = side_actions.drive(int(cavities or 1), typed.get("unscrew_drive"), t["turns"])
+    return {"cores": len(threads), "turns": t["turns"], "drive": dv, "why": why,
+            "detail": f"{len(threads)} thread(s), pitch {t['pitch']:g} mm, length {t['length']:g} mm, Ø{2 * t['r_out']:.1f} mm"}
+
+
 def _found_actions(rev: dict, part_type: str) -> dict:
     """Stage 78d: slides and lifters per cavity found in the 3D model (mould concept: undercut regions, one side action per
     side and group). Before, the tool cost and the mould design took only the typed number (default none), so a part with
@@ -2738,6 +2776,9 @@ def _found_actions(rev: dict, part_type: str) -> dict:
     if part_type not in ("plastic", "die_casting", "eps", "foundry") or not rev or not rev.get("file_id"):
         return none
     rules = {k: (r["value"], r["is_example"]) for k, r in sorted(mould_db.sizing_rules(part_type).items()) if k.startswith("undercut")}
+    from . import side_actions
+    if part_type in side_actions.TYPES:
+        rules["side_actions"] = side_actions.rules(part_type)
     try:
         with db.engine().connect() as conn:
             row = conn.execute(select(db.files).where(db.files.c.id == rev["file_id"])).mappings().first()
@@ -2756,6 +2797,20 @@ def _found_actions(rev: dict, part_type: str) -> dict:
         out = {"slides": int(res["slides"]), "lifters": int(res["lifters"]), "regions": len(res["regions"])}
     except Exception:  # noqa: BLE001 - no model or no concept: none found, as before
         out = none
+    if out is not none and part_type in side_actions.TYPES:
+        # R6 part 2: the slides and lifters the mould design shapes from the part (one per side group: holes, grooves,
+        # threads, hooks; a lifter per inside undercut). The concept alone missed undercuts seen from below and counted
+        # steps of the parting line as slides.
+        try:
+            from .geometry import load_step
+            f = side_actions.found(load_step(str(path)), part_type, res["opening_axis"])
+            out = out | {"slides": f["slides"], "lifters": f["lifters"] if part_type == "plastic" else 0,
+                         "concept_slides": out["slides"], "concept_lifters": out["lifters"], "stepped": f["stepped"],
+                         "steps": f.get("steps", 0), "step_mm": f.get("step_mm", 0.0),
+                         "open_slides": f.get("open_slides", 0), "open_lifters": f.get("open_lifters", 0),
+                         "open": f["open"], "threads": f.get("threads") or []}
+        except Exception:  # noqa: BLE001 - the concept count stays
+            pass
     _FOUND[key] = out
     return out
 
@@ -2951,7 +3006,8 @@ def tool_summary(d: dict) -> dict:
         out["problem"] = f"The tool cost could not be worked out ({type(exc).__name__}: {exc})."
         return out
     out["live"] = {"cavities": r["cavities"], "tools_count": r["tools_count"], "stage_c": r["stage_c"],
-                   "country": r["country"], "currency": r["currency"], "part_type": r["part_type"]}
+                   "country": r["country"], "currency": r["currency"], "part_type": r["part_type"],
+                   "unscrew": r.get("unscrew") or {}}
     if r["missing"]:
         out["problem"] = " ".join(r["missing"])
     elif latest is None:
@@ -4974,6 +5030,7 @@ def flow_simulation_run(part_id: int, gates: int = 1, gate_point: list | None = 
             gate_point, gates = (gd["points"] or None), max(gates, len(gd["points"]))
     if part_type == "plastic":                    # stage 80 R6: the moulded-in inserts, where the 3D assembly placed them
         facts = facts | {"insert_places": insert_places(part_id)}
+        facts = facts | {"unscrew_s": unscrew_time(part_id)}       # R6 stage 82b: turning the unscrewing cores out
     try:
         res = flow_sim.run(verts, tris, part_type, flow_sim.material(d["material"]), process_params.window(d["material"]),
                            facts | {"density_g_cm3": density},

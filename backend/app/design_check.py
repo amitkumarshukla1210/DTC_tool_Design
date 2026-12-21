@@ -10,6 +10,8 @@ open until it is cleared.
                                side action whose shape is cut from the part (side core of a hole), not left to the designer;
                                each half comes off the part along the opening (release check: no face locks the cavity or
                                the core, stage 78e)
+    forging dies               the finisher impression: no undercut locks a die half, walls have draft, the flash is thick
+                               enough and fits the gutter, the parting plane is at the largest section (R6 part 2)
     sheet-metal dies           every hole of the 3D model has a punch in some die (flat piercing or cam piercing); no hole
                                is so close to a bend that piercing it flat cracks or distorts it (crack check, red)
 Only facts are compared here; every limit comes from master data (sizing / design / crack rules).
@@ -41,14 +43,33 @@ def _mould(part_id: int, rev: dict, des: dict) -> None:
     cores = sum(1 for c in comps if c.name.startswith("Side core box"))
     per_cavity = max(1, sum(len(c.locs) for c in comps if c.name == "Cavity insert"))
     covered = (shaped // per_cavity if shaped else 0) + cores
-    if found["slides"] > covered:
-        _say(des, f"{found['slides'] - covered} undercut(s) found in the 3D model are not holes through a side wall (e.g. a "
+    if found["slides"] - int(found.get("open_slides") or 0) > covered:      # R6: unshaped places have their own notes
+        _say(des, f"{found['slides'] - int(found.get('open_slides') or 0) - covered} undercut(s) found in the 3D model are not holes through a side wall (e.g. a "
                   "snap fit, boss, rib or outside thread): no side core is cut for them - shape the slide face from the part "
                   "and check the slide stroke.")
+    rel = des.get("release") or {}
+    acts = rel.get("side_actions")
+    if acts is not None:
+        # R6 part 2: slides and lifters were shaped from the part; only what none of them frees is left to the designer
+        lifted = sum(1 for c in comps if c.name.startswith("Lifter ") and any("shaped from the part" in str(x)
+                                                                               for x in (c.notes or [])))
+        if found["lifters"] - int(found.get("open_lifters") or 0) > lifted // per_cavity:
+            _say(des, f"{found['lifters'] - int(found.get('open_lifters') or 0) - lifted // per_cavity} inward undercut(s) need lifters that could not be shaped "
+                      "- shape them from the part and check the lifter angle and stroke.")
+        for o in acts.get("open") or []:
+            half = "cavity cannot lift off" if o["half"] == "cavity" else "core cannot draw out of"
+            _say(des, f"a place where the {half} the part at {_at([o['at']])} is not freed by a shaped slide or lifter "
+                      f"({o['why']}): shape the side action by hand.")
+        if acts.get("stepped"):
+            _say(des, f"{len(acts['stepped'])} place(s) where the cavity cannot lift off the part with a flat parting line "
+                      f"(a bump or ledge on the outside wall), at {_at([a['at'] for a in acts['stepped']])}: it needs a "
+                      "stepped parting line (a step under them).")
+        if separated and rel.get("error"):
+            _say(des, "the release check (can each half come off the part) could not run: check the draft by hand.")
+        return
     if found["lifters"]:
         _say(des, f"{found['lifters']} inward undercut(s) need lifters: the lifter heads are not shaped - shape them from "
                   "the part and check the lifter angle and stroke.")
-    rel = des.get("release") or {}
     if separated and rel.get("error"):
         _say(des, "the release check (can each half come off the part) could not run: check the draft by hand.")
     where = rel.get("where") or []
@@ -106,6 +127,10 @@ def apply(part_id: int, rev: dict, designs: list) -> list:
                 _mould(part_id, rev, des)
         elif pt == "sheet_metal":
             _sheet(part_id, designs)
+        elif pt == "forging":                 # R6 part 2: forging die self-check (undercut, draft, flash, parting plane)
+            for _, des in designs:
+                for text in (des.get("self_check") or {}).get("issues") or []:
+                    _say(des, text)
     except Exception as exc:  # noqa: BLE001 - a self-check must never stop a design; say so instead
         _say(designs[-1][1], f"the design self-check could not run ({exc}); check the design by hand.")
     for _, des in designs:
