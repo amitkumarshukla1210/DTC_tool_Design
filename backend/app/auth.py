@@ -9,7 +9,11 @@
                       manage both on Admin → Users, roles & permissions.
     who               the logged-in user is the author of every history record and the approver of every rate approval
 
-Passwords: scrypt with a random salt (standard library). Sessions: a random token in an HttpOnly cookie; only its SHA-256 is stored.
+Passwords: scrypt with a random salt (standard library) - the login check uses only this one-way copy. On the owner's
+request (21 Dec 2026) an admin can also see the passwords: an encrypted copy (Fernet) is kept, readable only with the key file
+(DTC_PASSWORD_KEY_FILE; Windows kit: DTC_Data/keys/password_view.key, kept over updates, not in the backup ZIPs; else
+config/password_view.key) - never in the project database, its backups or GitHub. Passwords set before this exist only
+one-way: the admin sees "not known" until one is set again. Sessions: a random token in an HttpOnly cookie; only its SHA-256 is stored.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import hmac
 import os
 import secrets
 from datetime import datetime, timedelta
+from pathlib import Path
 
 from sqlalchemy import select
 
@@ -56,6 +61,7 @@ RATE_PATHS = ("/api/rates", "/api/settings", "/api/price-master")
 BOT_PATHS = ("/api/bot/",)
 
 _user: contextvars.ContextVar = contextvars.ContextVar("dtc_user", default=None)
+_session: contextvars.ContextVar = contextvars.ContextVar("dtc_session", default=None)   # this request's login cookie
 
 
 class AuthError(Exception):
@@ -84,6 +90,15 @@ def set_current(user: dict | None):
 
 def reset(token) -> None:
     _user.reset(token)
+
+
+def set_session(cookie: str | None):
+    """The login (cookie) of this request, so a change of one's own password or ID keeps this login and ends the others."""
+    return _session.set(cookie)
+
+
+def reset_session(token) -> None:
+    _session.reset(token)
 
 
 def has_role(minimum: str, user: dict | None = None) -> bool:
@@ -243,6 +258,40 @@ def hash_password(password: str) -> str:
     return f"scrypt${salt.hex()}${h.hex()}"
 
 
+def key_file() -> Path:
+    return Path(os.environ.get("DTC_PASSWORD_KEY_FILE") or Path(__file__).resolve().parents[2] / "config" / "password_view.key")
+
+
+def _fernet(create: bool):
+    from cryptography.fernet import Fernet
+    f = key_file()
+    if not f.exists():
+        if not create:
+            return None
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(Fernet.generate_key())
+        try:
+            os.chmod(f, 0o600)
+        except OSError:
+            pass
+    return Fernet(f.read_bytes().strip())
+
+
+def seal_password(password: str) -> str:
+    """The encrypted copy an admin can read (owner's decision 21 Dec 2026)."""
+    return _fernet(True).encrypt(password.encode()).decode()
+
+
+def open_password(sealed: str | None) -> str | None:
+    if not sealed:
+        return None
+    try:
+        f = _fernet(False)
+        return f.decrypt(sealed.encode()).decode() if f else None
+    except Exception:                          # key file replaced or lost: the password cannot be shown
+        return None
+
+
 def check_password(password: str, stored: str) -> bool:
     try:
         _, salt, h = stored.split("$")
@@ -273,10 +322,15 @@ def _public(u) -> dict:
             "last_login": u["last_login"].isoformat(timespec="seconds") if u["last_login"] else None}
 
 
-def create_user(username: str, password: str, role: str = "engineer", name: str = "", groups: list | None = None) -> dict:
+def _username(username: str) -> str:
     username = (username or "").strip().lower()
     if not username or not username.replace(".", "").replace("_", "").replace("-", "").isalnum():
         raise AuthError("The user name may only have letters, digits, . _ -", 400)
+    return username
+
+
+def create_user(username: str, password: str, role: str = "engineer", name: str = "", groups: list | None = None) -> dict:
+    username = _username(username)
     if role not in ROLES:
         raise AuthError(f"Role must be one of {', '.join(ROLES)}.", 400)
     _check_new_password(password)
@@ -284,7 +338,8 @@ def create_user(username: str, password: str, role: str = "engineer", name: str 
         if conn.execute(select(db.users.c.id).where(db.users.c.username == username)).first():
             raise AuthError(f"User '{username}' already exists.", 400)
         gl = _groups(groups)
-        uid = conn.execute(db.users.insert().values(username=username, name=name.strip(), password_hash=hash_password(password), role=role,
+        uid = conn.execute(db.users.insert().values(username=username, name=name.strip(), password_hash=hash_password(password),
+                                                     password_view=seal_password(password), role=role,
                                                      active=True, groups=gl)).inserted_primary_key[0]
         log(conn, "user", uid, "created", {"username": username, "role": role, "name": name.strip(), "groups": gl})
     return get_user(uid)
@@ -298,9 +353,11 @@ def get_user(uid: int) -> dict:
     return _public(u)
 
 
-def list_users() -> list[dict]:
+def list_users(with_passwords: bool = False) -> list[dict]:
+    """with_passwords: for an admin only - each user's password, or None when it is not known (set before 21 Dec 2026)."""
     with db.engine().connect() as conn:
-        return [_public(u) for u in conn.execute(select(db.users).order_by(db.users.c.username)).mappings()]
+        rows = list(conn.execute(select(db.users).order_by(db.users.c.username)).mappings())
+    return [_public(u) | ({"password": open_password(u.get("password_view"))} if with_passwords else {}) for u in rows]
 
 
 def update_user(uid: int, data: dict, by: dict) -> dict:
@@ -318,10 +375,16 @@ def update_user(uid: int, data: dict, by: dict) -> dict:
     if data.get("password"):
         _check_new_password(data["password"])
         vals["password_hash"] = hash_password(data["password"])
+        vals["password_view"] = seal_password(data["password"])
     with db.engine().begin() as conn:
         old = conn.execute(select(db.users).where(db.users.c.id == uid)).mappings().first()
         if not old:
             raise AuthError(f"User {uid} does not exist.", 404)
+        if data.get("username") and _username(data["username"]) != old["username"]:      # the login ID itself
+            new = _username(data["username"])
+            if conn.execute(select(db.users.c.id).where(db.users.c.username == new)).first():
+                raise AuthError(f"User '{new}' already exists.", 400)
+            vals["username"] = new
         new_role, new_active = vals.get("role", old["role"]), vals.get("active", old["active"])
         if old["role"] == "admin" and (new_role != "admin" or not new_active):
             others = conn.execute(select(db.users.c.id).where((db.users.c.role == "admin") & db.users.c.active & (db.users.c.id != uid))).first()
@@ -329,14 +392,38 @@ def update_user(uid: int, data: dict, by: dict) -> dict:
                 raise AuthError("There must always be one active admin.", 400)
         if vals:
             conn.execute(db.users.update().where(db.users.c.id == uid).values(**vals))
-            detail = {k: {"old": old[k], "new": v} for k, v in vals.items() if k != "password_hash" and (old[k] or ([] if k == "groups" else old[k])) != v}
+            detail = {k: {"old": old[k], "new": v} for k, v in vals.items() if k not in ("password_hash", "password_view") and (old[k] or ([] if k == "groups" else old[k])) != v}
             if "password_hash" in vals:
                 detail["password"] = "changed"
             if detail:
                 log(conn, "user", uid, "updated", {"username": old["username"], **detail})
-        if "active" in vals and not vals["active"] or "password_hash" in vals:
-            conn.execute(db.sessions.delete().where(db.sessions.c.user_id == uid))      # log the user out everywhere
+        if "active" in vals and not vals["active"] or "password_hash" in vals or "username" in vals:
+            gone = db.sessions.delete().where(db.sessions.c.user_id == uid)            # log the user out everywhere
+            mine = _session.get()
+            if by and by.get("id") == uid and mine and vals.get("active", True):
+                gone = gone.where(db.sessions.c.token_hash != _hash(mine))             # own change: this screen stays logged in
+            conn.execute(gone)
     return get_user(uid)
+
+
+def delete_user(uid: int, by: dict | None) -> dict:
+    """Remove a login ID (owner's decision 21 Dec 2026): it can never log in again; its name stays in the history it wrote.
+    Not yourself, and never the last active admin."""
+    with db.engine().begin() as conn:
+        old = conn.execute(select(db.users).where(db.users.c.id == uid)).mappings().first()
+        if not old:
+            raise AuthError(f"User {uid} does not exist.", 404)
+        if by and by.get("id") == uid:
+            raise AuthError("You cannot delete your own ID.", 400)
+        if old["role"] == "admin" and old["active"]:
+            others = conn.execute(select(db.users.c.id).where((db.users.c.role == "admin") & db.users.c.active & (db.users.c.id != uid))).first()
+            if not others:
+                raise AuthError("There must always be one active admin.", 400)
+        conn.execute(db.sessions.delete().where(db.sessions.c.user_id == uid))
+        conn.execute(db.user_permission_overrides.delete().where(db.user_permission_overrides.c.user_id == uid))
+        conn.execute(db.users.delete().where(db.users.c.id == uid))
+        log(conn, "user", uid, "deleted", {"username": old["username"], "name": old["name"], "role": old["role"]})
+    return {"deleted": old["username"]}
 
 
 # ---------- sessions ----------

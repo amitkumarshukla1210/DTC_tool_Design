@@ -685,6 +685,7 @@ users = Table(
     Column("username", String(80), nullable=False, unique=True),
     Column("name", String(200), default=""),
     Column("password_hash", String(300), nullable=False),
+    Column("password_view", String(500)),              # encrypted copy, shown only to an admin (key: auth.key_file())
     Column("role", String(20), nullable=False),        # viewer, engineer, approver, head, admin
     Column("active", Boolean, default=True),
     Column("groups", JSON),                            # tool groups the user sees (scope.py); empty = all

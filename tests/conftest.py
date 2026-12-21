@@ -18,6 +18,7 @@ def master_data_copy(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'projects.sqlite'}")
     monkeypatch.setenv("DTC_STORAGE_FOLDER", str(tmp_path / "storage"))
     monkeypatch.setenv("DTC_BACKUP_FOLDER", str(tmp_path / "backups"))
+    monkeypatch.setenv("DTC_PASSWORD_KEY_FILE", str(tmp_path / "password_view.key"))
     # logins are on by default; the tests run without them unless a test turns them on (test_server_mode)
     monkeypatch.setenv("DTC_MODE", "local")
     # output packs are made in the test process (stage 77m makes them in their own process in the app; the tests that

@@ -51,17 +51,41 @@ function groupBoxes(have, name = "") {
   return (info.groups || []).map((g) => `<label class="flag"><input type="checkbox" ${name ? `name="${name}"` : ""} data-g="${esc(g.key)}" value="${esc(g.key)}" ${have.includes(g.key) ? "checked" : ""} />${esc(g.label)}</label>`).join(" ");
 }
 
-async function loadUsers() {
-  users = await api("/api/users");
-  $("users").innerHTML = `<thead><tr><th>User ID</th><th>Full name</th><th>Role</th><th>Tool groups (none = all)</th><th>Active</th><th>Last login</th>
-    <th>New password</th><th></th></tr></thead><tbody>${users.map((u) => `<tr data-id="${u.id}">
-    <td><b>${esc(u.username)}</b></td><td><input data-f="name" value="${esc(u.name)}" /></td>
+// Login IDs (owner's request 21 Dec 2026): User name, User ID, Password (admin sees it), Role, Tool groups, Active, Last login,
+// Action. A row is read-only until Edit; Save stores it, Delete removes the ID (its name stays in the history).
+let editing = null;
+const pwCell = (u) => u.password == null
+  ? '<span class="note" title="Set before the admin could see passwords: type a new one with Edit">not known – set a new one</span>'
+  : `<span class="pw" data-pw="${esc(u.password)}">••••••••</span> <button type="button" class="link-btn" data-eye title="Show / hide">👁</button>`;
+function userRow(u) {
+  const me = info.me && info.me.id === u.id;
+  if (editing === u.id) {
+    return `<tr data-id="${u.id}" class="editing"><td><input data-f="name" value="${esc(u.name)}" /></td>
+    <td><input data-f="username" value="${esc(u.username)}" pattern="[A-Za-z0-9._\\-]+" /></td>
+    <td><input type="text" data-f="password" placeholder="leave empty = keep" autocomplete="new-password" minlength="10" /></td>
     <td><select data-f="role">${info.roles.map((r) => `<option ${r === u.role ? "selected" : ""}>${r}</option>`).join("")}</select></td>
     <td class="group-checks">${groupBoxes(u.groups || [])}</td>
-    <td><label class="flag"><input type="checkbox" data-f="active" ${u.active ? "checked" : ""} />${u.active ? "active" : "blocked"}</label></td>
+    <td><label class="flag"><input type="checkbox" data-f="active" ${u.active ? "checked" : ""} />active</label></td>
     <td>${esc((u.last_login || "—").replace("T", " "))}</td>
-    <td><input type="password" data-f="password" placeholder="leave empty" autocomplete="new-password" minlength="10" /></td>
-    <td><button class="btn btn-outline small" data-save type="button">Save</button></td></tr>`).join("")}</tbody>`;
+    <td class="row-actions"><button class="btn btn-primary small" data-save type="button">Save</button>
+      <button class="btn btn-outline small" data-cancel type="button">Cancel</button></td></tr>`;
+  }
+  const groups = (u.groups || []).map((g) => (info.groups || []).find((x) => x.key === g)?.label || g).join(", ") || "all";
+  return `<tr data-id="${u.id}"><td>${esc(u.name || "—")}</td><td><b>${esc(u.username)}</b>${me ? ' <span class="note">(you)</span>' : ""}</td>
+    <td>${pwCell(u)}</td><td>${esc(u.role)}</td><td>${esc(groups)}</td><td>${u.active ? "active" : "blocked"}</td>
+    <td>${esc((u.last_login || "—").replace("T", " "))}</td>
+    <td class="row-actions"><button class="btn btn-outline small" data-edit type="button">Edit</button>
+      ${me ? "" : '<button class="btn btn-outline small" data-delete type="button">Delete</button>'}</td></tr>`;
+}
+function renderUsers() {
+  $("users").innerHTML = `<thead><tr><th>User name</th><th>User ID</th><th>User password</th><th>Role</th><th>Tool groups (none = all)</th>
+    <th>Active</th><th>Last login</th><th>Action</th></tr></thead><tbody>${users.map(userRow).join("")}</tbody>`;
+}
+
+async function loadUsers() {
+  users = await api("/api/users");
+  editing = null;
+  renderUsers();
   const current = $("overrideUser").value;
   $("overrideUser").innerHTML = users.map((u) => `<option value="${u.id}">${esc(u.username)} (${esc(u.role)})</option>`).join("");
   if (users.some((u) => String(u.id) === current)) $("overrideUser").value = current;
@@ -70,14 +94,38 @@ async function loadUsers() {
 }
 $("newRole").addEventListener("change", (e) => ($("roleHelp").textContent = ROLE_HELP[e.target.value] || ""));
 $("users").addEventListener("click", async (e) => {
+  const tr = e.target.closest("tr[data-id]");
+  if (!tr) return;
+  const id = Number(tr.dataset.id), u = users.find((x) => x.id === id);
+  if (e.target.matches("[data-eye]")) {
+    const span = tr.querySelector(".pw");
+    span.textContent = span.textContent.startsWith("•") ? span.dataset.pw : "••••••••";
+    return;
+  }
+  if (e.target.matches("[data-edit]")) { editing = id; renderUsers(); return; }
+  if (e.target.matches("[data-cancel]")) { editing = null; renderUsers(); return; }
+  if (e.target.matches("[data-delete]")) {
+    if (!confirm(`Delete the ID '${u.username}'? It can no longer log in. Its name stays in the history of what it changed.`)) return;
+    try {
+      await api(`/api/users/${id}`, { method: "DELETE" });
+      status($("status"), `ID '${u.username}' deleted.`, "ok");
+      await loadUsers();
+    } catch (err) {
+      status($("status"), err.message, "error");
+    }
+    return;
+  }
   if (!e.target.matches("[data-save]")) return;
-  const tr = e.target.closest("tr"), data = {};
+  const data = {};
   tr.querySelectorAll("[data-f]").forEach((el) => { data[el.dataset.f] = el.type === "checkbox" ? el.checked : el.value; });
   data.groups = [...tr.querySelectorAll("[data-g]:checked")].map((el) => el.dataset.g);
   if (!data.password) delete data.password;
   try {
-    await api(`/api/users/${tr.dataset.id}`, { method: "PUT", body: JSON.stringify(data) });
-    status($("status"), "Saved.", "ok");
+    await api(`/api/users/${id}`, { method: "PUT", body: JSON.stringify(data) });
+    const self = info.me && info.me.id === id, changed = data.password || data.username !== u.username;
+    status($("status"), "Saved." + (!changed ? "" : self
+      ? " You stay logged in here; your other devices are logged out. Next time log in with the new " + (data.password ? "password." : "user ID.")
+      : " This user is logged out and uses the new " + (data.password ? "password" : "user ID") + " from now on."), "ok");
     await loadUsers();
   } catch (err) {
     status($("status"), err.message, "error");
@@ -102,7 +150,7 @@ $("pwForm").addEventListener("submit", async (e) => {
   try {
     await api("/api/auth/password", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
     e.target.reset();
-    status($("status"), "Password changed. Log in again on other devices.", "ok");
+    status($("status"), "Password changed. You stay logged in here; log in again on other devices.", "ok");
   } catch (err) {
     status($("status"), err.message, "error");
   }
