@@ -155,9 +155,10 @@
         <label>Item <input name="item" required /></label>
         <label>Country (blank = global, e.g. forex) <input name="country" maxlength="3" /></label>
         <label>Valid from month <input type="month" name="month" required /></label>
+        <label>Valid to month (blank = no end; e.g. when an anti-dumping duty ends) <input type="month" name="valid_to" /></label>
         <label>Value <input type="number" step="any" min="0" name="value" required /></label>
         <label>Currency <input name="currency" maxlength="3" placeholder="INR, USD …" /></label>
-        <label>Unit <input name="unit" placeholder="INR/kWh, %, …" /></label>
+        <label>Unit <input name="unit" placeholder="INR/kWh, %, USD/kg …" /></label>
         <label>Fetched date <input type="date" name="fetched_date" /></label>
         <label class="span2">Source <input name="source" placeholder="e.g. MSEDCL HT industrial tariff order 2026" /></label>
         <label class="span2">Source URL <input type="url" name="source_url" placeholder="https://…" /></label>

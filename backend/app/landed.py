@@ -6,7 +6,8 @@ logistics; imports to India then add
 
     freight (sea / air, per kg) + insurance (% of ex-works + freight) = CIF (assessable value)
     + Basic Customs Duty (HS code and origin, preferential FTA rate when you tick it) + SWS (% of BCD)
-    + IGST (% of CIF + BCD + SWS; credit shown separately when claimable) + clearance + inland transport (per kg)
+    + anti-dumping duty (R6: HS code, origin and supplier; % of CIF or an amount per kg; none after it ends)
+    + IGST (% of CIF + BCD + SWS + anti-dumping; credit shown separately when claimable) + clearance + inland transport (per kg)
 
 Every rate is an approved version in the rate library (categories freight, duty, import, process_unit); the HS codes
 are master data (Mould & die database → HS codes). Nothing is calculated that is not a rate times a quantity.
@@ -37,13 +38,66 @@ def _rate(used: dict, cat: str, item: str, country: str, as_of: str, optional: b
     return r["value"]
 
 
-def import_cost(exw: float, weight_kg: float, origin: str, hs: str, as_of: str, mode: str, use_fta: bool, used: dict) -> dict:
+ADD_CATEGORY = "anti_dumping"
+
+
+def add_item(hs: str, supplier: str = "") -> str:
+    """Rate-library item of an anti-dumping duty: the HS code, or "HS | supplier" for a supplier's own rate."""
+    return f"{hs} | {supplier.strip()}" if supplier and supplier.strip() else str(hs)
+
+
+def anti_dumping(used: dict, hs: str, origin: str, supplier: str, as_of: str, cif: float, weight_kg: float) -> dict:
+    """Anti-dumping duty (R6) of one item imported from `origin`, in INR.
+
+    Rate library category anti_dumping, country = origin, item = HS code (all other suppliers) or "HS | supplier"
+    (that supplier's own rate). The HS code of the item and then its shorter headings (8 → 6 → 4 digits) are tried, the
+    supplier's own rate first. Unit "%" = % of the assessable value (CIF); a unit with "kg" (e.g. USD/kg) = amount per kg in
+    the rate's currency, at the approved forex. A rate past its valid_to month is ended: no duty, with a note."""
+    out = {"add": 0.0, "add_basis": "", "add_note": "", "add_rate": None}
+    if origin == HOME:
+        return out
+    hs = str(hs or "").strip()
+    heads = [hs[:n] for n in range(len(hs), 3, -1) if n % 2 == 0 or n == len(hs)] or [hs]
+    tries = ([(h, supplier) for h in heads] if supplier and supplier.strip() else []) + [(h, "") for h in heads]
+    for h, sup in tries:
+        try:
+            r = rates.lookup(ADD_CATEGORY, add_item(h, sup), origin, as_of)
+        except rates.RateMissing:
+            continue
+        who = f"supplier {sup}" if sup else "all suppliers" + (f" (no own rate for {supplier})" if supplier and supplier.strip() else "")
+        if r.get("valid_to") and as_of > r["valid_to"]:
+            out["add_note"] = (f"Anti-dumping duty on HS {h} from {origin} ({who}) ended {r['valid_to']}: "
+                               f"none for {as_of}.")
+            used[r["id"]] = r
+            return out
+        used[r["id"]] = r
+        unit = str(r.get("unit") or "%")
+        if "kg" in unit.lower():
+            cur = (r.get("currency") or "INR").upper()
+            fx = 1.0 if cur == "INR" else _rate(used, "forex", cur, "", as_of)
+            out["add"] = r["value"] * fx * weight_kg
+            out["add_basis"] = f"{r['value']:g} {cur}/kg × {weight_kg:g} kg" + (f" × {fx:g} INR/{cur}" if cur != "INR" else "")
+        else:
+            out["add"] = cif * r["value"] / 100
+            out["add_basis"] = f"{r['value']:g} % of CIF"
+        out["add_note"] = (f"Anti-dumping duty HS {h} from {origin}, {who}: {out['add_basis']}"
+                           + (f", until {r['valid_to']}" if r.get("valid_to") else "") + ".")
+        out["add_rate"] = {"id": r["id"], "item": r["item"], "country": r["country"], "value": r["value"], "unit": unit,
+                           "currency": r.get("currency") or "", "month": r["month"], "valid_to": r.get("valid_to") or "",
+                           "is_example": r["is_example"]}
+        return out
+    return out
+
+
+def import_cost(exw: float, weight_kg: float, origin: str, hs: str, as_of: str, mode: str, use_fta: bool, used: dict,
+                supplier: str = "") -> dict:
     """Landed cost in India of one item (INR) with every step."""
     inland = _rate(used, "process_unit", "Transport (per kg)", HOME, as_of) * weight_kg
     if origin == HOME:
-        return {"exw": exw, "freight": 0.0, "insurance": 0.0, "cif": exw, "bcd_pct": 0.0, "bcd": 0.0, "sws": 0.0, "igst_pct": 0.0, "igst": 0.0,
+        return {"exw": exw, "freight": 0.0, "insurance": 0.0, "cif": exw, "bcd_pct": 0.0, "bcd": 0.0, "sws": 0.0, "add": 0.0,
+                "add_basis": "", "add_note": "", "add_rate": None, "igst_pct": 0.0, "igst": 0.0,
                 "clearance": 0.0, "inland": inland, "landed_with_igst": exw + inland, "igst_credit": 0.0, "landed": exw + inland,
-                "duty_basis": "domestic: no import duty", "hs": hs}
+                "duty_basis": "domestic: no import duty", "hs": hs, "supplier": supplier}
     freight = _rate(used, "freight", f"{mode}_per_kg", origin, as_of) * weight_kg
     insurance = _rate(used, "import", "insurance_pct", "", as_of) / 100 * (exw + freight)
     cif = exw + freight + insurance
@@ -51,15 +105,26 @@ def import_cost(exw: float, weight_kg: float, origin: str, hs: str, as_of: str, 
     bcd_pct = fta if fta is not None else _rate(used, "duty", f"bcd_pct:{hs}", origin, as_of)
     bcd = cif * bcd_pct / 100
     sws = bcd * _rate(used, "duty", "sws_pct", HOME, as_of) / 100
+    ad = anti_dumping(used, hs, origin, supplier, as_of, cif, weight_kg)
     igst_pct = _rate(used, "duty", f"igst_pct:{hs}", HOME, as_of)
-    igst = (cif + bcd + sws) * igst_pct / 100
+    igst = (cif + bcd + sws + ad["add"]) * igst_pct / 100
     clearance = cif * _rate(used, "import", "clearance_pct", HOME, as_of) / 100
     claim = bool(master_data.parameters("all").get("igst_claimable"))
-    gross = cif + bcd + sws + igst + clearance + inland
+    gross = cif + bcd + sws + ad["add"] + igst + clearance + inland
     return {"exw": exw, "freight": freight, "insurance": insurance, "cif": cif, "bcd_pct": bcd_pct, "bcd": bcd, "sws": sws,
-            "igst_pct": igst_pct, "igst": igst, "clearance": clearance, "inland": inland, "landed_with_igst": gross,
-            "igst_credit": igst if claim else 0.0, "landed": gross - (igst if claim else 0.0), "hs": hs,
+            **ad, "igst_pct": igst_pct, "igst": igst, "clearance": clearance, "inland": inland, "landed_with_igst": gross,
+            "igst_credit": igst if claim else 0.0, "landed": gross - (igst if claim else 0.0), "hs": hs, "supplier": supplier,
             "duty_basis": ("FTA preferential rate" if fta is not None else "standard rate")}
+
+
+def part_supplier(part_id: int, country: str) -> str:
+    """Name of the part's supplier in a country (main first), for its own anti-dumping rate (R6); "" when none."""
+    from . import suppliers
+    try:
+        rows = suppliers.part_suppliers(part_id)["suppliers"]
+    except Exception:                                   # no supplier register / no part: the all-suppliers rate applies
+        return ""
+    return next((r["name"] for r in rows if str(r.get("supplier_country") or "").strip().upper() == country.upper()), "")
 
 
 def compare(part_id: int, countries: list[str] | None = None, mode: str = "sea", use_fta: bool = True, keep: bool = False) -> dict:
@@ -94,12 +159,13 @@ def compare(part_id: int, countries: list[str] | None = None, mode: str = "sea",
             parts["other"] = exw - sum(parts.values())
             wkg = n["in:total_weight_kg"]["value"]
             tl = pc["tool_summary"]
-            land = import_cost(exw, wkg, c, _hs("part", part_type), as_of, mode, use_fta, used)
-            tool_land = import_cost(tl["value_inr"], tl["weight_kg"], c, _hs("tool", part_type), as_of, mode, use_fta, used)
+            sup = part_supplier(part_id, c)
+            land = import_cost(exw, wkg, c, _hs("part", part_type), as_of, mode, use_fta, used, sup)
+            tool_land = import_cost(tl["value_inr"], tl["weight_kg"], c, _hs("tool", part_type), as_of, mode, use_fta, used, sup)
             scen = {}
             for sign in (-1, 1):
                 u: dict = {}
-                scen[f"{sign * pct:+g}%"] = import_cost(exw * (1 + sign * pct / 100), wkg, c, _hs("part", part_type), as_of, mode, use_fta, u)["landed"] \
+                scen[f"{sign * pct:+g}%"] = import_cost(exw * (1 + sign * pct / 100), wkg, c, _hs("part", part_type), as_of, mode, use_fta, u, sup)["landed"] \
                     if cmap[c]["currency"] != "INR" else land["landed"]
             row |= {"as_of": as_of, "exw_local": exw_local, "exw_inr": exw, "exw_usd": exw / usd, "components_inr": parts, "weight_kg": wkg,
                     "landed": land, "tool": {"cost_local": tl["value"], "cost_inr": tl["value_inr"], "cost_usd": tl["value_inr"] / usd,
@@ -124,18 +190,19 @@ def _flat(res: dict) -> list[list]:
     out = []
     for r in res["rows"]:
         if r["error"]:
-            out.append([r["country"], r["name"], r["error"]] + [""] * 17)
+            out.append([r["country"], r["name"], r["error"]] + [""] * (len(HEAD) - 3))
             continue
         c, l, t = r["components_inr"], r["landed"], r["tool"]["landed"]
         out.append([r["country"], r["name"], "", r["currency"], r["exw_local"], r["exw_usd"], r["exw_inr"], c["rm"], c["process"], c["tool"],
-                    c["packing"], c["other"], l["freight"], l["insurance"], l["bcd"], l["sws"], l["igst"], l["clearance"], l["inland"],
-                    l["landed_with_igst"], l["igst_credit"], l["landed"], r["tool"]["cost_inr"], t["landed"]])
+                    c["packing"], c["other"], l["freight"], l["insurance"], l["bcd"], l["sws"], l.get("add", 0.0), l["igst"], l["clearance"],
+                    l["inland"], l["landed_with_igst"], l["igst_credit"], l["landed"], r["tool"]["cost_inr"], t.get("add", 0.0), t["landed"]])
     return out
 
 
 HEAD = ["Country", "Name", "Error", "Currency", "Ex-works (local)", "Ex-works (USD)", "Ex-works (INR)", "RM", "Process", "Tool amortisation",
-        "Packing", "Overhead, rejection, profit, other", "Freight", "Insurance", "BCD", "SWS", "IGST", "Clearance", "Inland transport",
-        "Landed incl. IGST", "IGST credit", "Landed (net of credit)", "Tool ex-works (INR)", "Tool landed (INR)"]
+        "Packing", "Overhead, rejection, profit, other", "Freight", "Insurance", "BCD", "SWS", "Anti-dumping duty", "IGST", "Clearance",
+        "Inland transport", "Landed incl. IGST", "IGST credit", "Landed (net of credit)", "Tool ex-works (INR)", "Tool anti-dumping duty",
+        "Tool landed (INR)"]
 
 
 def to_excel(res: dict) -> bytes:
@@ -147,9 +214,11 @@ def to_excel(res: dict) -> bytes:
     sheets = [("Comparison (INR)", HEAD, _flat(res)),
               ("Forex scenario", ["Country", "Currency"] + list(next((r["forex"]["scenario"] for r in res["rows"] if not r["error"]), {})),
                [[r["country"], r["currency"]] + list(r["forex"]["scenario"].values()) for r in res["rows"] if not r["error"]]),
-              ("Duty basis", ["Country", "Part HS", "Part BCD %", "Basis", "IGST %", "Tool HS", "Tool BCD %"],
+              ("Duty basis", ["Country", "Part HS", "Part BCD %", "Basis", "IGST %", "Part anti-dumping duty", "Tool HS", "Tool BCD %",
+                              "Tool anti-dumping duty"],
                [[r["country"], r["landed"]["hs"], r["landed"]["bcd_pct"], r["landed"]["duty_basis"], r["landed"]["igst_pct"],
-                 r["tool"]["landed"]["hs"], r["tool"]["landed"]["bcd_pct"]] for r in res["rows"] if not r["error"]]),
+                 r["landed"].get("add_note") or "none", r["tool"]["landed"]["hs"], r["tool"]["landed"]["bcd_pct"],
+                 r["tool"]["landed"].get("add_note") or "none"] for r in res["rows"] if not r["error"]]),
               ("Rates used", ["Rate #", "Country", "Category", "Item", "Month", "Value", "Unit", "Example"],
                [[x["id"], r["country"], x["category"], x["item"], x["month"], x["value"], x["unit"], "EXAMPLE" if x["is_example"] else ""]
                 for r in res["rows"] if not r["error"] for x in r["rates_used"]])]
@@ -175,7 +244,8 @@ def chart_png(res: dict) -> bytes:
     keys = [("RM", lambda r: r["components_inr"]["rm"]), ("Process", lambda r: r["components_inr"]["process"]),
             ("Tool", lambda r: r["components_inr"]["tool"]), ("Packing", lambda r: r["components_inr"]["packing"]),
             ("Other", lambda r: r["components_inr"]["other"]), ("Freight + insurance", lambda r: r["landed"]["freight"] + r["landed"]["insurance"]),
-            ("Duty (BCD + SWS + IGST net)", lambda r: r["landed"]["bcd"] + r["landed"]["sws"] + r["landed"]["igst"] - r["landed"]["igst_credit"]),
+            ("Duty (BCD + SWS + anti-dumping + IGST net)", lambda r: r["landed"]["bcd"] + r["landed"]["sws"] + r["landed"].get("add", 0.0)
+             + r["landed"]["igst"] - r["landed"]["igst_credit"]),
             ("Clearance + inland", lambda r: r["landed"]["clearance"] + r["landed"]["inland"])]
     colours = ["#1f6feb", "#2da44e", "#bf8700", "#8250df", "#8b949e", "#0969da", "#24292f", "#6e7781"]
     fig, ax = plt.subplots(figsize=(8, 4), dpi=110)
@@ -218,13 +288,17 @@ def to_pdf(res: dict, part: dict) -> bytes:
     if any(r["is_example"] for r in ok):
         story += [Spacer(1, 2 * mm), _example_banner(ss, "Rates and duties are EXAMPLE values.")]
     story += [Spacer(1, 3 * mm), Image(io.BytesIO(chart_png(res)), 190 * mm, 95 * mm), Paragraph("Landed cost per part", h2),
-              _table([["Country", "Ex-works", "USD", "Freight+ins.", "BCD+SWS", "IGST", "Clear.+inland", "IGST credit", "Landed", "Tool landed"]] +
+              _table([["Country", "Ex-works", "USD", "Freight+ins.", "BCD+SWS", "Anti-dump.", "IGST", "Clear.+inland", "IGST credit", "Landed", "Tool landed"]] +
                      [[r["country"], f0(r["exw_inr"]), f0(r["exw_usd"]), f0(r["landed"]["freight"] + r["landed"]["insurance"]),
-                       f0(r["landed"]["bcd"] + r["landed"]["sws"]), f0(r["landed"]["igst"]), f0(r["landed"]["clearance"] + r["landed"]["inland"]),
+                       f0(r["landed"]["bcd"] + r["landed"]["sws"]), f0(r["landed"].get("add", 0.0)), f0(r["landed"]["igst"]), f0(r["landed"]["clearance"] + r["landed"]["inland"]),
                        f0(r["landed"]["igst_credit"]), f0(r["landed"]["landed"]), f"{r['tool']['landed']['landed']:,.0f}"] for r in ok], theme),
               Paragraph(f"Forex ±{res['fx_pct']:g} %", h2),
               _table([["Country"] + list(ok[0]["forex"]["scenario"])] + [[r["country"]] + [f0(v) for v in r["forex"]["scenario"].values()] for r in ok], theme)
               if ok else Spacer(1, 1)]
+    for r in ok:                                  # R6: which anti-dumping duty applied, or that it ended
+        for what, land in (("Part", r["landed"]), ("Tool", r["tool"]["landed"])):
+            if land.get("add_note"):
+                story.append(Paragraph(f"{r['country']} · {what}: {land['add_note']}", note))
     for r in res["rows"]:
         if r["error"]:
             story.append(Paragraph(f"<font color='#374151'>■</font> {r['country']}: {r['error']}", ss["Normal"]))
@@ -240,7 +314,7 @@ def to_pdf(res: dict, part: dict) -> bytes:
 
 LANDED_ROWS = [("exw", "Ex-works (part: cost without logistics; tool: tool cost)"), ("freight", "Freight"), ("insurance", "Insurance"),
                ("cif", "CIF (assessable value)"), ("bcd", "Basic customs duty (BCD)"), ("sws", "Social welfare surcharge (SWS)"),
-               ("igst", "IGST"), ("igst_credit", "IGST credit taken (GST input)"), ("clearance", "Clearance"),
+               ("add", "Anti-dumping duty"), ("igst", "IGST"), ("igst_credit", "IGST credit taken (GST input)"), ("clearance", "Clearance"),
                ("inland", "Inland transport to the factory"), ("landed", "Landed cost at the factory")]
 
 
@@ -279,7 +353,8 @@ def _landed_lines(land: dict, k_rev: float = 1.0) -> list[dict]:
     sign = {"igst_credit": -1}
     val = lambda key: (sign.get(key, 1) * float(land.get(key) or 0.0)) or 0.0
     return [{"key": key, "label": label, "inr": val(key), "local": val(key) / k_rev if k_rev else None,
-             "pct": land.get("bcd_pct") if key == "bcd" else land.get("igst_pct") if key == "igst" else None}
+             "pct": land.get("bcd_pct") if key == "bcd" else land.get("igst_pct") if key == "igst" else None,
+             **({"note": land.get("add_note") or ""} if key == "add" else {})}
             for key, label in LANDED_ROWS]
 
 
@@ -353,8 +428,9 @@ def versus(part_id: int, mode: str = "sea", use_fta: bool = True, countries: lis
     try:
         ht = register.tool_trace(part_id)
         wkg = ht["nodes"]["tool_weight"]["value"] if "tool_weight" in ht["nodes"] else 0.0
-        tland = import_cost(ht["value_inr"], wkg, ht.get("country") or own, _hs("tool", part_type), ht.get("as_of") or rates.current_month(),
-                            mode, use_fta, {})
+        tc = (ht.get("country") or own).upper()
+        tland = import_cost(ht["value_inr"], wkg, tc, _hs("tool", part_type), ht.get("as_of") or rates.current_month(),
+                            mode, use_fta, {}, part_supplier(part_id, tc))
         o["tool"] = {"nodes": _nodes(ht, _k(ht)), "currency": ht["currency"], "fx_inr_per_unit": _k(ht), "steps": ht.get("steps", []),
                      "groups": ht.get("groups", []), "totals": ht.get("totals", {}), "landed": _landed_lines(tland, _k(ht)),
                      "landed_inr": tland["landed"]}
@@ -363,7 +439,8 @@ def versus(part_id: int, mode: str = "sea", use_fta: bool = True, countries: lis
     try:
         hp = piece_cost.run(part_id)
         exw = (hp["value"] - hp["nodes"]["calc:logistics"]["value"]) * _k(hp)
-        pland = import_cost(exw, hp["nodes"]["in:total_weight_kg"]["value"], own, _hs("part", part_type), hp["as_of"], mode, use_fta, {})
+        pland = import_cost(exw, hp["nodes"]["in:total_weight_kg"]["value"], own, _hs("part", part_type), hp["as_of"], mode, use_fta, {},
+                            part_supplier(part_id, own))
         o["piece"] = {"nodes": _nodes(hp, _k(hp)), "fx_inr_per_unit": _k(hp), "steps": hp["steps"], "inputs": hp.get("inputs", []),
                       "landed": _landed_lines(pland, _k(hp)), "landed_inr": pland["landed"]}
     except (piece_cost.PieceError, rates.RateError, ValueError, KeyError) as exc:
