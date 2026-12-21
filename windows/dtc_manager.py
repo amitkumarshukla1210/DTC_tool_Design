@@ -149,6 +149,7 @@ def app_env() -> dict:
         "DTC_STORAGE_FOLDER": str(storage_dir()),
         "DTC_BACKUP_FOLDER": str(BACKUPS),
         "DTC_DATA_FOLDER": str(DATA),               # Admin page: version.json and the update reports in logs\
+        "DTC_PASSWORD_KEY_FILE": str(DATA / "keys" / "password_view.key"),   # admin sees passwords; kept over updates, not in backups
         "DTC_KIT_MANAGER": str(BASE / "dtc_manager.py"),
         "DTC_PORT": str(port()),
         "DTC_AUTO_RATES": "1",                    # stage 52: new month -> new approved country rates at app start
