@@ -114,7 +114,20 @@ def origin_rate_inr(t, nid: str, label: str, category: str, item: str, origin: s
 SEED_SOURCE = "EXAMPLE placeholder - check the customs tariff and the latest anti-dumping notification (DGTR / CBIC)"
 # HS codes an imported item may use, with basic customs duty % from every origin and IGST % (stage 11 rows of the same shape)
 SEED_DUTY = {"7228": ("Bars of other alloy steel (tool steel)", 7.5), "7601": ("Unwrought aluminium (alloy ingot, ADC12)", 7.5),
-             "3903": ("Polymers of styrene in primary forms (ABS, HIPS)", 7.5), "7607": ("Aluminium foil", 10.0)}
+             "3903": ("Polymers of styrene in primary forms (ABS, HIPS)", 7.5), "7607": ("Aluminium foil", 10.0),
+             # owner's decision 21 Dec 2026: foreign standard parts are imported (EXAMPLE codes and duty)
+             "8480": ("Mould parts: guide pillars, ejector pins (8480.71)", 7.5),
+             "8477": ("Parts of plastic moulding machines: hot runner nozzles (8477.90)", 7.5),
+             "8207": ("Interchangeable press tools: punches (8207.30)", 7.5),
+             "7320": ("Springs of steel: die springs (7320.20)", 10.0)}
+# Foreign standard parts bought from abroad (EXAMPLE HS code and weight each): (code, HS, kg, what the weight is)
+SEED_STANDARD = [
+    ("HAS-GP-25", "8480", 0.58, "steel Ø25 × 150"),
+    ("DME-EP-6", "8480", 0.04, "steel Ø6 × 150 with head"),
+    ("YUDO-HN-1", "8477", 1.5, "nozzle with heater, typical"),
+    ("PUN-PP-6", "8207", 0.04, "steel Ø6 × 60 with head"),
+    ("DAN-SPR-25", "7320", 0.12, "spring Ø25 × 64"),
+]
 # (HS, origin, supplier, value, unit, currency, valid from, valid to, comment): an amount per kg, a % of CIF, a supplier's own rate
 SEED_ADD = [
     ("7607", "CN", "", 0.73, "USD/kg", "USD", "2026-10", "2031-09", "EXAMPLE: amount per kg for all Chinese suppliers"),
@@ -149,3 +162,24 @@ def seed() -> dict:
                      system=True)
         made += 1
     return {"rates": made}
+
+
+def seed_standard_parts() -> dict:
+    """Mark the foreign standard parts as imported (Master data → Imported items), where no row exists yet.
+    Country and supplier come from the standard part's own row (make, country)."""
+    d = mould_db.tables()
+    d.setdefault("import_sources", [])
+    have = {(r["kind"], r["item"]) for r in d["import_sources"]}
+    parts = {r["code"]: r for r in d.get("standard_parts", [])}
+    made = 0
+    for code, hs, kg, what in SEED_STANDARD:
+        sp = parts.get(code)
+        if not sp or ("standard_part", code) in have or sp["country"] == HOME:
+            continue
+        d["import_sources"].append({"kind": "standard_part", "part_type": "", "item": code, "bought_from": sp["country"],
+                                    "supplier": sp["make"], "hs_code": hs, "weight_kg": kg, "is_example": True,
+                                    "notes": f"EXAMPLE HS code and weight ({what}) - replace with your customs data"})
+        made += 1
+    if made:
+        mould_db.write(d)
+    return {"import_sources": made}
