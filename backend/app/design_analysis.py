@@ -351,8 +351,9 @@ ANALYSIS_FORMAT = 1
 
 # Tables of the master data database that no design rule reads: the rate library (money is the tool cost tab, not the
 # design; an update adds the new month's rates) and the app's own settings.
-# 22 Dec 2026: and the monthly rate update's own records (costing_db.BOOKKEEPING), written at every app start.
-_NOT_DESIGN = {"rates", "settings"} | set(costing_db.BOOKKEEPING)
+# 22 Dec 2026: and the monthly rate update's own records (costing_db.BOOKKEEPING), written at every app start, and the item
+# codes (labels like RM-STL-023, given to a material the first time a page lists it; no design rule reads them).
+_NOT_DESIGN = {"rates", "settings", "item_codes", "code_prefixes"} | set(costing_db.BOOKKEEPING)
 
 
 def _content(path) -> str:

@@ -88,3 +88,16 @@ def test_the_design_analysis_still_follows_a_design_master_data_change(tmp_path)
         t = next(r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'import_sources'"))
         con.execute(f"DELETE FROM {t} WHERE id = (SELECT MAX(id) FROM {t})")
     assert design_analysis._rows_hash(costing_db.path()) != before
+
+
+def test_new_item_codes_do_not_make_the_design_analysis_out_of_date():
+    """Found with the browser check: the first view of a part page gives item codes (RM-STL-023 …) to materials; the
+    design analysis counted that as a design change and got a new revision. No design rule reads the codes."""
+    from backend.app import item_codes
+    before = design_analysis._rows_hash(costing_db.path())
+    with closing(item_codes._db()) as con, con:
+        n = con.execute("SELECT COUNT(*) FROM item_codes").fetchone()[0]
+        item_codes.code_of(con, "material", "Test grade for the restart check")
+    with closing(item_codes._db()) as con:
+        assert con.execute("SELECT COUNT(*) FROM item_codes").fetchone()[0] == n + 1
+    assert design_analysis._rows_hash(costing_db.path()) == before

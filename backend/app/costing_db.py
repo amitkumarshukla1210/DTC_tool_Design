@@ -52,6 +52,20 @@ def rows_hash(p: Path, skip=frozenset()) -> str:
     return h.hexdigest()[:16]
 
 
+def stamp() -> tuple | None:
+    """What identifies the database's current content without reading it: file, size, time and SQLite's own change
+    counter (header bytes 24-27, raised by every committed write, also by another process). None = no file."""
+    p = path()
+    try:
+        st = p.stat()
+        with open(p, "rb") as fh:
+            fh.seek(24)
+            counter = fh.read(4)
+    except OSError:
+        return None
+    return (str(p), st.st_size, st.st_mtime_ns, counter)
+
+
 def connect() -> sqlite3.Connection:
     p = path()
     p.parent.mkdir(parents=True, exist_ok=True)
