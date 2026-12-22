@@ -1,0 +1,90 @@
+"""Owner's report 22 Dec 2026: "data was already made (tool design, Sim 1, Sim 2 and other data); after I close the software and
+open it again it starts from zero - I cannot re-use the data."
+
+Reproduced with a real server (start, steps, close, open): after the start the design analysis was "Out of date - not worked
+out for the current data" and the tool cost / tool design pages were worked out again. Root cause: at every app start the
+monthly rate update (Windows kit: DTC_AUTO_RATES=1) writes its own records into the master data database - last run, last
+message (table auto_rate_state) and a log line (update_runs); when a source cannot be reached it runs again at the next
+start. No rate changed, but the kept results compared the database file (design analysis: all its tables except rates and
+settings; the tool cost / tool design pages: the file's bytes), so they looked made on other master data.
+Fix: those two record tables (costing_db.BOOKKEEPING) are left out of both comparisons.
+"""
+
+from contextlib import closing
+
+from fastapi.testclient import TestClient
+
+from backend.app import auto_rates, costing_db, design_analysis, rates, register
+from backend.app.main import app
+from tests.test_fast_part_page import _sheet_part, counted  # noqa: F401  (the fixture)
+
+client = TestClient(app)
+
+
+def _no_internet(url, accept=None):
+    raise OSError("no internet (test)")
+
+
+def _app_start(tmp_path):
+    """What the app does when it starts again: the monthly rate update runs (its sources cannot be reached here, as on a
+    laptop without internet or behind a proxy) and the results kept in memory are gone."""
+    with closing(costing_db.connect()) as con:
+        before = (con.execute("SELECT COUNT(*) FROM update_runs").fetchone()[0] if con.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'update_runs'").fetchone() else 0)
+    res = auto_rates.run(http=_no_internet, out_dir=tmp_path / "country_rates", build=False)
+    assert res["status"] == "ok", res
+    with closing(costing_db.connect()) as con:                 # the update wrote its records into the database
+        assert con.execute("SELECT COUNT(*) FROM update_runs").fetchone()[0] == before + 1
+        assert con.execute("SELECT value FROM auto_rate_state WHERE key = 'last_run'").fetchone()
+    register.clear_live_cache()
+    design_analysis._KEPT.clear()
+    design_analysis._STAMPS.clear()
+    register._MASTER_CONTENT.clear()
+
+
+def test_after_close_and_open_the_kept_results_are_used_again(counted, tmp_path):  # noqa: F811
+    _app_start(tmp_path)        # the first start ever: fills the 24-month rate history once (new rates: real new data)
+    pid = _sheet_part("RS1", counted)
+    part = client.get(f"/api/parts/{pid}").json()                       # tool cost / tool design page results
+    da = client.get(f"/api/parts/{pid}/design-analysis").json()
+    assert counted["tool"] == 1 and design_analysis.kept(pid) is not None
+    stamp = costing_db.path().stat().st_mtime_ns
+
+    _app_start(tmp_path)
+    assert costing_db.path().stat().st_mtime_ns != stamp            # the file did change at the start
+
+    assert design_analysis.kept(pid) == da                          # before the fix: None ("Out of date")
+    again = client.get(f"/api/parts/{pid}").json()
+    assert again["tool"] == part["tool"]
+    assert counted["tool"] == 1                                     # before the fix: 2 (worked out again)
+    steps = {s["step"]: s for s in client.get(f"/api/parts/{pid}/steps").json()["steps"]}
+    assert steps["design_analysis"]["state"] != "Out of date", steps["design_analysis"]
+
+    _app_start(tmp_path)                                             # and the start after that
+    assert design_analysis.kept(pid) == da
+    client.get(f"/api/parts/{pid}")
+    assert counted["tool"] == 1
+
+
+def test_a_real_rate_change_still_works_the_cost_out_again(counted, tmp_path):  # noqa: F811
+    """The fix leaves out only the update's own records: a new approved rate is still new master data for the cost."""
+    pid = _sheet_part("RS2", counted)
+    client.get(f"/api/parts/{pid}")
+    base = rates.lookup("forex", "EUR", "", "2026-10")
+    rates.create({k: base[k] for k in ("category", "item", "country", "unit", "currency", "is_example")}
+                 | {"value": base["value"] * 1.1, "month": "2026-10", "source": "test", "comment": "new rate"},
+                 approve=True, approver="Test", system=True)
+    register.clear_live_cache()
+    client.get(f"/api/parts/{pid}")
+    assert counted["tool"] == 2
+
+
+def test_the_design_analysis_still_follows_a_design_master_data_change(tmp_path):
+    """A table a design rule reads (mould & die database) still makes the design analysis out of date."""
+    before = design_analysis._rows_hash(costing_db.path())
+    auto_rates.set_state("last_run", "2026-12-22T09:00:00")               # what every app start writes
+    assert design_analysis._rows_hash(costing_db.path()) == before
+    with closing(costing_db.connect()) as con, con:
+        t = next(r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'import_sources'"))
+        con.execute(f"DELETE FROM {t} WHERE id = (SELECT MAX(id) FROM {t})")
+    assert design_analysis._rows_hash(costing_db.path()) != before

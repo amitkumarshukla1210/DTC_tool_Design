@@ -27,7 +27,7 @@ import math
 import threading
 from pathlib import Path
 
-from . import formula, master_data, register, register_setup
+from . import costing_db, formula, master_data, register, register_setup
 
 # Parameters (part type sheet_metal / general), added by seed() when missing; the value here is only the fall-back
 ANALYSIS_PARAMETERS = {
@@ -351,7 +351,8 @@ ANALYSIS_FORMAT = 1
 
 # Tables of the master data database that no design rule reads: the rate library (money is the tool cost tab, not the
 # design; an update adds the new month's rates) and the app's own settings.
-_NOT_DESIGN = {"rates", "settings"}
+# 22 Dec 2026: and the monthly rate update's own records (costing_db.BOOKKEEPING), written at every app start.
+_NOT_DESIGN = {"rates", "settings"} | set(costing_db.BOOKKEEPING)
 
 
 def _content(path) -> str:
@@ -374,25 +375,12 @@ def _content(path) -> str:
 def _rows_hash(path: Path) -> str:
     """Hash of the rows a master data file holds, in a fixed order (row order, file layout and dates of the file left out)."""
     import json
-    import sqlite3
-    from contextlib import closing
-    h = hashlib.sha1()
     if path.suffix.lower() == ".sqlite":
-        with closing(sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)) as con:
-            names = [r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
-            for t in names:
-                if t in _NOT_DESIGN or t.startswith("sqlite_"):
-                    continue
-                cur = con.execute(f'SELECT * FROM "{t}"')
-                names_in = [d[0] for d in cur.description]
-                cols = sorted(names_in)
-                at = [names_in.index(c) for c in cols]                  # the same columns in a fixed order
-                rows = sorted(json.dumps([r[i] for i in at], default=str) for r in cur.fetchall())
-                h.update(json.dumps([t, cols, rows]).encode())
-    else:
-        tables = master_data._read_workbook(path)
-        h.update(json.dumps({s: sorted(json.dumps(r, sort_keys=True, default=str) for r in rows)
-                             for s, rows in sorted(tables.items())}, sort_keys=True).encode())
+        return costing_db.rows_hash(path, _NOT_DESIGN)
+    h = hashlib.sha1()
+    tables = master_data._read_workbook(path)
+    h.update(json.dumps({s: sorted(json.dumps(r, sort_keys=True, default=str) for r in rows)
+                         for s, rows in sorted(tables.items())}, sort_keys=True).encode())
     return h.hexdigest()[:16]
 
 
