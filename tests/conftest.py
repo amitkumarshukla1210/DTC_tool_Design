@@ -1,4 +1,6 @@
+import os
 import shutil
+import uuid
 
 import pytest
 
@@ -6,7 +8,7 @@ from backend.app import costing_db, master_data
 
 
 @pytest.fixture(autouse=True)
-def master_data_copy(tmp_path, monkeypatch):
+def master_data_copy(tmp_path, monkeypatch, request):
     """Every test works on its own copies, so the real master data never changes."""
     copy = tmp_path / "master_data.xlsx"
     shutil.copy(master_data.DEFAULT_PATH, copy)
@@ -14,6 +16,17 @@ def master_data_copy(tmp_path, monkeypatch):
     db = tmp_path / "costing_db.sqlite"
     shutil.copy(costing_db.DEFAULT_PATH, db)
     monkeypatch.setenv("COSTING_DB_PATH", str(db))
+    # R6-4b: DTC_TEST_COSTING_PG=postgresql://... runs every test with the costing tables on PostgreSQL (its own schema,
+    # copied from the shipped file); without it the tests use the file, as the app does by default
+    pg = os.environ.get("DTC_TEST_COSTING_PG", "")
+    monkeypatch.delenv("COSTING_DATABASE_URL", raising=False)
+    if pg:
+        from backend.app import costing_copy
+        schema = "t_" + uuid.uuid4().hex[:12]
+        costing_copy.to_pg(db, pg, schema, verify=False)
+        monkeypatch.setenv("COSTING_DATABASE_URL", pg)
+        monkeypatch.setenv("COSTING_DATABASE_SCHEMA", schema)
+        request.addfinalizer(lambda: _drop_schema(pg, schema))
     # project data and CAD files of each test go to its own temporary folder
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'projects.sqlite'}")
     monkeypatch.setenv("DTC_STORAGE_FOLDER", str(tmp_path / "storage"))
@@ -65,3 +78,12 @@ def clock(monkeypatch):
 
     monkeypatch.setattr(rates, "date", FrozenDate)
     return state
+
+
+def _drop_schema(url: str, schema: str) -> None:
+    import psycopg
+
+    from backend.app import costing_pg
+    costing_pg.reset_pool()
+    with psycopg.connect(url, autocommit=True) as c:
+        c.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
