@@ -5,6 +5,7 @@ again, although neither the part nor the master data had changed. Two reasons: t
 software version (a hash of the program code, new with every update), and its key held the bytes of master_data.xlsx and
 costing_db.sqlite, which the update's master-data merge writes again even when no row changes. Now it is kept under
 ANALYSIS_FORMAT and the key holds the rows of the master data (not the files' bytes; the rate library left out)."""
+import os
 import sqlite3
 import time
 from contextlib import closing
@@ -76,6 +77,7 @@ def test_a_new_month_of_rates_keeps_it(worked):
     assert client.get(f"/api/parts/{pid}/design-analysis").json() == first and len(worked) == 1
 
 
+@pytest.mark.skipif(bool(os.environ.get("DTC_TEST_COSTING_PG")), reason="edits the SQLite file itself; on PostgreSQL see test_costing_pg")
 def test_a_changed_design_rule_still_works_it_out_again(monkeypatch, worked):
     pid = _part("DU3")
     client.get(f"/api/parts/{pid}/design-analysis")

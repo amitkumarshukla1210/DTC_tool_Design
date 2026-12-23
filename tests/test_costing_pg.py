@@ -195,3 +195,19 @@ def test_real_app_process_keeps_its_rates_on_postgresql(schema, tmp_path):
         p.terminate()
         p.wait(30)
     assert lite.read_bytes() == before
+
+
+def test_a_changed_design_rule_on_postgresql_works_the_design_analysis_out_again(on_pg):
+    """As tests/test_design_analysis_over_updates.py does on the file: a row the design reads changes on the server ->
+    the design analysis key changes; the monthly rate update's own records do not change it."""
+    from backend.app import auto_rates, design_analysis as da
+    from tests.test_design_analysis_over_updates import _part
+    pid = _part("PGDU")
+    k1 = da.key(pid)
+    auto_rates.set_state("last_run", "2026-12-23T10:00:00")             # the start-up update's own record
+    da._KEPT.clear()
+    assert da.key(pid) == k1
+    with closing(costing_db.connect()) as con, con:
+        con.execute("UPDATE design_rules SET text = COALESCE(text, '') || ' (changed)' WHERE id = (SELECT MIN(id) FROM design_rules)")
+    da._KEPT.clear()
+    assert da.key(pid) != k1

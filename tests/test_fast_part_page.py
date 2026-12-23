@@ -6,6 +6,7 @@ What Amit saw (Dec 14, OM00123, a 0.5 mm filter part, multi-stage dies):
    page worked out the sheet-metal tools, the strip layout (twice) and the whole tool cost again each time.
 3. "too much time for FEA" - the 7 parts were meshed and solved one after the other on one CPU core of his 8.
 """
+import os
 import shutil
 
 import pytest
@@ -149,6 +150,7 @@ def test_an_update_that_writes_the_master_data_again_keeps_the_results(counted):
     assert counted["tool"] == 1
 
 
+@pytest.mark.skipif(bool(os.environ.get("DTC_TEST_COSTING_PG")), reason="edits the SQLite file itself; on PostgreSQL see test_costing_pg")
 def test_the_master_data_is_compared_by_content(monkeypatch, tmp_path):
     import os
     import time
