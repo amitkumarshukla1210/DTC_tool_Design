@@ -10,6 +10,7 @@ from openpyxl import load_workbook
 from tests.test_die_cost import bracket, client, line, trace
 from tests.test_fixture import _costed_frame
 from tests.test_rm_cost import project
+from backend.app import part_pages
 
 FRONT = Path(__file__).resolve().parents[1] / "frontend"
 
@@ -94,3 +95,17 @@ def test_menu_order_and_part_page_tabs():
     for k in ('"Input data"', '"Tool & mould parts"', '"Tool BOM"', '"Output"', '"History"'):
         assert k in js
     assert "part-extra.js" in (FRONT / "part.html").read_text()
+
+
+def test_versions_made_in_the_same_second_show_the_newest_first(monkeypatch):
+    """Root cause: the timeline sorted on the time alone (to the second). Two tool cost versions saved in the
+    same second kept the old one on top, so the newest version showed second and its change was not shown."""
+    pid = bracket(project("TB3"))
+    key = "blank|Die plate (cutting)"
+    monkeypatch.setattr(part_pages, "_when", lambda v: "2026-12-22T10:00:00")        # every version in one second
+    client.put(f"/api/parts/{pid}/tool-bom", json={"key": key, "line": {"price_each": 7000}})
+    client.put(f"/api/parts/{pid}/tool-bom", json={"key": key, "line": {"price_each": 9000}})
+    tv = [e for e in client.get(f"/api/parts/{pid}/timeline").json()["events"] if e["kind"] == "tool_cost"]
+    nums = [e["ref"]["version"] for e in tv]
+    assert len(nums) >= 2 and nums == sorted(nums, reverse=True)                     # newest version on top
+    assert tv[0]["delta_inr"] is not None

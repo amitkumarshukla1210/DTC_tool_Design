@@ -1792,12 +1792,24 @@ def _master_content() -> str:
         hit = _MASTER_CONTENT.get(str(path))
         if not hit or hit[0] != stamp:
             h = hashlib.sha1()
-            try:
-                with open(path, "rb") as fh:
-                    for chunk in iter(lambda: fh.read(1 << 20), b""):
-                        h.update(chunk)
-            except OSError:
-                pass
+            rows = None
+            if str(path) == str(costing_db.path()):
+                # 22 Dec 2026 (owner: "after I close and open the software it starts from zero"): the rows, without the
+                # monthly rate update's own records that it writes at every app start (costing_db.BOOKKEEPING); before,
+                # the file's bytes, so every start made the kept results look made on other master data
+                try:
+                    rows = costing_db.rows_hash(path, costing_db.BOOKKEEPING)
+                except Exception:  # noqa: BLE001 - not a readable database: its bytes, as before
+                    rows = None
+            if rows is not None:
+                h.update(rows.encode())
+            else:
+                try:
+                    with open(path, "rb") as fh:
+                        for chunk in iter(lambda: fh.read(1 << 20), b""):
+                            h.update(chunk)
+                except OSError:
+                    pass
             hit = (stamp, h.hexdigest()[:16])
             _MASTER_CONTENT[str(path)] = hit
         out.append(hit[1])

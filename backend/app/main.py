@@ -1818,6 +1818,14 @@ def parts_tool_design(part_id: int, wait: int = 1, fresh: int = 0, again: int = 
     return _design_error(lambda: register.tool_design_summary(part_id))
 
 
+@app.get("/api/parts/{part_id}/tool-design/kept")
+def parts_tool_design_kept(part_id: int):
+    """22 Dec 2026: is a tool design kept for the part's current data (None = no)? Nothing is made; the part page shows a
+    kept design at once when its Tool design tab opens, and asks the cavities / machine only for a part without one."""
+    register.part_detail(part_id, with_rm=False)
+    return {"part_id": part_id, "kept": register.tool_design_kept(part_id)}
+
+
 @app.get("/api/parts/{part_id}/tool-design.{kind}")
 def parts_tool_design_file(part_id: int, kind: str, die: Optional[str] = None):
     """zip = release pack (3D STEP of the assembly and every part, PDF and DXF drawings, BOM) of all tools or one (?die=key);

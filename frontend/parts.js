@@ -2293,6 +2293,16 @@ function tdProblemHtml(msg) {
       <p class="status error">The strength check needs the tool design, and it could not be made: ${esc(msg)}</p><p>${again}</p></div>`;
 }
 
+// the part page opens the Tool design / FEA tab: a kept design shows at once (owner, 22 Dec 2026: "after I open the
+// software again I must click Run"); only a part without one asks the cavities and the machine first, as the button does
+window.PartTools = {
+  async openDesign() {
+    let kept = null;
+    try { kept = (await api(`/api/parts/${part.id}/tool-design/kept`)).kept; } catch { kept = null; }
+    return kept ? toolDesignLoad() : cavitiesFirst();
+  },
+};
+
 async function toolDesignLoad(mode) {
   const out = $("tdOut");
   if (!out) return;
@@ -3006,7 +3016,14 @@ async function loadRuns() {
   try {
     const runs = await api(`/api/parts/${part.id}/sim-runs`);
     const base = `/api/parts/${part.id}/sim-runs`;
-    el.innerHTML = runs.length ? `<div class="table-wrap"><table class="cost-table"><thead><tr><th>When</th><th>Rev</th><th>Run</th><th>By</th>
+    // 22 Dec 2026: the latest saved run is shown with its corrections, as after the run (kept over an app restart)
+    const last = runs.find((r) => r.kind !== "external");
+    const lastHtml = last ? `<div class="card" data-sim-latest><b>Latest saved run</b> · ${esc((last.created_at || "").replace("T", " ").slice(0, 16))} ·
+      ${esc(last.title || kindName[last.kind] || last.kind)} · rev ${esc(last.rev)}${last.is_example ? ' <span class="note">(EXAMPLE data)</span>' : ""}
+      <h4>${(last.corrections || []).length ? "Corrections required" : "No corrections required"}</h4>
+      ${(last.corrections || []).length ? `<ul>${last.corrections.map((c) => `<li>${esc(typeof c === "string" ? c : (c.text || c.message || JSON.stringify(c)))}</li>`).join("")}</ul>` : ""}
+      ${last.pdf ? `<a class="link" href="${base}/${last.id}/pdf">⬇ PDF report with maps</a>` : ""}</div>` : "";
+    el.innerHTML = lastHtml + (runs.length ? `<div class="table-wrap"><table class="cost-table"><thead><tr><th>When</th><th>Rev</th><th>Run</th><th>By</th>
       <th class="num">Clamp t</th><th class="num">Cycle s</th><th>Corrections</th><th>Files</th><th></th></tr></thead><tbody>
       ${runs.map((r) => `<tr><td>${esc((r.created_at || "").replace("T", " ").slice(0, 16))}</td><td>${esc(r.rev)}</td>
         <td>${esc(r.title || kindName[r.kind] || r.kind)}${r.is_example ? ' <span class="note">(EXAMPLE data)</span>' : ""}</td><td>${esc(r.created_by)}</td>
@@ -3014,7 +3031,7 @@ async function loadRuns() {
         <td>${r.kind === "external" ? "" : r.corrections.length || "none"}</td>
         <td>${r.pdf ? `<a class="link" href="${base}/${r.id}/pdf">⬇ PDF</a>` : ""} ${r.video ? `<a class="link" href="${base}/${r.id}/video">▶ Video</a>` : ""}</td>
         <td><button type="button" class="btn btn-outline small" data-rundel="${r.id}" title="Delete this run">✕</button></td></tr>`).join("")}</tbody></table></div>`
-      : '<p class="note">No saved run yet.</p>';
+      : '<p class="note">No saved run yet.</p>');
   } catch (err) {
     el.innerHTML = `<p class="status error">${esc(err.message)}</p>`;
   }

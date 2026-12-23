@@ -197,7 +197,10 @@ def timeline(part_id: int) -> dict:
     for p in packs:
         ev.append({"at": _when(p["created_at"]), "who": p["created_by"] or "", "kind": "output_pack", "title": f"Output pack Rev.{p['rev_no']:02d}",
                    "detail": f"{p['status']}" + (f" · {p['zip_name']}" if p["zip_name"] else ""), "ref": {"rev_no": p["rev_no"]}})
-    ev.sort(key=lambda e: e["at"], reverse=True)
+    # Newest first. Events made in the same second (a fast re-cost saves two versions at once) keep the order
+    # they were made in: each kind is added oldest first, so the later one in the list is the newer one.
+    order = {id(e): i for i, e in enumerate(ev)}
+    ev.sort(key=lambda e: (e["at"], order[id(e)]), reverse=True)
     counts = {k: sum(1 for e in ev if e["kind"] == k) for k in KINDS}
     return {"part_id": part_id, "part_code": d["part_code"], "events": ev, "counts": counts,
             "versions": {k: [e["ref"]["version"] for e in ev if e["kind"] == k][::-1] for k in ("rm_cost", "tool_cost", "part_cost")}}

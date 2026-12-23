@@ -45,6 +45,7 @@ window.PartTabs = (function () {
     extras(ps);
     tabs();
     header();
+    if (fresh) start(active);       // the page opened (or the part was drawn again) on this tab: its kept results show
   }
 
   // what a tab shows before its blocks exist (FEA needs the tool design)
@@ -90,15 +91,34 @@ window.PartTabs = (function () {
     history.replaceState(null, "", `?${q}`);
     tabs();
     window.scrollTo({ top: 0 });
-    // a tab whose blocks are made on demand starts them when opened
+    start(k);
+    if (k === "revisions") window.RevTab?.load(part);          // stage 78b: the steps as they are now
+  }
+
+  // A tab whose blocks are made on demand starts them when it is shown: when you click it AND when the page opens on it
+  // (a link or the browser opening the last page again). Owner's report 22 Dec 2026: "after I close and open the software,
+  // the pages are empty, I must click Run" - the results were kept, but a page opened on a tab (?tab=design / sim) never
+  // started its blocks, the Tool design tab asked the cavities again before it showed the kept design, and the Simulation
+  // tab showed Sim 1 and Sim 2 only after a click on Analyse / Flow simulation.
+  function start(k) {
     const out = document.getElementById("tdOut");
     if ((k === "design" || k === "fea") && out && !out.children.length && document.getElementById("tdRun") && !out.dataset.started) {
       out.dataset.started = "1";
-      document.getElementById("tdRun").click();
+      if (window.PartTools?.openDesign) window.PartTools.openDesign(); else document.getElementById("tdRun").click();
     }
-    const fill = document.getElementById("fgFillOut");
-    if (k === "sim" && fill && !fill.children.length && document.getElementById("fgFill")) document.getElementById("fgFill").click();
-    if (k === "revisions") window.RevTab?.load(part);          // stage 78b: the steps as they are now
+    if (k === "sim") {
+      const fill = document.getElementById("fgFillOut");
+      if (fill && !fill.children.length && document.getElementById("fgFill")) document.getElementById("fgFill").click();
+      const sim = document.getElementById("simOut"), run = document.getElementById("simRun");
+      if (sim && run && !sim.children.length && !sim.dataset.started) {      // Simulation 1: its kept result
+        sim.dataset.started = "1";
+        const box = run.closest("details");
+        if (box) box.open = true;
+        run.click();
+      }
+      const flow = document.getElementById("flowBox");                      // Simulation 2: the saved runs
+      if (flow && !flow.open) flow.open = true;
+    }
     const sf = document.getElementById("sfBox");
     if (k === "pack" && sf && !sf.open) sf.open = true;
   }

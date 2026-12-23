@@ -13,6 +13,7 @@ choices (shown as a drop-down). Extra cross-table checks are passed in as
 from __future__ import annotations
 
 import io
+import threading
 from contextlib import closing
 from typing import Callable, Optional
 
@@ -45,6 +46,8 @@ class TableSet:
         self.error = error
         self.check = check
         self.help_sheet = help_sheet
+        self._kept = None                     # (costing_db.stamp(), tables) of the last read
+        self._kept_lock = threading.Lock()
 
     # ---------- storage ----------
 
@@ -64,13 +67,25 @@ class TableSet:
         return {"tables": {k: {"title": t["title"], "columns": t["columns"]} for k, t in self.tables.items()}}
 
     def read(self) -> dict:
+        """The tables. 22 Dec 2026: kept in memory while the database file is unchanged (costing_db.stamp); before, every
+        call read every table again, and one part page asks for them hundreds of times (the tabs right after a start took
+        30-60 s). Each caller gets its own copy of the rows."""
+        stamp = costing_db.stamp()
+        with self._kept_lock:
+            kept = self._kept
+        if stamp is not None and kept is not None and kept[0] == stamp:
+            return {t: [dict(r) for r in rows] for t, rows in kept[1].items()}
         with closing(self._connect()) as con:
             out = {}
             for table, t in self.tables.items():
                 names = ", ".join(c["key"] for c in t["columns"])
                 rows = con.execute(f"SELECT {names} FROM {table} ORDER BY id").fetchall()
                 out[table] = [self._from_sql(dict(r), t["columns"]) for r in rows]
-            return out
+        after = costing_db.stamp()
+        if stamp is not None and after == stamp:        # nothing written while reading (a first read may add a column)
+            with self._kept_lock:
+                self._kept = (stamp, {t: [dict(r) for r in rows] for t, rows in out.items()})
+        return out
 
     @staticmethod
     def _from_sql(row: dict, cols) -> dict:
@@ -140,6 +155,8 @@ class TableSet:
 
     def write(self, data: dict) -> None:
         clean = self.validate(data)
+        with self._kept_lock:
+            self._kept = None
         with closing(self._connect()) as con, con:  # one transaction: all or nothing
             for table, t in self.tables.items():
                 names = [c["key"] for c in t["columns"]]
