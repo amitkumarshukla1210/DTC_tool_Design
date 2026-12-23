@@ -164,7 +164,9 @@ def create_project(data: dict) -> dict:
     with db.engine().begin() as conn:
         if conn.execute(select(db.projects.c.id).where(db.projects.c.code == vals["code"])).first():
             raise RegisterError(f"Project code '{vals['code']}' already exists.")
-        pid = conn.execute(db.projects.insert().values(**vals, created_by=user())).inserted_primary_key[0]
+        from . import auth
+        login_id = (auth.current() or {}).get("username") or ""
+        pid = conn.execute(db.projects.insert().values(**vals, created_by=user(), owner_login=login_id)).inserted_primary_key[0]
         _log(conn, "project", pid, "created", {"code": vals["code"]})
     return get_project(pid)
 
@@ -564,6 +566,7 @@ def upsert_part(conn, project_id: int, code: str, values: dict, is_assembly=Fals
         vals["process"] = vals.get("process") or register_setup.assembly_process()
     from . import scope
     scope.check_process(vals.get("process"))
+    scope.check_project_edit(project_id)       # R6-4a: a new part in a limited project needs Edit there
     pid = conn.execute(db.parts.insert().values(part_code=code, project_id=project_id, is_assembly=is_assembly,
                                                 created_by=user(), **vals)).inserted_primary_key[0]
     _log(conn, "part", pid, "created", {"part_code": code, **{k: v for k, v in vals.items() if v not in (None, "")}})

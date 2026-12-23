@@ -647,6 +647,26 @@ def projects_delete(project_id: int, confirm: str = ""):
     return register.delete_project(project_id, confirm)
 
 
+@app.get("/api/projects/{project_id}/access")
+def project_access_get(project_id: int):
+    """R6-4a: is the project limited, who is picked (View / Edit), may I change it."""
+    from . import project_access
+    try:
+        return project_access.get(project_id)
+    except project_access.AccessError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@app.put("/api/projects/{project_id}/access")
+def project_access_put(project_id: int, data: dict):
+    """R6-4a: {limited, members: [{user_id, level: view|edit}]}; only the admin or the project's owner."""
+    from . import project_access
+    try:
+        return project_access.save(project_id, data)
+    except project_access.AccessError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.post("/api/projects/{project_id}/variants")
 def variants_create(project_id: int, data: dict):
     return register.create_variant(project_id, data)
@@ -769,7 +789,7 @@ def _bom(fn, *a):
 @app.get("/api/bom-extracts")
 def bom_extracts(project_id: Optional[int] = None):
     from . import bom_extract
-    return bom_extract.list_all(project_id)
+    return scope.filter_rows(bom_extract.list_all(project_id))
 
 
 @app.post("/api/bom-extracts")
@@ -777,6 +797,8 @@ async def bom_extract_create(file: UploadFile = File(...), cpl: Optional[UploadF
                              project_id: Optional[int] = Form(None), layers: str = Form(""), width_mm: str = Form(""),
                              height_mm: str = Form(""), thickness_mm: str = Form("")):
     from . import bom_extract
+    if project_id:
+        scope.check_project_edit(project_id)                  # R6-4a
     typed = {k: bom_extract._num(v) for k, v in (("layers", layers), ("width_mm", width_mm), ("height_mm", height_mm), ("thickness_mm", thickness_mm)) if v}
     cpl_part = (await cpl.read(), cpl.filename) if cpl and cpl.filename else None
     content = await file.read()
@@ -877,7 +899,7 @@ def _fin(fn, *a):
 @app.get("/api/fin-dies")
 def fin_dies_list(project_id: Optional[int] = None):
     from . import fin_die
-    return fin_die.list_all(project_id)
+    return scope.filter_rows(fin_die.list_all(project_id))
 
 
 @app.get("/api/fin-dies/options")
@@ -896,6 +918,8 @@ def fin_dies_calculate(data: dict):
 @app.post("/api/fin-dies")
 def fin_die_create(data: dict):
     from . import fin_die
+    if data.get("project_id"):
+        scope.check_project_edit(int(data["project_id"]))     # R6-4a
     return _fin(fin_die.save, data, None, auth.username() or "")
 
 
@@ -2915,7 +2939,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if why:
             return JSONResponse({"detail": why}, status_code=403)
         token = auth.set_current(user)
-        why = scope.guard(path)             # data access by tool group (stage 30)
+        why = scope.guard(path) or scope.write_guard(request.method, path)   # tool groups (stage 30), project access (R6-4a)
         if why:
             auth.reset(token)
             return JSONResponse({"detail": why}, status_code=403)
