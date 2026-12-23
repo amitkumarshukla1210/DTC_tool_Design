@@ -16,7 +16,7 @@ async function loadProjects(select) {
   $("empty").hidden = projects.length > 0;
   $("content").hidden = projects.length === 0;
   ["editProject", "projectAccess", "newVariant", "openParts", "importLink", "xlsx", "pdf", "rmRecalc", "toolRecalc", "pieceRecalc"].forEach((id) => ($(id).hidden = !projects.length));
-  if (projects.length) load();
+  if (projects.length) await load();     // R6-4a: finished before a caller shows its message (load clears the status line)
 }
 
 async function load() {

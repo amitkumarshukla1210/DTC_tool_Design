@@ -218,7 +218,8 @@ def merge(mine: Path, new: Path, known: set[str] | None = None) -> dict:
     mine.mkdir(parents=True, exist_ok=True)
     report = {}
     from . import costing_db
-    pg = costing_db.is_pg()
+    # only for the app's own master data folder (the update of the Windows kit), not for any other folder merged
+    pg = costing_db.is_pg() and (mine / DB_FILE).resolve() == costing_db.path().resolve()
     if pg:      # R6-4b: the costing tables are on PostgreSQL: merged in a copy of them, then put back (all or nothing)
         from . import costing_copy
         rep = costing_copy.to_sqlite(costing_db._pg_url(), costing_db.schema(), mine / DB_FILE)

@@ -12,7 +12,8 @@ async function as(browser, user) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   page.on("console", (m) => { if (m.type() === "error") errors.push("console: " + m.text()); });
-  page.on("response", (r) => { if (r.url().includes("/access")) console.log(`     ${r.request().method()} ${r.url().replace(base, "")} -> ${r.status()}`); });
+  const t0 = Date.now();
+  page.on("response", (r) => { if (r.url().includes("/api/")) console.log(`     ${((Date.now() - t0) / 1000).toFixed(1)}s ${r.request().method()} ${r.url().replace(base, "")} -> ${r.status()}`); });
   await page.goto(base + "/login");
   await page.fill("input[name=username]", user);
   await page.fill("input[name=password]", pw);

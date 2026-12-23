@@ -111,8 +111,7 @@ def test_the_app_works_on_postgresql(on_pg, clock):
 
 def test_update_merge_on_postgresql_brings_new_rows_and_keeps_mine(on_pg, tmp_path):
     from backend.app import upgrade_tools as up
-    mine = tmp_path / "mine"
-    shutil.copytree(ROOT / "master_data", mine)
+    mine = Path(os.environ["COSTING_DB_PATH"]).parent           # the app's own master data folder
     new = tmp_path / "new"
     shutil.copytree(ROOT / "master_data", new)
     with closing(costing_db.connect()) as con, con:             # my own change, on the server
