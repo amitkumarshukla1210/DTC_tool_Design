@@ -97,6 +97,25 @@ def say(msg: str = "") -> None:
     print(msg, flush=True)
 
 
+def quick_edit_off() -> bool:
+    """Owner's report 23 Dec 2026 (all pages 'Loading' for ever, CPU low): a click in this window starts Windows 'Select'
+    mode (QuickEdit), which pauses the window until Esc - and the app, which wrote its lines into it, waited too. QuickEdit is
+    switched off for this window (the app also no longer waits for it: backend/app/server_runner.py). True when switched off."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-10)                       # STD_INPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if not k.GetConsoleMode(h, ctypes.byref(mode)):
+            return False
+        new = (mode.value & ~0x0040) | 0x0080         # minus ENABLE_QUICK_EDIT_MODE, plus ENABLE_EXTENDED_FLAGS
+        return bool(k.SetConsoleMode(h, new))
+    except Exception:  # noqa: BLE001 - never stops the start
+        return False
+
+
 def ask(question: str, default: str = "") -> str:
     if not sys.stdin or not sys.stdin.isatty():
         return default
@@ -660,6 +679,8 @@ def cmd_start(args) -> None:
     v = read_version()
     say(f"Design to Cost {v.get('commit', '')} {v.get('installed', '')[:10]} | data: {DATA}")
     say(f"Running on {url}  -  keep this window open; close it (or press Ctrl+C) to stop the app.")
+    quick_edit_off()
+    say(f"Messages of the app are also kept in {DATA / 'logs'}\\server-<date>.txt")
     try:
         subprocess.run([str(venv_python()), "-m", "backend.app.server_runner"],
                        cwd=app, env=app_env())
