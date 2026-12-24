@@ -22,6 +22,8 @@ def kit(tmp_path, monkeypatch):
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     # no real venv / pip in the test: the venv "python" is this Python, and the smoke test is run for real
+    monkeypatch.delenv("COSTING_DATABASE_URL", raising=False)   # the kit works on its own data folder's file (the PostgreSQL
+    monkeypatch.delenv("COSTING_DATABASE_SCHEMA", raising=False)  # test run must not send its update merge to the test server)
     monkeypatch.setattr(m, "venv_python", lambda: Path(sys.executable))
     monkeypatch.setattr(m, "ensure_venv", lambda: None)
     monkeypatch.setattr(m, "pip_install", lambda app: None)
