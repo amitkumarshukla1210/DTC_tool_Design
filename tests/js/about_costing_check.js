@@ -11,10 +11,15 @@ const [base, pw, want] = process.argv.slice(2);
   await Promise.all([page.waitForURL((u) => !String(u).includes("/login")), page.click("#loginForm button[type=submit]")]);
   await page.goto(base + "/admin?tab=backups");
   await page.click('[data-tab="backups"]');
-  const cell = page.locator("#about tr", { hasText: "Costing database" }).locator("td").nth(1);
-  await cell.waitFor({ timeout: 30000 });
-  const text = (await cell.textContent()).trim();
-  const projects = (await page.locator("#about tr", { hasText: "Projects database" }).locator("td").nth(1).textContent()).trim();
+  // the row whose label (first cell) is exactly the name: the Version row can hold the same words in its commit text
+  const value = (label) => page.evaluate((l) => {
+    const tr = [...document.querySelectorAll("#about tr")].find((r) => r.cells[0] && r.cells[0].textContent.trim() === l);
+    return tr ? tr.cells[1].textContent.trim() : null;
+  }, label);
+  await page.waitForFunction(() => [...document.querySelectorAll("#about tr")].some((r) => r.cells[0]?.textContent.trim() === "Costing database"),
+    null, { timeout: 30000 });
+  const text = await value("Costing database");
+  const projects = await value("Projects database");
   console.log(`Costing database: ${text} | Projects database: ${projects}`);
   const bad = [];
   if (!text.startsWith(want)) bad.push(`costing line does not start with ${want}`);
