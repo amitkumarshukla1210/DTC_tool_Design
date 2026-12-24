@@ -127,6 +127,8 @@ def _browser(node, app: App, pid: int):
     assert r.returncode == 0 and "OK" in r.stdout, r.stdout + r.stderr
 
 
+@pytest.mark.skipif(bool(os.environ.get("DTC_TEST_COSTING_PG")), reason="checks the SQLite file is written at start; the "
+                    "restart on PostgreSQL is checked by test_costing_pg")
 def test_after_close_and_open_the_part_pages_show_the_kept_results(tmp_path):
     node = shutil.which("node")
     if not node or subprocess.run([node, "-e", "require('playwright')"], capture_output=True).returncode:

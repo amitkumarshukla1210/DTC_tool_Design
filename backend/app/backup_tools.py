@@ -60,17 +60,46 @@ def make_backup(root: Path = ROOT, label: str = "dtc-backup") -> Path:
     out_dir.mkdir(exist_ok=True)
     target = out_dir / f"{label}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
     manifest = {"created": datetime.now().isoformat(timespec="seconds"), "parts": {}}
-    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
-        for part, folder in locations(root).items():
-            n = 0
-            if folder.exists():
-                for f in sorted(folder.rglob("*")):
-                    if f.is_file() and out_dir.resolve() not in f.resolve().parents:      # never zip the backups themselves
-                        z.write(f, f"{part}/{f.relative_to(folder).as_posix()}")
-                        n += 1
-            manifest["parts"][part] = {"files": n, "from": str(folder)}
-        z.writestr("manifest.json", json.dumps(manifest, indent=2))
+    pg_file = _costing_export(out_dir)              # R6-4b: the costing tables on PostgreSQL, as a file in the backup
+    try:
+        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+            for part, folder in locations(root).items():
+                n = 0
+                if folder.exists():
+                    for f in sorted(folder.rglob("*")):
+                        if pg_file and part == "master_data" and f.name == "costing_db.sqlite" and f.parent == folder:
+                            continue                     # the server's tables replace the (unused) file
+                        if f.is_file() and out_dir.resolve() not in f.resolve().parents:      # never zip the backups themselves
+                            z.write(f, f"{part}/{f.relative_to(folder).as_posix()}")
+                            n += 1
+                if pg_file and part == "master_data":
+                    z.write(pg_file, "master_data/costing_db.sqlite")
+                    n += 1
+                    manifest["costing_db"] = "PostgreSQL: " + _costing_where() + " (exported into master_data/costing_db.sqlite)"
+                manifest["parts"][part] = {"files": n, "from": str(folder)}
+            z.writestr("manifest.json", json.dumps(manifest, indent=2))
+    finally:
+        if pg_file:
+            pg_file.unlink(missing_ok=True)
     return target
+
+
+def _costing_where() -> str:
+    from . import costing_db
+    return costing_db.where()
+
+
+def _costing_export(out_dir: Path) -> Path | None:
+    """With the costing database on PostgreSQL: its tables copied into a temporary SQLite file (else None)."""
+    from . import costing_db
+    if not costing_db.is_pg():
+        return None
+    from . import costing_copy
+    f = out_dir / f".costing-export-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.sqlite"
+    rep = costing_copy.to_sqlite(costing_db._pg_url(), costing_db.schema(), f)
+    if not rep["check"]["ok"]:
+        raise BackupError("The costing tables on PostgreSQL could not be copied whole for the backup: " + json.dumps(rep["check"]))
+    return f
 
 
 def latest(root: Path = ROOT) -> Path:
@@ -106,7 +135,13 @@ def restore(archive: Path, root: Path = ROOT, only: tuple[str, ...] = PARTS) -> 
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(z.read(n))
             done[part] = len(names)
-    return {"restored": done, "safety_backup": str(safety)}
+    out = {"restored": done, "safety_backup": str(safety)}
+    from . import costing_db
+    if costing_db.is_pg() and done.get("master_data") and (loc["master_data"] / "costing_db.sqlite").exists():
+        from . import costing_copy          # R6-4b: the costing tables go back onto the server
+        rep = costing_copy.to_pg(loc["master_data"] / "costing_db.sqlite", costing_db._pg_url(), costing_db.schema())
+        out["costing_db"] = {"to": costing_db.where(), "check_ok": rep["check"]["ok"]}
+    return out
 
 
 # ---------- update ----------

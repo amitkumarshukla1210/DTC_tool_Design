@@ -36,6 +36,8 @@ projects = Table(
     Column("description", Text, default=""),
     Column("capex_budget_inr", Float),
     Column("sop_date", String(10), default=""),        # start of production, YYYY-MM-DD: the CAPEX timeline hangs on it
+    Column("limited", Boolean, default=False),         # R6-4a: only admin, head, the owner and the picked people see it
+    Column("owner_login", String(80), default=""),     # R6-4a: login ID of who made it (created_by holds the display name)
     Column("created_by", String(100), default=""),
     Column("created_at", DateTime, default=now),
     Column("updated_at", DateTime, default=now, onupdate=now),
@@ -677,6 +679,16 @@ user_permission_overrides = Table(
     Column("effect", String(10), nullable=False),
     Column("updated_by", String(100), default=""),
     Column("updated_at", DateTime, default=now, onupdate=now),
+)
+
+# R6-4a: the people picked for a limited project, each with View (see only) or Edit (their role decides what they change).
+project_members = Table(
+    "project_members", meta,
+    Column("project_id", ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("level", String(10), nullable=False, default="view"),       # view, edit
+    Column("added_by", String(100), default=""),
+    Column("added_at", DateTime, default=now),
 )
 
 users = Table(

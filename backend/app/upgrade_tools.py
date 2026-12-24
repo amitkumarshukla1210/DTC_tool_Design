@@ -217,6 +217,14 @@ def merge(mine: Path, new: Path, known: set[str] | None = None) -> dict:
     known = shipped() if known is None else known
     mine.mkdir(parents=True, exist_ok=True)
     report = {}
+    from . import costing_db
+    # only for the app's own master data folder (the update of the Windows kit), not for any other folder merged
+    pg = costing_db.is_pg() and (mine / DB_FILE).resolve() == costing_db.path().resolve()
+    if pg:      # R6-4b: the costing tables are on PostgreSQL: merged in a copy of them, then put back (all or nothing)
+        from . import costing_copy
+        rep = costing_copy.to_sqlite(costing_db._pg_url(), costing_db.schema(), mine / DB_FILE)
+        if not rep["check"]["ok"]:
+            raise RuntimeError("The costing tables on PostgreSQL could not be copied whole: " + json.dumps(rep["check"]))
     with tempfile.TemporaryDirectory(dir=mine) as tmp:
         staged = {}
         for name, fn in ((DB_FILE, merge_db), (XLSX_FILE, merge_xlsx)):
@@ -233,6 +241,11 @@ def merge(mine: Path, new: Path, known: set[str] | None = None) -> dict:
             staged[name] = work
         for name, work in staged.items():
             shutil.copy2(work, mine / name)
+    if pg and DB_FILE in report:
+        rep = costing_copy.to_pg(mine / DB_FILE, costing_db._pg_url(), costing_db.schema())
+        if not rep["check"]["ok"]:
+            raise RuntimeError("The merged costing tables could not be put back on PostgreSQL whole: " + json.dumps(rep["check"]))
+        report[DB_FILE]["postgresql"] = f"merged into {costing_db.where()}"
     for f in new.iterdir():                        # any other master-data file you do not have yet
         if f.is_file() and f.name not in (DB_FILE, XLSX_FILE) and not (mine / f.name).exists():
             shutil.copy2(f, mine / f.name)

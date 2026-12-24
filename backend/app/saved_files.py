@@ -137,7 +137,7 @@ def part_state(part_id: int, conn=None) -> dict:
         if own:
             conn.close()
     s = drawing_style.settings()
-    out["master"] = _h([_file_stamp(costing_db.path()), _file_stamp(master_data.path())])
+    out["master"] = _h([costing_db.stamp() if costing_db.is_pg() else _file_stamp(costing_db.path()), _file_stamp(master_data.path())])
     # stage 77k: the drawing settings and the logo by its CONTENT. Before, the logo counted by its file time; an update
     # unpacks the program again (theme/logo.png gets a new time), so after every update every part with Auto on looked
     # changed and got a new revision 2 minutes later (Amit: "I changed nothing - why did Rev.01 start?"). New group names,

@@ -65,7 +65,16 @@ def list_families() -> list[dict]:
                 m["part_code"] = codes.get(int(m["part_id"]), "?")
     from . import scope
     g = scope.groups()
+    hidden = scope.hidden_projects()
+    if hidden:      # R6-4a: a family tool is not shown if all its parts are in limited projects the user is not picked for
+        proj = dict(conn_projects()) if rows else {}
+        rows = [r for r in rows if not r["members"] or any(proj.get(int(m["part_id"])) not in hidden for m in r["members"])]
     return [r for r in rows if g is None or r["part_type"] in g]
+
+
+def conn_projects() -> list:
+    with db.engine().connect() as conn:
+        return conn.execute(select(db.parts.c.id, db.parts.c.project_id)).all()
 
 
 def get(fid: int) -> dict:
@@ -90,7 +99,11 @@ def candidates(part_type: str = "", q: str = "") -> list[dict]:
     with db.engine().connect() as conn:
         rows = conn.execute(select(db.parts.c.id, db.parts.c.part_code, db.parts.c.name, db.parts.c.process, db.parts.c.material,
                                    db.parts.c.is_assembly, db.parts.c.project_id).order_by(db.parts.c.part_code)).mappings().all()
+    from . import scope
+    hidden = scope.hidden_projects()
     for r in rows:
+        if r["project_id"] in hidden:           # R6-4a
+            continue
         pt = _part_type(r)
         if r["is_assembly"] or not family_tool.modes_for(pt) or (part_type and pt != part_type):
             continue

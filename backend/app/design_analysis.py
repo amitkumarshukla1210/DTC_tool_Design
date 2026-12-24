@@ -388,7 +388,16 @@ def _rows_hash(path: Path) -> str:
 def key(part_id: int) -> tuple:
     from . import costing_db
     return (ANALYSIS_FORMAT, part_id, register._design_fingerprint(part_id, files=False), _content(master_data.path()),
-            _content(costing_db.path()))
+            _pg_content() if costing_db.is_pg() else _content(costing_db.path()))
+
+
+def _pg_content() -> str:
+    """R6-4b: the costing tables on PostgreSQL, worked out again only when their change counter moved."""
+    k = costing_db.stamp()
+    if k not in _STAMPS:
+        _STAMPS.clear() if len(_STAMPS) > 32 else None
+        _STAMPS[k] = costing_db.content_hash(_NOT_DESIGN)
+    return _STAMPS[k]
 
 
 def kept(part_id: int) -> dict | None:

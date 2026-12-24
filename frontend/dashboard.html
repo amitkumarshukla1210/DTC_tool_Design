@@ -41,6 +41,8 @@
             <label class="inl">Project <select id="project"></select></label>
             <button type="button" class="btn btn-outline" id="newProject">+ New project</button>
             <button type="button" class="btn btn-outline" id="editProject">Edit project</button>
+            <button type="button" class="btn btn-outline" id="projectAccess" data-project-access
+                    title="Who can see this project: open to everyone, or limited to the people you pick (View or Edit)">Access</button>
             <button type="button" class="btn btn-outline" id="newVariant">+ Variant</button>
             <span class="fbtns">
               <a class="btn btn-outline" id="openParts" href="/parts">Open parts</a>
@@ -126,6 +128,22 @@
           <span class="spacer"></span>
           <button type="button" class="btn btn-outline" data-close>Cancel</button>
           <button type="submit" class="btn btn-primary" value="save">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="accessDialog" class="card" data-access-dialog>
+      <form method="dialog" id="accessForm">
+        <h3 id="accessTitle">Project access</h3>
+        <p class="note" id="accessRule"></p>
+        <label class="inl"><input type="checkbox" name="limited" id="accessLimited" /> Limited project: only admin, head, the owner and the people picked below see it</label>
+        <p class="note" id="accessOwner"></p>
+        <div class="table-wrap"><table class="cost-table" id="accessPeople"></table></div>
+        <p class="status span2" id="accessStatus"></p>
+        <div class="dialog-actions">
+          <span class="spacer"></span>
+          <button type="button" class="btn btn-outline" data-close>Close</button>
+          <button type="submit" class="btn btn-primary" id="accessSave" value="save">Save access</button>
         </div>
       </form>
     </dialog>

@@ -15,3 +15,4 @@ imageio-ffmpeg>=0.4
 anthropic>=2.3
 scipy>=1.11
 cryptography>=41
+psycopg[binary]>=3.1

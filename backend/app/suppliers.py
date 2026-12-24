@@ -154,7 +154,7 @@ def get(sid: int) -> dict:
         ps = db.part_suppliers
         parts = conn.execute(select(ps, db.parts.c.part_code, db.parts.c.name.label("part_name"), db.projects.c.code.label("project"))
                              .join(db.parts, ps.c.part_id == db.parts.c.id).join(db.projects, db.parts.c.project_id == db.projects.c.id)
-                             .where(ps.c.supplier_id == sid).order_by(db.parts.c.part_code)).mappings().all()
+                             .where(ps.c.supplier_id == sid, *_not_hidden()).order_by(db.parts.c.part_code)).mappings().all()
         hist = conn.execute(select(db.history).where((db.history.c.entity == "supplier") & (db.history.c.entity_id == sid))
                             .order_by(db.history.c.at.desc(), db.history.c.id.desc())).mappings().all()
     d = _plain(s)
@@ -316,7 +316,7 @@ def to_excel() -> bytes:
                                      *[db.part_suppliers.c[k] for k in LINK_FIELDS])
                               .join(db.suppliers, db.part_suppliers.c.supplier_id == db.suppliers.c.id)
                               .join(db.parts, db.part_suppliers.c.part_id == db.parts.c.id)
-                              .join(db.projects, db.parts.c.project_id == db.projects.c.id)
+                              .join(db.projects, db.parts.c.project_id == db.projects.c.id).where(*_not_hidden())
                               .order_by(db.suppliers.c.code, db.parts.c.part_code)).mappings():
             links.append([r[c] for c in lcols])
     for sh in (ws, links):
@@ -327,3 +327,10 @@ def to_excel() -> bytes:
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _not_hidden() -> list:
+    """R6-4a: leave out the parts of limited projects the user is not picked for."""
+    from . import scope
+    hidden = scope.hidden_projects()
+    return [db.parts.c.project_id.not_in(list(hidden))] if hidden else []

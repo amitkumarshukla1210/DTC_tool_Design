@@ -10,8 +10,10 @@ settings; the tool cost / tool design pages: the file's bytes), so they looked m
 Fix: those two record tables (costing_db.BOOKKEEPING) are left out of both comparisons.
 """
 
+import os
 from contextlib import closing
 
+import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import auto_rates, costing_db, design_analysis, rates, register
@@ -28,9 +30,11 @@ def _no_internet(url, accept=None):
 def _app_start(tmp_path):
     """What the app does when it starts again: the monthly rate update runs (its sources cannot be reached here, as on a
     laptop without internet or behind a proxy) and the results kept in memory are gone."""
-    with closing(costing_db.connect()) as con:
-        before = (con.execute("SELECT COUNT(*) FROM update_runs").fetchone()[0] if con.execute(
-            "SELECT 1 FROM sqlite_master WHERE name = 'update_runs'").fetchone() else 0)
+    try:                                                        # the file or the PostgreSQL server alike
+        with closing(costing_db.connect()) as con:
+            before = con.execute("SELECT COUNT(*) FROM update_runs").fetchone()[0]
+    except Exception:  # noqa: BLE001 - no update run yet: the table is made by the first one
+        before = 0
     res = auto_rates.run(http=_no_internet, out_dir=tmp_path / "country_rates", build=False)
     assert res["status"] == "ok", res
     with closing(costing_db.connect()) as con:                 # the update wrote its records into the database
@@ -48,10 +52,10 @@ def test_after_close_and_open_the_kept_results_are_used_again(counted, tmp_path)
     part = client.get(f"/api/parts/{pid}").json()                       # tool cost / tool design page results
     da = client.get(f"/api/parts/{pid}/design-analysis").json()
     assert counted["tool"] == 1 and design_analysis.kept(pid) is not None
-    stamp = costing_db.path().stat().st_mtime_ns
+    stamp = costing_db.stamp()                                      # the file's time, or PostgreSQL's change counter
 
     _app_start(tmp_path)
-    assert costing_db.path().stat().st_mtime_ns != stamp            # the file did change at the start
+    assert costing_db.stamp() != stamp                              # the master data database did change at the start
 
     assert design_analysis.kept(pid) == da                          # before the fix: None ("Out of date")
     again = client.get(f"/api/parts/{pid}").json()
@@ -79,6 +83,8 @@ def test_a_real_rate_change_still_works_the_cost_out_again(counted, tmp_path):  
     assert counted["tool"] == 2
 
 
+@pytest.mark.skipif(bool(os.environ.get("DTC_TEST_COSTING_PG")), reason="hashes the SQLite file itself; on PostgreSQL see "
+                    "test_costing_pg (a changed design rule changes the design analysis key)")
 def test_the_design_analysis_still_follows_a_design_master_data_change(tmp_path):
     """A table a design rule reads (mould & die database) still makes the design analysis out of date."""
     before = design_analysis._rows_hash(costing_db.path())

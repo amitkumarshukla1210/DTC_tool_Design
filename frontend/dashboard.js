@@ -10,13 +10,13 @@ const current = () => Number($("project").value) || null;
 
 async function loadProjects(select) {
   projects = await api("/api/projects");
-  $("project").innerHTML = projects.map((p) => `<option value="${p.id}">${esc(p.code)} · ${esc(p.name)} (${p.part_count} parts)</option>`).join("");
+  $("project").innerHTML = projects.map((p) => `<option value="${p.id}">${esc(p.code)} · ${esc(p.name)} (${p.part_count} parts)${p.limited ? " · limited" : ""}</option>`).join("");
   const want = select ?? Number(new URLSearchParams(location.search).get("project")) ?? null;
   if (want && projects.some((p) => p.id === want)) $("project").value = want;
   $("empty").hidden = projects.length > 0;
   $("content").hidden = projects.length === 0;
-  ["editProject", "newVariant", "openParts", "importLink", "xlsx", "pdf", "rmRecalc", "toolRecalc", "pieceRecalc"].forEach((id) => ($(id).hidden = !projects.length));
-  if (projects.length) load();
+  ["editProject", "projectAccess", "newVariant", "openParts", "importLink", "xlsx", "pdf", "rmRecalc", "toolRecalc", "pieceRecalc"].forEach((id) => ($(id).hidden = !projects.length));
+  if (projects.length) await load();     // R6-4a: finished before a caller shows its message (load clears the status line)
 }
 
 async function load() {
@@ -361,5 +361,48 @@ $("toolRecalc").addEventListener("click", async () => {
     $("toolRecalc").disabled = false;
   }
 });
+// ---------- project access (R6-4a): open to everyone, or limited to picked people with View / Edit ----------
+let access = null;
+async function openAccess() {
+  status($("accessStatus"), "");
+  try {
+    access = await api(`/api/projects/${current()}/access`);
+  } catch (err) {
+    status($("status"), err.message, "error");
+    return;
+  }
+  const a = access, can = a.can_manage;
+  $("accessTitle").textContent = `Project access · ${a.code}`;
+  $("accessRule").textContent = a.rule + (a.logins_on ? "" : " Logins are off on this computer: the limit works when the app runs with logins (server mode).");
+  $("accessLimited").checked = a.limited;
+  $("accessLimited").disabled = !can;
+  $("accessOwner").textContent = `Owner (made the project): ${a.owner || "unknown"}. ` +
+    (can ? "You can change who sees it." : "Only the admin or the owner can change this.");
+  const level = Object.fromEntries(a.members.map((m) => [m.user_id, m.level]));
+  const people = can ? a.people : a.members.map((m) => ({ id: m.user_id, username: m.username, name: m.name, role: m.role, active: m.active }));
+  const opt = (id, v, label) => `<option value="${v}" ${(level[id] || "") === v ? "selected" : ""}>${label}</option>`;
+  $("accessPeople").innerHTML = `<thead><tr><th>Login</th><th>Name</th><th>Role</th><th>Access</th></tr></thead><tbody>` +
+    (people.length ? people.map((u) => `<tr data-user="${u.id}"><td>${esc(u.username)}${u.active === false ? " (inactive)" : ""}</td><td>${esc(u.name || "")}</td><td>${esc(u.role)}</td>
+      <td>${can ? `<select data-level="${u.id}">${opt(u.id, "", "—")}${opt(u.id, "view", "View")}${opt(u.id, "edit", "Edit")}</select>`
+                : esc(level[u.id] === "edit" ? "Edit" : "View")}</td></tr>`).join("")
+      : `<tr><td colspan="4">No one picked.</td></tr>`) + "</tbody>";
+  $("accessSave").hidden = !can;
+  $("accessDialog").showModal();
+}
+$("projectAccess").addEventListener("click", openAccess);
+$("accessForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const members = [...document.querySelectorAll("#accessPeople select[data-level]")].filter((s) => s.value)
+    .map((s) => ({ user_id: Number(s.dataset.level), level: s.value }));
+  try {
+    await api(`/api/projects/${current()}/access`, { method: "PUT", body: JSON.stringify({ limited: $("accessLimited").checked, members }) });
+    $("accessDialog").close();
+    await loadProjects(current());
+    status($("status"), "Project access saved.", "ok");
+  } catch (err) {
+    status($("accessStatus"), err.message, "error");
+  }
+});
+
 $("project").addEventListener("change", load);
 loadProjects();

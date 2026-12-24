@@ -37,7 +37,7 @@ def _http(url: str) -> bytes:
 def _db():
     con = costing_db.connect()
     con.execute("CREATE TABLE IF NOT EXISTS update_runs (id INTEGER PRIMARY KEY, at TEXT, source TEXT, status TEXT, "
-                "message TEXT, created INTEGER, user TEXT)")
+                "message TEXT, created INTEGER, \"user\" TEXT)")       # "user": a reserved word in PostgreSQL (R6-4b)
     con.execute("CREATE TABLE IF NOT EXISTS rate_indices (series TEXT, country TEXT, period TEXT, value REAL, source_url TEXT, "
                 "fetched TEXT, PRIMARY KEY (series, country, period))")
     return con
@@ -52,7 +52,7 @@ def _log(source: str, status: str, message: str, created: int, user: str) -> dic
     row = {"at": datetime.now().isoformat(timespec="seconds"), "source": source, "status": status, "message": message,
            "created": created, "user": user}
     with closing(_db()) as con, con:
-        con.execute("INSERT INTO update_runs (at, source, status, message, created, user) VALUES (:at, :source, :status, :message, :created, :user)", row)
+        con.execute("INSERT INTO update_runs (at, source, status, message, created, \"user\") VALUES (:at, :source, :status, :message, :created, :user)", row)
     return row
 
 

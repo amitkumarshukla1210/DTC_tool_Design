@@ -164,7 +164,9 @@ def create_project(data: dict) -> dict:
     with db.engine().begin() as conn:
         if conn.execute(select(db.projects.c.id).where(db.projects.c.code == vals["code"])).first():
             raise RegisterError(f"Project code '{vals['code']}' already exists.")
-        pid = conn.execute(db.projects.insert().values(**vals, created_by=user())).inserted_primary_key[0]
+        from . import auth
+        login_id = (auth.current() or {}).get("username") or ""
+        pid = conn.execute(db.projects.insert().values(**vals, created_by=user(), owner_login=login_id)).inserted_primary_key[0]
         _log(conn, "project", pid, "created", {"code": vals["code"]})
     return get_project(pid)
 
@@ -564,6 +566,7 @@ def upsert_part(conn, project_id: int, code: str, values: dict, is_assembly=Fals
         vals["process"] = vals.get("process") or register_setup.assembly_process()
     from . import scope
     scope.check_process(vals.get("process"))
+    scope.check_project_edit(project_id)       # R6-4a: a new part in a limited project needs Edit there
     pid = conn.execute(db.parts.insert().values(part_code=code, project_id=project_id, is_assembly=is_assembly,
                                                 created_by=user(), **vals)).inserted_primary_key[0]
     _log(conn, "part", pid, "created", {"part_code": code, **{k: v for k, v in vals.items() if v not in (None, "")}})
@@ -1788,12 +1791,15 @@ def _master_content() -> str:
     from . import costing_db, saved_files
     out = []
     for path in (costing_db.path(), master_data.path()):
-        stamp = tuple(saved_files._file_stamp(path))
+        pg = costing_db.is_pg() and str(path) == str(costing_db.path())      # R6-4b: the tables on PostgreSQL
+        stamp = tuple(costing_db.stamp() or ()) if pg else tuple(saved_files._file_stamp(path))
         hit = _MASTER_CONTENT.get(str(path))
         if not hit or hit[0] != stamp:
             h = hashlib.sha1()
             rows = None
-            if str(path) == str(costing_db.path()):
+            if pg:
+                rows = costing_db.content_hash(costing_db.BOOKKEEPING)
+            elif str(path) == str(costing_db.path()):
                 # 22 Dec 2026 (owner: "after I close and open the software it starts from zero"): the rows, without the
                 # monthly rate update's own records that it writes at every app start (costing_db.BOOKKEEPING); before,
                 # the file's bytes, so every start made the kept results look made on other master data
@@ -4030,7 +4036,7 @@ def _design_fingerprint(part_id: int, files: bool = True) -> str:
                 mx(db.history.c.id, (db.history.c.entity == "part") & (db.history.c.entity_id == part_id)
                    & db.history.c.action.notin_(RESULT_ONLY_ACTIONS))]
     if files:
-        bits += [_file_stamp(costing_db.path()), _file_stamp(master_data.path())]
+        bits += [costing_db.stamp() if costing_db.is_pg() else _file_stamp(costing_db.path()), _file_stamp(master_data.path())]
     return hashlib.sha1(json.dumps(bits, default=str, sort_keys=True).encode()).hexdigest()
 
 

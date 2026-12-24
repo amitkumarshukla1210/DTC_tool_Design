@@ -53,6 +53,22 @@ def _labels(conn, rows) -> dict:
     return out
 
 
+def _without_hidden(conn, recs) -> list:
+    """R6-4a: no history lines of limited projects (and their parts, variants, BOM extracts) the user is not picked for."""
+    from . import scope
+    hidden = scope.hidden_projects()
+    if not hidden:
+        return list(recs)
+    hid = list(hidden)
+    gone = {("project", i) for i in hid}
+    for entity, table in (("part", db.parts), ("variant", db.variants), ("bom_extract", db.bom_extracts)):
+        gone |= {(entity, i) for i in conn.execute(select(table.c.id).where(table.c.project_id.in_(hid))).scalars()}
+    vids = [i for (e, i) in gone if e == "variant"]
+    if vids:
+        gone |= {("bom", i) for i in conn.execute(select(db.bom_lines.c.id).where(db.bom_lines.c.variant_id.in_(vids))).scalars()}
+    return [r for r in recs if (r["entity"], r["entity_id"]) not in gone]
+
+
 def _summary(action: str, detail) -> str:
     if not isinstance(detail, dict):
         return str(detail or "")
@@ -98,6 +114,7 @@ def activity(entity: str = "", user: str = "", q: str = "", date_from: str = "",
     if entity != "rate":
         with db.engine().connect() as conn:
             recs = conn.execute(select(h).where(and_(*cond)) if cond else select(h)).mappings().all()
+            recs = _without_hidden(conn, recs)
             names = _labels(conn, recs)
         for r in recs:
             d = r["detail"] or {}
@@ -229,4 +246,9 @@ def about() -> dict:
     from . import auth
     release = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
     return {"version": version, "release": release, "data_folder": str(data) if data else "", "logins": auth.server_mode(),
-            "database": db.database_url().split(":", 1)[0], "update_reports": reports}
+            "database": db.database_url().split(":", 1)[0], "costing_database": _costing_where(), "update_reports": reports}
+
+
+def _costing_where() -> str:
+    from . import costing_db
+    return ("PostgreSQL " if costing_db.is_pg() else "SQLite file ") + costing_db.where()
