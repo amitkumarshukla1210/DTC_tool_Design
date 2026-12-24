@@ -261,7 +261,8 @@ async function loadBackups() {
       <tr><td>Version</td><td><b>${esc(a.release || "—")}</b> · ${esc(v.commit || v.zip || "—")}</td></tr>
       <tr><td>Installed</td><td>${esc((v.installed || "—").replace("T", " "))}</td></tr>
       <tr><td>Data folder</td><td>${esc(a.data_folder || (b && b.locations.data) || "—")}</td></tr>
-      <tr><td>Database</td><td>${esc(a.database)}</td></tr>
+      <tr><td>Projects database</td><td>${esc(a.database)}</td></tr>
+      <tr><td>Costing database</td><td>${esc(a.costing_database || "—")}</td></tr>
       <tr><td>Logins</td><td>${a.logins ? "on" : "off"}</td></tr></tbody></table>`;
     $("backupArea").hidden = !info.mine.backups;
     $("backups").closest(".table-wrap").hidden = !info.mine.backups;
