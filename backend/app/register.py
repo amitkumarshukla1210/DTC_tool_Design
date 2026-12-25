@@ -2879,7 +2879,8 @@ def _concept_inputs(part_id: int):
     if not path.exists():
         raise ToolNotApplicable(f"The 3D file is missing from the storage folder ({row['stored_path']}).")
     g = rev["geometry"]
-    verts, tris = _part_mesh(path)
+    # refused before the 3D is meshed: a sheet-metal part asked for it took 12 s to say no
+    verts, tris = _part_mesh(path) if part_type in concept.TYPES else ([], [])
     try:
         res = concept.analyze(verts, tris, part_type, g["projected_area_mm2"])
     except ValueError as exc:
@@ -4592,6 +4593,10 @@ def _tool_design_file_build(part_id: int, kind: str, key: str | None = None) -> 
 def crack_check_result(part_id: int) -> dict:
     """Crack checks per feature (roadmap stage 76): strain at every bend, draw wall, box corner, flange and hole edge
     against the material limit, red / amber / green."""
+    return _kept_live("crack_check", part_id, (), lambda: _crack_check_live(part_id))
+
+
+def _crack_check_live(part_id: int) -> dict:
     from . import crack_check, sheet_layout
     d, rev, shape, blank, res = _sheet_context(part_id)
     fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])

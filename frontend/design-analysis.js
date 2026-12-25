@@ -56,7 +56,7 @@ window.DesignAnalysis = (function () {
       <div class="table-wrap"><table class="cost-table"><thead><tr><th>Parameter</th><th class="num">Value</th><th>Unit</th><th>Meaning</th></tr></thead>
       <tbody>${a.rules.map((r) => `<tr><td><code>${esc(r.parameter)}</code></td><td class="num">${esc(fmt(r.value))}${r.is_example ? ' <span class="badge badge-example">EXAMPLE</span>' : ""}</td>
         <td>${esc(r.unit)}</td><td class="note">${esc(r.description)}</td></tr>`).join("")}</tbody></table></div></details>` : "";
-    box.innerHTML = `<div class="px-head"><h3 class="block-title" style="margin:0">Design analysis · rev ${esc(a.rev)}</h3>
+    box.innerHTML = `<div class="px-head"><h3 class="block-title" style="margin:0">Design analysis <span class="note">· of part revision ${esc(a.rev)}</span></h3>
         <div><a class="btn btn-outline small" href="/api/parts/${p.id}/design-analysis.pdf">⬇ PDF</a></div></div>
       <p class="note">${esc(a.process_name)} · ${esc(a.material || "material not set")}. What the 3D model holds, then how the tool will be designed:
         each rule with its formula and the value for this part. Nothing here changes a cost; it explains the design.

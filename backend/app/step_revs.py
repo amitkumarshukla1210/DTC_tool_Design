@@ -296,6 +296,9 @@ def _fea(part_id, pt, ctx):
     sig = _h([ctx["rev"], drev, loads])
     src = {"fea_runs": [p["run"]["id"] for _, p in cur]}
     pre = "made on an older tool design / load: " if stale else ""
+    if not stale and len(cur) < len(parts) and _fea_running(part_id, s):
+        # one check gives one revision: read while it runs, every finished die made a Fail revision of its own (owner's part, 25 Dec 2026: Rev.06)
+        return _r("Not run", f"FEA running: {len(cur)} of {len(parts)} parts checked" + (f", {len(bad)} over the limit so far" if bad else ""))
     if bad:
         why = ", ".join(f"{tn} / {p['name']} ({_fea_why(p['run'])})" for tn, p in bad[:4])
         return _r("Fail", f"{pre}tool design Rev{drev:02d}: over the limit: {why}", sig, num, src, stale=stale)
@@ -304,6 +307,12 @@ def _fea(part_id, pt, ctx):
     if len(cur) < len(parts):
         return _r("Not run", f"FEA run on {len(cur)} of {len(parts)} parts of tool design Rev{s['design_rev']:02d}")
     return _r("Pass", f"{len(cur)} parts within the limits on tool design Rev{s['design_rev']:02d}", sig, num, src)
+
+
+def _fea_running(part_id: int, s: dict) -> bool:
+    from . import sim_jobs
+    return (s.get("last_job") or {}).get("status") in ("queued", "running") or (
+        (sim_jobs.latest(part_id, "fea_fix") or {}).get("status") in ("queued", "running"))
 
 
 def _fea_why(r: dict) -> str:
@@ -447,6 +456,7 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
         backfill = not any(rows.values())
         cur: dict = {}
         unchanged = _unchanged(part_id, obs, rows, ctx["rev"])
+        cost_ok = _cost_is_current(part_id, obs, rows)
         with db.engine().begin() as conn:
             for k in OBS_ORDER:
                 hist = rows.get(k) or []
@@ -472,12 +482,15 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
                                 register._log(conn, "part", part_id, "step_revision",
                                               {"step": k, "rev": vals["rev"], "result": o["result"], "change": vals["change"]})
                             last = vals
-                        elif k in ran or ((last.get("made_from") or {}) != made_from and not _derived_stale(k, last, made_from)):
+                        elif k in ran or ((last.get("made_from") or {}) != made_from and (
+                                not _derived_stale(k, last, made_from) or (k == "tool_cost" and cost_ok))):
                             conn.execute(db.step_revisions.update().where(db.step_revisions.c.id == last["id"])
                                          .values(made_from=made_from, confirmed_at=_now(), detail=o["detail"]))
                             last["made_from"] = made_from
                 if last is not None:
                     cur[k] = last["rev"]
+                if k == "tool_cost" and last is not None and "tool_bom" in obs and obs["tool_bom"]["result"] != "N/A" and _derived_stale(k, last, cur):
+                    obs["tool_bom"] = _r("Not run", "the tool cost is of an earlier tool design: run it again")     # the BOM is that cost's BOM
             _close_risks(conn, part_id, rows, who)
         _keep(part_id, obs, rows)
     _GATE_MEMO.pop(part_id, None)
@@ -493,10 +506,11 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
 
 def _unchanged(part_id: int, obs: dict, rows: dict, part_rev: str) -> set:
     """Steps about the part itself whose data moved but whose content is the same as in their kept latest revision. Cause (25 Dec
-    2026): an FEA correction of the die is stored with the part's sheet inputs, so Simulation 1 got a Rev01 with nothing in it changed."""
+    2026): an FEA correction of the die is stored with the part's sheet inputs, so Simulation 1 got a Rev01 with nothing in it changed; a
+    stored tool cost is part of the tool design's fingerprint, so the design got one more revision and its cost 'Run again'."""
     from . import step_view
     out = set()
-    for k in step_view.PART_STEPS:
+    for k in step_view.SNAPSHOT:
         o, last = obs.get(k), (rows.get(k) or [None])[-1]
         if o and last and o["result"] == last["result"] and o["sig"] != last["sig"] and last["part_rev"] == part_rev:
             try:
@@ -541,6 +555,25 @@ DERIVED = {"tool_cost": ("tool_design",), "tool_bom": ("tool_design", "tool_cost
 def _derived_stale(k: str, last: dict, made_from: dict) -> bool:
     mf = last.get("made_from") or {}
     return any(s in made_from and mf.get(s) is not None and made_from[s] > mf[s] for s in DERIVED.get(k, ()))
+
+
+def _cost_is_current(part_id: int, obs: dict, rows: dict) -> bool:
+    """The latest stored tool cost is what the present data gives: working it out again would store nothing. A correction stores its
+    cost before the new 3D is made, so the cost was noted with the earlier design and said 'Run again' (owner's part, 25 Dec 2026)."""
+    last, design = (rows.get("tool_cost") or [None])[-1], (rows.get("tool_design") or [None])[-1]
+    o = obs.get("tool_design") or {}
+    if last is None or design is None or "tool_cost" not in obs or o.get("result") not in ("Pass", "Watch"):
+        return False
+    if o["sig"] == design["sig"] and (last.get("made_from") or {}).get("tool_design") == design["rev"]:
+        return True                                  # nothing moved: not asked
+    from . import register
+    try:
+        with db.engine().connect() as conn:
+            key = conn.execute(select(db.tool_costs.c.key).where(db.tool_costs.c.part_id == part_id)
+                               .order_by(db.tool_costs.c.version.desc()).limit(1)).scalar()
+        return bool(key) and register._same_key(key, register._tool_compute(part_id)["key"])
+    except Exception:  # noqa: BLE001 - cannot be worked out: it is run again
+        return False
 
 
 def _close_risks(conn, part_id: int, rows: dict, who: str) -> None:

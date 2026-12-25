@@ -189,7 +189,7 @@ def test_fea_page_offers_the_correction_and_marks_old_runs():
                                "before": {"shoe_mm": 40, "support": "two edge strips", "deflection_mm": 0.32, "stress_mpa": 154},
                                "after": {"shoe_mm": 75, "parallels": 2, "span_mm": 317}}]}],
                  tools=[dict(page["tools"][0], parts=[{"item": "01", "name": "Bottom shoe (die set)", "run": run, "out_of_date": True}])])
-    code = _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + """
+    code = "const window = {};\n" + _fn(src, "function tdNo(") + _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + """
 const box = { innerHTML: "", querySelector() { return null; } };
 function $(id) { return id === "feBox" ? box : null; }
 const esc = (s) => String(s), fmt = (x) => String(x);
@@ -207,10 +207,10 @@ function runJob() {} function toolReviewLoad() {} function feaFixShow() {}
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip().splitlines()[-1])
     fail, done = _text(out["fail"]), _text(out["after"])
-    assert "Run strength check (rev 00) · tool design Rev00" in fail
-    assert "Strength check failed - choose the next step" in fail and "One correction only → Rev01" in fail and "Fix until pass" in fail
+    assert "Run strength check · tool design Rev00" in fail
+    assert "Strength check failed - choose the next step" in fail and "One correction only → tool design Rev01" in fail and "Fix until pass" in fail
     assert "limits stay as they are" in fail
-    assert "tool design Rev01" in done and "OUT OF DATE" in done and "checked on tool design Rev00: run the check again" in done
+    assert "tool design Rev01" in done and "OUT OF DATE" in done and "checked on tool design Rev00 : run the check again" in done
     assert "choose the next step" not in done
     assert "Tool design revisions" in done and "Rev01" in done and "2 parallels" in done
     assert "feaFixShow" in src and "/fea/fix" in src

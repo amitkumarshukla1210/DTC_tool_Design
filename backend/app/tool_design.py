@@ -992,9 +992,9 @@ def through_holes(f, m, t: float, formed: bool = False) -> list:
     lim = hole_rule("hole_wall_area_t_factor")
     lo, hi = hole_rule("hole_skin_min_t_factor") * t, hole_rule("hole_skin_max_t_factor") * t
     deep = hole_rule("hole_form_depth_t_factor") * t
-    n, o = f.normalAt(), f.Center()
+    n, o, seen = f.normalAt(), f.Center(), []
     for w in wires:
-        walls = _hole_walls(f, w, m, lo, hi)
+        walls = _hole_walls(f, w, m, lo, hi, n, o, seen)
         if not walls:
             continue
         if sum(cq.Face(g).Area() for g in walls) <= w.Length() * lim * t:
@@ -1018,11 +1018,14 @@ def edge_face_map(shape):
     return m
 
 
-def _hole_walls(f, w, m, lo: float, hi: float):
+def _hole_walls(f, w, m, lo: float, hi: float, n=None, o=None, seen: list | None = None):
     """The wall faces of an opening w of face f when it is a hole through the sheet, else None. The wall is followed face by
     face (a hole wall may be split into several faces) until it meets a flat face parallel to f one sheet thickness away
-    (the other skin). The rounded edge of an embossed rib or bead leads to the top of the rib, not the other skin."""
-    n, o = f.normalAt(), f.Center()
+    (the other skin). The rounded edge of an embossed rib or bead leads to the top of the rib, not the other skin.
+    n, o: normal and centre of f, seen: what the faces met so far are, both from the caller: measuring the two perforated skins
+    again for each of their holes took the square of the hole count (Dec 2026: 5 s for 360 holes, on every read of the steps)."""
+    n, o = n or f.normalAt(), o or f.Center()
+    seen = [] if seen is None else seen
     wire_edges = w.Edges()
     walls = []
     for e in wire_edges:
@@ -1038,9 +1041,15 @@ def _hole_walls(f, w, m, lo: float, hi: float):
             for h in m.FindFromKey(e.wrapped):
                 if h.IsSame(f.wrapped) or any(h.IsSame(x) for x in walls):
                     continue
-                hf = cq.Face(h)
-                if hf.geomType() == "PLANE" and abs(hf.normalAt().dot(n)) > 0.99:
-                    if not lo <= abs((hf.Center() - o).dot(n)) <= hi:
+                kind = next((k for x, k in seen if h.IsSame(x)), None)
+                if kind is None:
+                    hf, kind = cq.Face(h), "wall"
+                    if hf.geomType() == "PLANE" and abs(hf.normalAt().dot(n)) > 0.99:
+                        kind = "skin" if lo <= abs((hf.Center() - o).dot(n)) <= hi else "other"
+                    if kind != "wall":          # few flat faces, many wall faces: only the flat ones are remembered
+                        seen.append((h, kind))
+                if kind != "wall":
+                    if kind == "other":
                         return None             # a flat face at another height: top of a rib, not the other skin
                     skin += 1
                     continue

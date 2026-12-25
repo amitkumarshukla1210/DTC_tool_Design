@@ -90,6 +90,7 @@ input[type="checkbox"] { width: auto; }
 
 /* ===== Costing tables ===== */
 .cost-table .num { text-align: right; white-space: nowrap; }
+.cost-table .num .note { white-space: normal; }
 .table-wrap + .note { margin-top: 10px; }
 .example-mark { color: var(--accent); font-weight: 800; margin-left: 4px; }
 

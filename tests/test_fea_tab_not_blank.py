@@ -25,7 +25,7 @@ def _fn(src: str, head: str) -> str:
 
 def _run(script: str) -> dict:
     src = (ROOT / "frontend" / "parts.js").read_text(encoding="utf-8")
-    code = _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + """
+    code = "const window = {};\n" + _fn(src, "function tdNo(") + _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + """
 const boxes = {};
 const box = { innerHTML: "", querySelector(sel) { return sel === "[data-fea-wait]" && this.innerHTML.includes("data-fea-wait") ? {} : null; } };
 const retry = { handlers: [], addEventListener(ev, f) { this.handlers.push(f); } };
@@ -76,7 +76,7 @@ def test_working_text_while_the_tool_design_is_made_then_the_result():
     assert waiting.startswith("Strength check (FEA)") and "Working… getting the tool design ready" in waiting
     assert "fills in here by itself" in waiting
     done = _text(out["done"])
-    assert "Working…" not in done and "Run strength check (rev Rev.00)" in done
+    assert "Working…" not in done and "Run strength check · tool design Rev00" in done
     assert "Punch plate" in done and "not checked on this revision" in done
 
 

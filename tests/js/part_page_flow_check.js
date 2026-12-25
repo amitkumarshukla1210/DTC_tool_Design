@@ -35,6 +35,13 @@ const { chromium } = require("playwright");
   await open("fea");
   await until(["Rev.00 - Fail"], "FEA first");
   await page.waitForSelector("#feFixShow", { timeout: 60000 });
+  // the numbers on the page are the step's own (owner: "in Rev06 why it is saying Rev02")
+  await page.waitForFunction(() => /tool design Rev\.01$/.test(document.querySelector("#feFixShow").textContent.trim()) && /tool design Rev\.00$/.test(document.querySelector("#feRun").textContent.trim()), null, { timeout: 60000 })
+    .catch(async () => fail("tool design numbers: " + await page.textContent("#feRun") + " | " + await page.textContent("#feFixShow")));
+  const two = await page.evaluate(() => { const st = { part_id: part.id, steps: [{ step: "tool_design", revisions: [{ rev: 2, numbers: { design_rev: 1 } }, { rev: 1, numbers: { design_rev: 1 } }, { rev: 0, numbers: {} }] }] };
+    PartTabs.steps(st); const r = [0, 1, 2].map((n) => PartTabs.designNo(n)); RevTab.load(part); return r; });
+  same(two, ["Rev.00", "Rev.02 (drawing Rev01)", "Rev.03 (drawing Rev02)"], "step number and drawing number");
+  await until(["Rev.00 - Fail"], "FEA again");
   await page.click("#feFixShow");
   await page.waitForSelector("#feFixApply", { timeout: 60000 });
   // the box is loaded again by the page before the answer of Apply is there: must not end in a page error
@@ -51,6 +58,7 @@ const { chromium } = require("playwright");
   await open("design");
   await until(["Rev.00 - Obsolete", "Rev.01 - Pass"], "tool design after the correction");
   await page.waitForFunction(() => document.querySelector("[data-td-rev]")?.dataset.tdRev === "1", null, { timeout: 60000 });
+  if (/Run again/.test(await page.textContent('#ppTabs [data-ptab="tool"]'))) fail("the tool cost of the correction says Run again");
   await shot("3_design_rev01");
 
   // the earlier one: said, its picture and downloads there, nothing to edit; the page of the current one is hidden
