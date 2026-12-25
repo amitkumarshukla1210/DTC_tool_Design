@@ -88,7 +88,7 @@ window.PartExtra = (function () {
       <h4>Design BOM <span class="note">· ${esc(b.design_note)}</span></h4>
       ${b.design.length ? `<div class="table-wrap tall"><table class="cost-table" id="tbDesign"><thead><tr><th>Tool</th><th>No</th><th>Name</th><th>Grade</th>
         <th>Size L×W×H mm</th><th class="num">Qty</th><th>Hardness</th><th>Make / std code</th><th>Type</th></tr></thead><tbody>${design}</tbody></table></div>`
-        : '<p class="note">Open the Tool design sub-tab (Tool &amp; mould parts) to make the 3D tool design; its parts are listed here.</p>'}`;
+        : '<p class="note">Open the step Tool design to make the 3D tool design; its parts are listed here.</p>'}`;
   }
 
   document.addEventListener("click", async (e) => {
@@ -225,5 +225,11 @@ window.PartExtra = (function () {
     } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; }
   });
 
-  return { blocks, show };
+  // its data changed since it was drawn: drawn again now, or when it is opened next
+  function again(k, p, open) {
+    delete loaded[k];
+    if (open) show(k, p);
+  }
+
+  return { blocks, show, again };
 })();

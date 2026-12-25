@@ -618,7 +618,7 @@ function toolBlock(p) {
       <button type="button" class="btn btn-outline small" id="simVideo">▶ Make the video</button> <span class="status" id="simStatus"></span>
       <div id="simVideoJob"></div>
       <div id="simOut"></div></details>
-      ${flowBox(p)}
+      </div><div data-tab="sim2">${flowBox(p)}
       ${processBox(p)}</div>`;
   }
   if (t.versions) {
@@ -780,7 +780,6 @@ function renderPart() {
   postLoad(p);                 // stage 71c: post processes of the part (Part costing)
   if (!p.is_assembly) {        // stage 78b: the steps and their revisions; the red banner of a failed check on the Output tab
     window.RevTab?.load(p);
-    window.RevTab?.bannerInto(document.getElementById("revPackBanner"), p.id);
   }
   window.AssyTab?.load(p);     // stage 72a: joints, line and landed cost of an assembly
 }
@@ -1958,7 +1957,7 @@ function simResultBox(p) {
   if (["plastic", "die_casting", "eps", "blow", "foundry"].includes(pt)) {
     return `<div class="card sim-result"><b>Simulation result</b> · wall, draft, sink, undercut maps, cycle time, clamp force and machine.
       <button type="button" class="btn btn-outline small" id="loopSimRun">Run simulation &amp; show result</button>
-      <span class="note">It opens <i>Tool cost → Simulation &amp; analysis</i> below; from there <b>Put this result in the Design loop form</b>.</span></div>`;
+      <span class="note">It opens <i>Simulation 1</i>; from there <b>Put this result in the Design loop form</b>.</span></div>`;
   }
   const s = p.sheet;
   if (!s) return "";

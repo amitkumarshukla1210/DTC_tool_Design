@@ -2973,6 +2973,41 @@ def part_steps(part_id: int):
     return step_revs.status(part_id)
 
 
+@app.get("/api/parts/{part_id}/steps/{step}/{rev}")
+def part_step_view(part_id: int, step: str, rev: int):
+    """One revision of a step as it was, read only (an Obsolete one is viewed and downloaded, never edited)."""
+    from . import step_view
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return step_view.view(part_id, step, rev)
+    except step_view.ViewError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/steps/{step}/{rev}/report.pdf")
+def part_step_report(part_id: int, step: str, rev: int):
+    from . import step_view
+    register.part_detail(part_id, with_rm=False)
+    try:
+        data, name = step_view.report(part_id, step, rev)
+    except step_view.ViewError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@app.get("/api/parts/{part_id}/steps/tool_design/{rev}/file/{kind}")
+def part_step_design_file(part_id: int, rev: int, kind: str, die: Optional[str] = None):
+    """3D viewer (html), STEP, STL, drawing set (pdf) or picture (png) of an earlier tool design; OBSOLETE in its name and pages."""
+    from . import step_view
+    register.part_detail(part_id, with_rm=False)
+    try:
+        data, media, name = step_view.file(part_id, rev, kind, die)
+    except step_view.ViewError as exc:
+        raise HTTPException(404, str(exc)) from None
+    disp = "inline" if kind in ("png", "html") else "attachment"
+    return Response(data, media_type=media, headers={"Content-Disposition": f'{disp}; filename="{name}"'})
+
+
 @app.get("/api/parts/{part_id}/revisions.pdf")
 def part_revisions_pdf(part_id: int):
     """The Revisions tab as a PDF: steps, revisions, risks (red), set revisions."""

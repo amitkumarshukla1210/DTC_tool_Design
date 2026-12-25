@@ -37,16 +37,19 @@
       <div class="container">
         <p class="pp-crumb"><a class="link" href="/parts">← Parts</a></p>
         <div class="pp-top" id="ppTop"><p class="note">Loading the part…</p></div>
-        <nav class="pp-tabs" id="ppTabs" role="tablist" aria-label="Part sections"></nav>
       </div>
     </section>
     <section class="pp-body">
-      <div class="container">
+      <div class="container pp-grid">
+        <nav class="pp-side" id="ppTabs" role="tablist" aria-orientation="vertical" aria-label="Process steps"></nav>
+        <div class="pp-main">
+        <div class="pp-revs" id="ppRevs" role="tablist" aria-label="Revisions of this step" hidden></div>
         <p id="status" class="status" role="status"></p>
         <div id="ppRevNote"></div>
         <div id="ppPanes"></div>
         <!-- the part blocks are drawn here, then moved into their tabs (frontend/part-page.js) -->
         <div id="panel" hidden><div id="panelBody"></div></div>
+        </div>
       </div>
     </section>
   </main>

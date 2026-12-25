@@ -190,14 +190,37 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .pp-tile:hover { border-color: var(--brand); box-shadow: 0 2px 8px rgba(31, 95, 168, .12); }
 .pp-tile span { display: block; font-size: 11.5px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase; color: var(--grey); }
 .pp-tile b { display: block; font-size: 18px; color: var(--ink); white-space: nowrap; }
-.pp-tabs { display: flex; gap: 2px; margin-top: 14px; overflow-x: auto; scrollbar-width: thin; }
-.pp-tab { flex: 0 0 auto; background: none; border: 0; border-bottom: 3px solid transparent; padding: 10px 14px; font: inherit;
-  font-size: 14px; font-weight: 700; color: var(--ink-soft); cursor: pointer; white-space: nowrap; border-radius: 6px 6px 0 0; }
-.pp-tab:hover { color: var(--brand-dark); background: var(--blue-soft); }
-.pp-tab.on { color: var(--brand-dark); border-bottom-color: var(--brand); background: var(--white); }
-/* stage 73: second row of the part page tabs; Tool BOM, Output cards, History */
-.pp-sub { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 0; }
-.pp-sub[hidden] { display: none; }
+/* owner's layout, 25 Dec 2026: the process flow on the left, the open step dark; the revisions of the open step above it */
+.part-page .pp-head { padding-bottom: 14px; }
+.pp-grid { display: grid; grid-template-columns: 188px minmax(0, 1fr); gap: 20px; align-items: start; }
+.pp-main { min-width: 0; }
+.pp-side { position: sticky; top: 76px; display: flex; flex-direction: column; gap: 6px; max-height: calc(100vh - 90px); overflow-y: auto; scrollbar-width: thin; padding: 2px; }
+.pp-side hr { width: 100%; border: 0; border-top: 1px solid var(--grey-border); margin: 6px 0; }
+.pp-step { flex: 0 0 auto; text-align: left; background: var(--white); border: 1px solid var(--grey-border); border-radius: 12px; padding: 7px 12px; font: inherit; font-size: 13.5px;
+  font-weight: 600; color: var(--ink-soft); cursor: pointer; }
+.pp-step small { display: block; font-size: 11px; font-weight: 500; color: var(--grey); }
+.pp-step:hover { border-color: var(--brand); background: var(--blue-soft); }
+.pp-step.on { background: var(--brand-dark); border-color: var(--brand-dark); color: var(--white); }
+.pp-step.on small { color: var(--white); }
+.pp-revs { position: relative; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: thin; padding: 2px 0 10px; }
+.pp-revs[hidden] { display: none; }
+.pp-revs-of { font-weight: 800; color: var(--ink); margin-right: 6px; white-space: nowrap; }
+.pp-rv { flex: 0 0 auto; background: var(--white); border: 1px solid var(--grey-border); border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700;
+  color: var(--ink-soft); cursor: pointer; white-space: nowrap; }
+.pp-rv.obs { background: #e5e7eb; color: #4b5563; }
+.pp-rv:hover { border-color: var(--brand); }
+.pp-rv.on { background: var(--brand-dark); border-color: var(--brand-dark); color: var(--white); }
+.pp-rv.obs.on { background: #374151; border-color: #374151; }
+.pp-obs { background: #374151; color: #fff; border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; }
+.pp-pics { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 10px 0; }
+.pp-pics figure { margin: 0; }
+.pp-pics img { width: 100%; border: 1px solid var(--grey-border); border-radius: 6px; }
+.pp-pics figcaption { font-size: 12px; color: var(--grey); }
+@media (max-width: 900px) {
+  .pp-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .pp-side { position: static; flex-direction: row; max-height: none; overflow-x: auto; }
+  .pp-side hr { display: none; }
+}
 .pp-subtab { background: var(--white); border: 1px solid var(--grey-border); border-radius: 16px; padding: 5px 12px; font: inherit; font-size: 13px;
   font-weight: 600; color: var(--ink-soft); cursor: pointer; }
 .pp-subtab:hover { border-color: var(--brand); }
@@ -233,7 +256,6 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .pp-pane > .card, .pp-pane > div > .card { margin-bottom: 14px; }
 .pp-pane .block-title:first-child { margin-top: 4px; }
 .pp-old { border-left: 4px solid var(--accent); margin-bottom: 14px; }
-body.rev-old .pp-pane form, body.rev-old .pp-pane .btn-primary { opacity: .55; pointer-events: none; }
 @media (max-width: 1000px) {
   .pp-top { grid-template-columns: 84px minmax(0, 1fr); }
   .pp-pic { width: 84px; height: 84px; }
