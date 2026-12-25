@@ -34,6 +34,8 @@ FEATURES = {
     "rib_area": ("Total rib area on the sheet", "mm²"), "rib_h": ("Highest rib above the sheet", "mm"),
     "cam_hole_count": ("Holes pierced by a cam after the draw", "pcs"),
     "cam_hole_perimeter": ("Total cam-pierced hole perimeter", "mm"),
+    "pierce_drawn": ("Bottom holes pierced after the draw (1 = yes)", ""),
+    "part_l": ("Part length", "mm"), "part_w": ("Part width", "mm"),
 }
 # Which sheet features each cutting operation cuts (perimeter) and how many punches it needs.
 CUTS = {"blank": ("blank_perimeter", "1"), "pierce": ("hole_perimeter", "hole_count"), "trim": ("blank_perimeter", "1"),
@@ -88,10 +90,13 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
         bl, bw = sorted((feat["blank_l"], feat["blank_w"]), reverse=True)
         pl_, pw_ = sorted((feat.get("part_l") or 0, feat.get("part_w") or 0), reverse=True)
         work_l, work_w = max(bl, pl_), max(bw, pw_)
+        if o["code"] == "pierce" and feat.get("pierce_drawn"):        # the trimmed part lies in this die, not the blank
+            work_l, work_w = pl_, pw_
         dies.append({"key": key, "name": f"Die {i}: {o['name']}", "ops": [o["code"]], "op_names": [o["name"]],
                      "force_t": o["force_t"], "work_l": work_l, "work_w": work_w, "stations": 1,
                      "pitch": feat["blank_l"], "strip_w": feat["blank_w"], "progressive": 0,
                      "bend_info": bends_of([o["code"]], o.get("bends")),
+                     **({"set_l": feat.get("cam_set_l") or 0, "set_w": feat.get("cam_set_w") or 0} if o["code"] == "cam_pierce" else {}),
                      "work_note": f"blank / part envelope {work_l:.1f} × {work_w:.1f} mm"}
                     | ({"bends": o["bends"]} if o.get("bends") is not None else {}))
     return dies
@@ -121,13 +126,16 @@ class _DieRun(_Run):
         for b in sets:
             for turned in (False, True):
                 L, W = (die_w, die_l) if turned else (die_l, die_w)
-                if b["max_insert_length_mm"] >= L and b["max_insert_width_mm"] >= W:
+                # cam piercing: the cam units stand beside the nest on the bottom shoe, so the set must be big enough for them
+                sl_, sw_ = self.die.get("set_l") or 0, self.die.get("set_w") or 0
+                sl_, sw_ = (sw_, sl_) if turned else (sl_, sw_)
+                if b["max_insert_length_mm"] >= L and b["max_insert_width_mm"] >= W and b["length_mm"] >= sl_ and b["width_mm"] >= sw_:
                     return {"base": b, "base_turned": turned, "layout": {"rows": 1, "cols": 1, "empty": 0},
                             "rules": rules, "die": {"die_l": die_l, "die_w": die_w, "die_h": max(hmin, hfac * self.feat["t"])},
                             "warnings": [], "sizing_rules_are_examples": any(r["is_example"] for r in rules.values())}
         big = sets[-1]
         raise ValueError(f"{self.die['name']}: no die set in Mould bases (sheet_metal) takes a die plate of "
-                         f"{die_l:.0f} × {die_w:.0f} mm (largest usable area {big['max_insert_length_mm']:g} × "
+                         f"{die_l:.0f} × {die_w:.0f} mm {f"with cams on {self.die['set_l']:.0f} × {self.die['set_w']:.0f} mm " if self.die.get("set_l") else ""}(largest usable area {big['max_insert_length_mm']:g} × "
                          f"{big['max_insert_width_mm']:g} mm). Add a bigger die set.")
 
     def base_label(self) -> str:
@@ -425,6 +433,37 @@ RIB_BOM_NEW = [
      "weight_rule": "die_l * die_w * stripper_h_mm * density / 1e6", "operations": "form",
      "notes": _EX + _RIB + " Clamps the sheet round the ribs while they are formed."},
 ]
+
+
+DIE_POST = {"element": "Piercing post (drawn part)", "category": "made", "quantity_rule": "op_pierce * pierce_drawn", "material_code": "D2 (1.2379)",
+            "weight_rule": "part_l * part_w * draw_depth * density / 1e6", "operations": "pierce",
+            "notes": _EX + " Holes of a drawn bottom pierced after the draw: the part stands on a die post of its inside shape (0 when pierced flat)."}
+
+
+# the parts that take the workpiece out of the die and hold the die in the machine (die operation audit, 25 Dec 2026)
+DIE_OPERATION_BOM = [DIE_POST,
+    {"element": "Knock-out pad (drawn part)", "category": "made", "quantity_rule": "op_draw + op_trim * min(1, draw_depth)", "material_code": "C45 / S50C",
+     "weight_rule": "part_l * part_w * 25 * density / 1e6", "operations": "draw,trim", "notes": _EX + " Spring pad in the upper die: pushes the part out of the die ring / trim steel."},
+    {"element": "Stripper ring (trimming, drawn part)", "category": "made", "quantity_rule": "op_trim * min(1, draw_depth)", "material_code": "C45 / S50C",
+     "weight_rule": "2 * (part_l + part_w) * 30 * 25 * density / 1e6", "operations": "trim", "notes": _EX + " On cushion pins: lifts the trimmed rim off the post."},
+    {"element": "Spring lifter pins", "category": "bought_out", "quantity_rule": "4", "unit_cost_rule": "250", "material_code": "", "weight_rule": "0",
+     "operations": "bend,cam_pierce", "notes": _EX + " Lift the part / the strip out of the lower die when the press opens."},
+    {"element": "Strip lifter rails (progressive, drawn part)", "category": "made", "quantity_rule": "2 * progressive * op_draw", "material_code": "C45 / S50C",
+     "weight_rule": "die_l * 20 * 40 * density / 1e6", "operations": "draw", "notes": _EX + " Carry the strip over the punches and posts from station to station."},
+    {"element": "Clamp blocks (under the bottom shoe)", "category": "made", "quantity_rule": "4 * min(1, par_count)", "material_code": "C45 / S50C",
+     "weight_rule": "100 * 60 * shoe_support_parallel_h_mm * density / 1e6", "operations": "", "notes": _EX + " Clamp ledge of a die that stands on parallels (T-bolt or hydraulic clamp)."}]
+
+
+def seed_die_post() -> dict:
+    """Add the die parts of the operation audit that are missing in the die BOM (existing rows are never changed)."""
+    d = mould_db.tables()
+    have = {(r["part_type"], r["element"]) for r in d["bom_elements"]}
+    new = [{"part_type": "sheet_metal", "unit_cost_rule": "0", "process_code": "", "hours_rule": "0", "amount_rule": "0",
+            "make": "", "std_part": "", "price_each_inr": 0, "is_example": True} | r for r in DIE_OPERATION_BOM if ("sheet_metal", r["element"]) not in have]
+    if new:
+        d["bom_elements"] += new
+        mould_db.write(d)
+    return {"added": len(new)}
 
 
 def seed_rib_forming() -> dict:

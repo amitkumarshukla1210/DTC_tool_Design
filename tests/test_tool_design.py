@@ -29,7 +29,7 @@ def test_every_die_stage_is_designed_with_its_parts():
     assert [t["key"] for t in tools] == ["blank", "pierce", "bend"]
     blank = {c["name"]: c for c in tools[0]["components"]}
     assert blank["Die plate"]["material"] == "D2 (1.2379)" and blank["Die plate"]["hardness"]
-    assert blank["Blanking punch"]["qty"] == 1 and blank["Stock guide"]["qty"] == 2
+    assert blank["Blanking punch"]["qty"] == 1 and sum(c["qty"] for n, c in blank.items() if n.startswith("Stock guide")) == 2
     assert any(n.startswith("Guide pillar") and c["qty"] == 4 for n, c in blank.items())
     pierce = {c["name"]: c for c in tools[1]["components"]}
     assert pierce["Piercing punch Ø8.50"]["qty"] == 6                                 # one punch per hole of the part

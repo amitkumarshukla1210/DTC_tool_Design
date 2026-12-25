@@ -37,7 +37,7 @@
         <div class="section-head">
           <p class="kicker">Start here</p>
           <h2>Work instruction with a worked example</h2>
-          <p>New user? Follow the PDF: it takes a real L bracket from the 3D model through the whole design loop (with a correction and Rev B)
+          <p>New user? Follow the PDF: it takes a real L bracket from the 3D model through the whole flow (with a correction and Rev B; its pictures still show the old Design loop card, which is now the button <b>Release tool design</b>)
             to the tool drawings per stage and the PO pack, with a screenshot of every step.</p>
         </div>
         <p><a class="btn btn-primary" href="/static/docs/DTC_User_Guide.pdf" target="_blank">⬇ User guide (PDF): every page, monthly routine, troubleshooting</a>
@@ -53,15 +53,15 @@
             On your own part: Parts → part → Tool cost → <b>⬇ PO pack (ZIP)</b>.</p></div>
         </div>
         <div class="table-wrap"><table class="cost-table">
-          <thead><tr><th>Design-loop stage</th><th>What you do</th><th>What the software gives</th><th>Download</th></tr></thead>
+          <thead><tr><th>Step (left side of the part)</th><th>What you do</th><th>What the software gives</th><th>Download</th></tr></thead>
           <tbody>
-            <tr><td><b>Uploaded</b></td><td>Import the STEP (Rev A).</td><td>Geometry, weight, RM, tool and part cost; process suggestion.</td><td>Part drawing PDF / DXF</td></tr>
-            <tr><td><b>Concept tool</b></td><td>Check the dies / mould proposed; change grades, base, operations if needed.</td><td>Dies per stage / mould with BOM and cost.</td><td>Tool drawing and cost per stage (PDF / DXF / Excel)</td></tr>
-            <tr><td><b>Simulation</b></td><td>Move to Simulation; read the result.</td><td>Sheet metal: forming result; plastic / die casting: wall, draft, sink, cycle, clamp.</td><td>Simulation report PDF and video (all part types)</td></tr>
-            <tr><td><b>Corrections required</b></td><td>Put the result in the form → Change status; send the comment to the designer, or <b>Fix part 3D</b> in the software.</td><td>The correction kept in the timeline; the corrected 3D model; the list for CAD.</td><td>Corrected STEP; list for CAD (PDF / Excel)</td></tr>
-            <tr><td><b>Revised</b></td><td>Upload the corrected model, or approve the software&#x27;s correction (Fix part 3D), as a new revision.</td><td>All costs recalculated on the new revision.</td><td>Part drawing of the new revision</td></tr>
-            <tr><td><b>Simulation OK</b></td><td>Simulation again → Put this result → Simulation OK.</td><td>No corrections required.</td><td>—</td></tr>
-            <tr><td><b>Tool design frozen</b></td><td>Move to Tool design frozen; Make the tool design.</td><td>Every die / the mould in 3D with drawings of every part.</td><td>Tool design release pack (3D STEP, PDF, DXF, BOM); PO pack (ZIP) for RFQ / PO</td></tr>
+            <tr><td><b>Input data</b></td><td>Import the STEP (Rev A); upload a corrected model as a new revision.</td><td>Geometry, weight, process suggestion.</td><td>Part drawing PDF / DXF</td></tr>
+            <tr><td><b>Simulation 1</b></td><td>Read the check of the part; failed: Fix part 3D, send the list to the designer, or Go with risk with a reason.</td><td>Sheet metal: forming and cracks; plastic / die casting: wall, draft, sink.</td><td>Report PDF and video; corrected STEP; list for CAD</td></tr>
+            <tr><td><b>Tool design</b></td><td>Check the dies / mould; change grades, base, operations if needed.</td><td>Every die / the mould in 3D with drawings of every part.</td><td>Tool design release pack (3D STEP, PDF, DXF, BOM)</td></tr>
+            <tr><td><b>Simulation 2</b></td><td>Read the filling of the mould. A press tool shows <b>Not needed</b>: nothing is filled there.</td><td>Fill, pressure, clamp, cooling.</td><td>Report PDF and video</td></tr>
+            <tr><td><b>FEA analysis</b></td><td>Choose <b>Do correction</b> or <b>Go with risk</b> for each failed line and press Save decisions; correct the chosen lines; run again. <b>Stop</b> ends a running check, <b>Start again</b> does only the lines that are left.</td><td>Only corrected lines are calculated again; the others keep their result and your decision.</td><td>FEA report</td></tr>
+            <tr><td><b>Tool BOM, Tool / mould cost</b></td><td>Open when every failed line has passed or goes with risk.</td><td>BOM and cost per die / mould.</td><td>BOM and cost (PDF / Excel); PO pack (ZIP) for RFQ / PO</td></tr>
+            <tr><td><b>Release</b></td><td>Tool design → <b>Release tool design</b>; <b>Open again</b> needs a reason.</td><td>Date and name on the drawings; drawing data locked.</td><td>Released drawing set</td></tr>
           </tbody>
         </table></div>
       </div>
@@ -298,7 +298,7 @@
           <h2>From the simulation result to released tool drawings</h2>
         </div>
         <div class="help-steps two">
-          <div class="card"><h3>Simulation report and video</h3><p>Sheet metal: Design loop → Forming simulation → <b>⬇ PDF</b> (every check OK / FAIL,
+          <div class="card"><h3>Simulation report and video</h3><p>Sheet metal: Simulation 1 → Forming simulation → <b>⬇ PDF</b> (every check OK / FAIL,
             blank and yield, stages, force, press, a picture after every stage, flat pattern with bend lines) and <b>▶ Video</b> (blank,
             piercing, bending; a failing bend is red). Plastic / die casting: Simulation 1 → PDF and Video of the
             wall, draft and risk maps. Analytical results from the rules in Master data, not a finite-element simulation.</p></div>
@@ -384,7 +384,7 @@
           <thead><tr><th>What is wrong</th><th>Where to correct it</th><th>Note</th></tr></thead>
           <tbody>
             <tr><td>Part name, material, process, sourcing, volume, programme life</td><td>Parts → part → details form → Save changes</td><td>History keeps old → new</td></tr>
-            <tr><td>Wrong or changed 3D model</td><td>Part → Upload a new revision (old revisions stay)</td><td>Design loop → Revised</td></tr>
+            <tr><td>Wrong or changed 3D model</td><td>Part → Upload a new revision (old revisions stay)</td><td>All steps are made again</td></tr>
             <tr><td>Simulation 1 found a problem in the part 3D</td><td>Simulation → Fix part 3D → Approve (new revision); the rest: list for CAD</td><td>Outside size kept</td></tr>
             <tr><td>Simulation 2 found a defect in the mould fill</td><td>Simulation → Fix mould design → Approve (tool design Rev n+1)</td><td>Simulation 2 runs again</td></tr>
             <tr><td>Bottom shoe of a large blanking die over the limit, no correction left</td><td>FEA → Correct the tool design → Show the 3 large-blank choices → Approve one</td><td>Tool design Rev n+1</td></tr>
@@ -392,7 +392,7 @@
             <tr><td>Logo, company, signatures on drawings</td><td>Admin → Drawings</td><td>All drawings</td></tr>
             <tr><td>Part not needed in a project / not needed at all</td><td>Part → Remove from project BOM / Delete part (type the code)</td><td>Backup ZIP made first</td></tr>
             <tr><td>Project data (budget, SOP, name) / whole project</td><td>Dashboard → Edit project / Delete project</td><td>Delete: type the code, backup first</td></tr>
-            <tr><td>Design-loop status or a forgotten step</td><td>Design loop → Move to → ↩ Back to … with a comment</td><td>Shown as step back</td></tr>
+            <tr><td>A released tool design</td><td>Tool design → Open again, with a reason</td><td>Kept in the History</td></tr>
             <tr><td>Sheet-metal operations or die type</td><td>Sheet-metal tools → Operations in order (↑ ↓ ✕ + Add, Reset) / Die type → Save</td><td>Dies follow</td></tr>
             <tr><td>Blank size, thickness, sheet size, gap</td><td>RM inputs on the part, or traceability → For this part only</td><td>Or Save for the future</td></tr>
             <tr><td>Cavities, hot runner, slides, lifters, tool country</td><td>Tool cost → Tool features and tool country → Save and calculate</td><td>—</td></tr>

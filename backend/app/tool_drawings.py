@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import io
+import re
 import zipfile
 from datetime import date
 
@@ -345,6 +346,15 @@ def _hole_columns(c, theme, tol, width: float, ncols: int):
     return t
 
 
+def _short_kind(text: str) -> str:
+    """The text of a hole in one line, for a plate with many holes: the rows of 68 holes had pushed the views to the size of a stamp."""
+    t = re.sub(r"^Ø[\d.]+ thru for (M[\d.]+) \(.*\)", r"\1", text)
+    t = re.sub(r"^Ø[\d.]+ for the stop bolt of the .*?(?=, counterbore|, depth|$)", "Stop bolt", t)
+    t = re.sub(r"^(M[\d.]+) tapped \(.*\)", r"\1 tapped", t)
+    t = re.sub(r"^Ø[\d.]+ seat of the (.*?)(?=,|$)", lambda m: f"{m[1][0].upper()}{m[1][1:]} seat", t)
+    return re.sub(r", counterbore Ø([\d.]+) × ([\d.]+)", r", cb Ø\1×\2", t).replace(" from below", " below")
+
+
 def _hole_table(c, theme, tol, widths, start: int = 0, stop: int | None = None):
     from reportlab.lib.styles import ParagraphStyle
     from reportlab.platypus import Paragraph, Table, TableStyle
@@ -353,6 +363,7 @@ def _hole_table(c, theme, tol, widths, start: int = 0, stop: int | None = None):
     rows = [["#", "X", "Y", "Ø", "Ø tol.", "Pos. ±", "Kind / fit"]] if dims else [["#", "X", "Y", "Ø", "Kind / fit"]]
     for i, h in list(enumerate(c.holes, start=1))[start:stop]:
         kind = h["label"] or h["kind"]
+        kind = _short_kind(kind) if len(c.holes) > SIDE_HOLES else kind
         if h.get("depth"):
             kind += f", depth {h['depth']:g}" + ("" if h.get("top", True) else " from below")
         if h["kind"] == "fit" and not dims:
@@ -397,9 +408,12 @@ def _detail_side(c, theme, tol):
     elif c.holes:
         out.append([Paragraph(f"<b>{len(c.holes)} holes</b>: hole table under the views.", small)])     # not _holes_at_side
     dims = getattr(c, "dims", None)
+    same = {}                                                        # equal openings (the clamp slots) in one line
     for k, o in enumerate(c.openings, start=1):
         tol_txt = dims["openings"][f"O{k}"]["size"]["text"] if dims else o.get("tol")
-        out.append([Paragraph(f"<b>{o['label']}</b>" + (f" · tolerance {tol_txt}" if tol_txt else "")
+        same[(o["label"], tol_txt)] = same.get((o["label"], tol_txt), 0) + 1
+    for (label, tol_txt), n in same.items():
+        out.append([Paragraph(f"<b>{label}</b>" + (f" · {n} off" if n > 1 else "") + (f" · tolerance {tol_txt}" if tol_txt else "")
                               + " · profile in the DXF (wire cut / CNC)", small)])
     if dims:
         out.append([Paragraph(f"Tolerances in <b>{dims['unit']}</b>. Overall: L {dims['overall']['L']['text']} · W {dims['overall']['W']['text']} · "

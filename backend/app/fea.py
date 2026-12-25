@@ -26,9 +26,11 @@ from __future__ import annotations
 
 from . import timing  # noqa: E402 - speed work: seconds per step (no result changes)
 
+import datetime
 import io
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -493,6 +495,9 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
     cooling hole close to a face) is made again with the next Gmsh attempt (other method / finer), so no result is estimated."""
     start, last = 0, None
     stops = []
+    most, whole = R.get("_start_elements"), R
+    if most:
+        R = dict(R, fea_max_elements=min(float(most), R["fea_max_elements"]))
     while start < len(ATTEMPTS):
         used = []
         try:
@@ -504,6 +509,11 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
                          f"Gmsh took longer than {MESH_SECONDS // 60} minutes on the finer mesh")
                 out["mesh_note"] = (f"{first}: solved again on a coarser mesh of {out['elements']:,} elements; "
                                     "stresses are less fine. " + out.get("mesh_note", "")).strip()
+                if why == TooSlow.why and n0:
+                    out["too_slow_elements"] = n0
+            elif most:
+                out["mesh_note"] = (f"Started with at most {most:,.0f} elements: a finer mesh of this part took too long on this PC before. "
+                                    + out.get("mesh_note", "")).strip()
             return out
         except SolverStopped as exc:
             # stage 77l: CalculiX was stopped from outside (memory) - mesh coarser by itself, at most twice, instead of failing;
@@ -523,6 +533,9 @@ def check_part(shape, size, force_n: float, patch: tuple, strip: float | None, R
                 R, start = dict(R, fea_mesh_mm=R["fea_mesh_mm"] * 1.6,
                                 fea_mesh_per_circle=max(4.0, R["fea_mesh_per_circle"] / 2) if R["fea_mesh_per_circle"] else 0.0), 0
         except FeaError as exc:
+            if most and not stops and "more than fea_max_elements" in str(exc):
+                R, start, most = whole, 0, None                      # this part cannot be meshed that coarse: at full size, as before
+                continue
             if "jacobian" not in str(exc).lower() or not used:
                 raise
             # stage 78c (real EPS PKDGR001): a finer attempt too big for fea_max_elements was meshed coarser from the first
@@ -974,7 +987,7 @@ def _fea_shape(c, min_web: float, nets: list | None = None, join_nets: bool = Fa
     taken out the shoe bent 1.92 mm instead of 2.22 mm, because the net carries load that then sat at the edge of the opening - not
     on the safe side. nets (a list) gets the number of openings of each net; join_nets: joined all the same, loose pieces taken
     out (_solve_one's last way, used only to show that a part is over a limit)."""
-    ops = [o for o in (getattr(c, "openings", None) or []) if "deep from the top" not in str(o.get("label", ""))]
+    ops = [o for o in (getattr(c, "openings", None) or []) if "deep from the top" not in str(o.get("label", "")) and not o.get("clamp")]
     if len(ops) < 2 or min_web <= 0:
         return c.shape, ""
     import cadquery as cq
@@ -1116,6 +1129,112 @@ def _solver_env() -> dict:
 
 @timing.timed("FEA (all tool parts)", lambda a, k: {"part_id": a[0] if a else k.get("part_id")})
 
+def _patch_of(des: dict) -> tuple:
+    ref = next((c for c in des["components"] if c.kind == "ref"), None)
+    return (ref.size[0], ref.size[1]) if ref else (1e9, 1e9)
+
+
+def _rests_on(des: dict, c, R: dict):
+    """What a spanning part rests on (None = its flat back face)."""
+    if not any(c.name.lower().startswith(s) for s in SPANNING):
+        return None
+    spacer = next((x for x in des["components"] if x.name.lower().startswith("spacer block")), None)
+    strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
+    if des.get("support_pillars") and c.name.lower().startswith("b plate"):
+        from . import mould_support                                                  # stage 78c: and on its pillars
+        strip = mould_support.fea_support(des, strip)
+    if des.get("support_bands") and c.name.lower().startswith("bottom shoe"):
+        strip = tuple(tuple(float(v) for v in b) for b in des["support_bands"])     # stage 78a: on its parallels
+    return strip
+
+
+# ---------- one line of the FEA table: is its result still that of the present design? ----------
+# Before, every line counted as out of date when any die of the tool was corrected, so a correction of 2 of 12 lines calculated all
+# 12 again (owner, 25 Dec 2026). Each result now keeps what it was made on, and is compared line by line.
+
+def line_of(des: dict, c, R: dict) -> dict:
+    """What the result of this part depends on in the tool design: its shape, steel, support, the outline loaded, its own bend limit."""
+    geo = getattr(c.shape, "_dtc_geo", None)
+    if geo is None:
+        with _OCC_LOCK:
+            geo = [round(float(c.shape.Volume()), 1), round(float(c.shape.Area()), 1)]
+        try:
+            c.shape._dtc_geo = geo                  # the kept design is asked for by every page
+        except AttributeError:
+            pass
+    flat = lambda v: [y for x in v for y in flat(x)] if isinstance(v, (tuple, list)) else [v if isinstance(v, str) else round(float(v), 2)]
+    return {"geo": geo, "size": flat(c.size), "steel": getattr(c, "material", "") or "", "rests_on": flat([_rests_on(des, c, R) or 0]),
+            "outline": flat(_patch_of(des)), "bend_limit": round(float((des.get("span_limit") or {}).get("limit_mm") or 0), 4)
+            if c.name.lower().startswith("bottom shoe") else 0}
+
+
+def _same_line(a: dict, b: dict) -> bool:
+    if (a.get("steel"), a.get("bend_limit")) != (b.get("steel"), b.get("bend_limit")):
+        return False
+    for k, tol in (("geo", 1e-5), ("size", 1e-6), ("rests_on", 1e-6), ("outline", 1e-6)):
+        x, y = a.get(k) or [], b.get(k) or []
+        if len(x) != len(y) or any((p != q) if isinstance(p, str) or isinstance(q, str) else abs(p - q) > max(0.011, abs(p) * tol)
+                                   for p, q in zip(x, y)):
+            return False
+    return True
+
+
+OLD_DESIGN = -1
+
+
+def to_correct(runs: dict, part_id: int, only: set | None = None) -> dict:
+    """The results a correction looks at: only these runs (the lines the user marked), else every line that does not go with risk."""
+    from . import fea_decisions
+    if only is not None:
+        return {k: r for k, r in runs.items() if r["id"] in only}
+    chosen = fea_decisions.of(part_id)
+    return {k: r for k, r in runs.items() if (chosen.get(r["id"]) or {}).get("decision") != "risk"}
+
+
+def runs_now(part_id: int, rev: str, designs: list, design_rev: int) -> dict:
+    """latest() with each run set against the present design: a line whose part did not change counts as checked on it (design_rev),
+    one whose part changed as checked on an older one (OLD_DESIGN); checked_on = the tool design revision it was really made on."""
+    runs = latest(part_id, rev)
+    for _, des in designs:
+        pt = des.get("part_type", "")
+        R = rules(pt)
+        for c in targets(des, pt):
+            r = runs.get((des["key"], c.no))
+            if r is None:
+                continue
+            r["checked_on"] = int(r.get("design_rev") or 0)
+            if r.get("line"):
+                r["design_rev"] = design_rev if _same_line(r["line"], line_of(des, c, R)) else OLD_DESIGN
+    return runs
+
+
+_SLOW = re.compile(r"longer than \d+ minutes on the finer mesh \(([\d,]+) elements\)")
+SLOW_DAYS, SLOW_RUNS = 30, 60
+
+
+def _too_slow_before(names: set) -> dict:
+    """{part name: elements} that ran into the time limit on this PC lately, with no run of that name solved at that size or more: such a
+    part starts with half of it, the mesh the second try takes anyway. Cause (owner's part, 25 Dec 2026): every check of the Die 1
+    shoe first lost 5 minutes on a 120,439-element mesh, then solved 29,635 elements."""
+    t = db.tool_fea_runs
+    since = db.now() - datetime.timedelta(days=SLOW_DAYS)
+    slow, solved = {}, {}
+    with db.engine().connect() as conn:
+        rows = conn.execute(select(t.c.name, t.c.result).where(t.c.name.in_(names or {""}), t.c.at >= since)
+                            .order_by(t.c.id.desc()).limit(SLOW_RUNS)).all()
+    for name, r in rows:
+        r = r or {}
+        if r.get("same_as"):
+            continue
+        if r.get("elements"):
+            solved[name] = max(solved.get(name, 0), int(r["elements"]))
+        m = _SLOW.search(r.get("mesh_note") or "")
+        n = int(r.get("too_slow_elements") or (m.group(1).replace(",", "") if m else 0))
+        if n:
+            slow[name] = min(slow.get(name, n), n)
+    return {k: n for k, n in slow.items() if solved.get(k, 0) < n}
+
+
 def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=None) -> list:
     """The parts to check: (des, part, force, source, strip, patch, R, title, shape, note, key, error) in page order.
     only(des, part) -> bool picks some of them (stage 80 R5: the preview of a large-blank concept checks one bottom shoe)."""
@@ -1129,20 +1248,11 @@ def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=No
             raise FeaError(f"{des['name']}: the tool cost has no clamp / press force to load the parts with.")
         outline, source = _split(tr, des, basis, R, force, source)
         R = dict(R, _outline_n=outline)
-        ref = next((c for c in des["components"] if c.kind == "ref"), None)
-        patch = (ref.size[0], ref.size[1]) if ref else (1e9, 1e9)
-        spacer = next((c for c in des["components"] if c.name.lower().startswith("spacer block")), None)
+        patch = _patch_of(des)
         for c in targets(des, pt):
             if only is not None and not only(des, c):
                 continue
-            strip = None
-            if any(c.name.lower().startswith(s) for s in SPANNING):
-                strip = min(spacer.size[0], spacer.size[1]) if spacer else R["fea_support_strip_mm"]
-                if des.get("support_pillars") and c.name.lower().startswith("b plate"):
-                    from . import mould_support                                                  # stage 78c: and on its pillars
-                    strip = mould_support.fea_support(des, strip)
-                if des.get("support_bands") and c.name.lower().startswith("bottom shoe"):
-                    strip = tuple(tuple(float(v) for v in b) for b in des["support_bands"])     # stage 78a: on its parallels
+            strip = _rests_on(des, c, R)
             title = f"{d['part_code']} rev {rev['rev']} · {c.name}"
             # owner 18 Dec 2026: forging dies keep their own Design rule (700 MPa EXAMPLE) - the steel limits (about yield / 3)
             # are for moulds and press tools; found by the flow check (finisher dies 1.2714 at 496 MPa passed before, failed at 370)
@@ -1176,13 +1286,22 @@ def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=No
     return jobs
 
 
-def run_last_id(part_id: int, progress=None) -> int | None:
+def run_last_id(part_id: int, everything: bool = False, progress=None) -> int | None:
     """run() for a job in its own process (apart.py): only the last run's id comes back."""
-    return (run(part_id, progress)["runs"] or [{}])[-1].get("id")
+    return ((run(part_id, progress, True) if everything else run(part_id, progress))["runs"] or [{}])[-1].get("id")
 
 
-def run(part_id: int, progress=None) -> dict:
-    """FEA of every load-carrying part of every tool of the part; each result stored with its picture.
+def open_lines(s: dict) -> list[tuple]:
+    """(tool key, item) of the lines of summary() still to be calculated: never checked, changed since, or could not be checked and not
+    accepted as a risk."""
+    return [(t["key"], p["item"]) for t in s["tools"] for p in t["parts"]
+            if not p.get("run") or p.get("out_of_date") or (p["run"].get("failed") and p["decision"].get("decision") != "risk")]
+
+
+def run(part_id: int, progress=None, everything: bool = False) -> dict:
+    """FEA of the load-carrying parts of every tool of the part; each result stored with its picture as soon as it is there. Only the
+    lines still open are calculated (after a Stop: the rest; after a correction: the corrected parts); when none is open, or with
+    everything=True, all of them.
     progress(pct, text) when it runs as a background job. Stage 77n: a part that cannot be checked is stored with its reason
     and the others are still checked; the check stops only when no part could be checked."""
     import time
@@ -1194,8 +1313,14 @@ def run(part_id: int, progress=None) -> dict:
     say(2, "Designing the tool(s)")
     d, rev, designs = register.tool_designs(part_id)
     tr = register.tool_trace(part_id)
-    jobs = make_jobs(part_id, d, rev, designs, tr)
+    todo_keys = set() if everything else set(open_lines(summary(part_id)))
+    jobs = make_jobs(part_id, d, rev, designs, tr, only=(lambda des, c: (des["key"], c.no) in todo_keys) if todo_keys else None)
     todo = len(jobs)
+    slow = _too_slow_before({j[1].name for j in jobs})
+    for j in jobs:
+        n = slow.get(j[1].name)
+        if n and not j[6].get("_net_web") and n * 0.5 >= MIN_RETRY_ELEMENTS:
+            j[6]["_start_elements"] = n * 0.5
     # stage 77o: every different part is meshed and solved in its own worker, up to side_by_side() at a time; the results are
     # stored in page order as they come (the same part in another die is reused and scaled, as before)
     from concurrent.futures import ThreadPoolExecutor
@@ -1206,7 +1331,7 @@ def run(part_id: int, progress=None) -> dict:
     def solve(i):
         return _solve_one(jobs[i])
 
-    at_once = f" ({n_side} parts at a time)" if n_side > 1 else ""
+    at_once = f" ({n_side} parts at a time)" if n_side > 1 else _one_at_a_time(max((j[6]["fea_max_elements"] for j in jobs), default=250000))
     say(5, f"{jobs[0][0]['name']}: {jobs[0][1].name} - meshing (Gmsh) and solving (CalculiX), part 1 of {todo}{at_once}"
         if jobs else "Nothing to check")
     pool = ThreadPoolExecutor(max_workers=n_side, thread_name_prefix="fea")
@@ -1218,7 +1343,8 @@ def run(part_id: int, progress=None) -> dict:
                 futures[i] = pool.submit(solve, i)
         done = 0
         out, errors, solved = [], [], {}
-        for i, (des, c, force, source, strip, patch, R, title, shape, note, key, err) in enumerate(jobs):
+        for i in _as_ready(futures, jobs, first):
+            des, c, force, source, strip, patch, R, title, shape, note, key, err = jobs[i]
             t0 = time.time()
             try:
                 if err is not None:
@@ -1239,22 +1365,49 @@ def run(part_id: int, progress=None) -> dict:
                 res, png = {"ok": False, "failed": True, "error": str(exc), "force_n": round(force, 1),
                             "support": _support_text(strip), "seconds": round(time.time() - t0, 1)}, None
             done += 1
-            if done < todo:
-                nx = jobs[done]
-                say(5 + 90 * done / max(1, todo), f"{nx[0]['name']}: {nx[1].name} - meshing (Gmsh) and solving (CalculiX), "
-                                                  f"part {done + 1} of {todo}{at_once}")
-            res |= {"load_source": source, "design_rev": int(des.get("design_rev") or 0)}     # stage 78a: checked on this tool design
+            res |= {"load_source": source, "design_rev": int(des.get("design_rev") or 0),     # stage 78a: checked on this tool design
+                    "line": line_of(des, c, R)}
             with db.engine().begin() as conn:
                 rid = conn.execute(db.tool_fea_runs.insert().values(part_id=part_id, rev=rev["rev"], tool_key=des["key"], item=c.no, name=c.name,
                                                                     result=res, png=png, by=auth.username() or "local user")).inserted_primary_key[0]
                 auth.log(conn, "part", part_id, "fea_run", {"tool": des["key"], "item": c.no, "ok": res["ok"]})
-            out.append({"id": rid, "tool_key": des["key"], "tool": des["name"], "item": c.no, "name": c.name} | res)
+            out.append({"id": rid, "tool_key": des["key"], "tool": des["name"], "item": c.no, "name": c.name, "_i": i} | res)
+            left = [j for k, j in enumerate(jobs) if k not in {x["_i"] for x in out}]
+            if left:                                           # after the result is stored: a Stop keeps it
+                say(5 + 90 * done / max(1, todo), f"{left[0][0]['name']}: {left[0][1].name} - meshing (Gmsh) and solving (CalculiX), "
+                                                  f"part {done + 1} of {todo}{at_once}")
+        out.sort(key=lambda x: x.pop("_i"))
     finally:
         pool.shutdown(wait=True, cancel_futures=True)
         _SIDE["n"] = 1
-    if errors and len(errors) == len(out):
+    if errors and len(errors) == len(out) and len(out) == _all_lines(designs):      # a few lines checked again: the others keep their results
         raise FeaError("No part could be checked. " + " | ".join(errors))
     return {"part_id": part_id, "rev": rev["rev"], "runs": out, "failed": len(errors)}
+
+
+def _all_lines(designs: list) -> int:
+    return sum(len(targets(des, des.get("part_type", ""))) for _, des in designs)
+
+
+def _as_ready(futures: dict, jobs: list, first: dict):
+    """The jobs in the order they can be stored: each solved part with the lines that take its result as soon as it is solved (before:
+    page order, so a part solved early was lost when the check stopped during a long one before it)."""
+    from concurrent.futures import as_completed
+    same: dict = {}
+    for i, j in enumerate(jobs):
+        same.setdefault(first.get(j[10]) if j[11] is None else None, []).append(i)
+    yield from same.pop(None, [])                              # no shape to check: only their reason is stored
+    back = {f: i for i, f in futures.items()}
+    for f in as_completed(back):
+        yield from same[back[f]]
+
+
+def _one_at_a_time(max_elements: float) -> str:
+    """Why this PC checks one part at a time, when it is the memory (cores: nothing to say)."""
+    free = _free_gb()
+    if min(3, (os.cpu_count() or 2) // 2) < 2 or free is None or os.environ.get("DTC_FEA_PARALLEL", "").strip():
+        return ""
+    return f" (one part at a time: {free:.1f} GB memory free, two need {2 * (max_elements / 130000 + 0.5):.1f} GB)"
 
 
 def latest(part_id: int, rev: str | None = None) -> dict:
@@ -1279,10 +1432,11 @@ def picture(part_id: int, run_id: int) -> bytes:
 
 def summary(part_id: int) -> dict:
     """What the page shows: programs, rules, the parts to check per tool and their latest run on the current revision."""
-    from . import register
+    from . import fea_decisions, register
     d, rev, designs = register.tool_designs(part_id)
-    runs = latest(part_id, rev["rev"])
     design_rev = max((int(des.get("design_rev") or 0) for _, des in designs), default=0)
+    runs = runs_now(part_id, rev["rev"], designs, design_rev)
+    chosen = fea_decisions.of(part_id)
     try:                                    # stage 78b: a run made with another load (machine changed) is out of date
         tr, basis = register.tool_trace(part_id), None
         basis = _basis(part_id, tr, rev)
@@ -1304,28 +1458,32 @@ def summary(part_id: int) -> dict:
                     old = _split(tr, des, basis, R, f_, s_)[1] != run["load_source"]
                 except Exception:  # noqa: BLE001
                     pass
-            parts.append({"item": c.no, "name": c.name, "run": run, "out_of_date": old})
+            line = {"item": c.no, "name": c.name, "run": run, "out_of_date": old, "decision": chosen.get(run["id"], {}) if run else {},
+                    "can_correct": False}
+            parts.append(line)
             if run and not old and not run.get("failed") and not run.get("ok") and (
                     (c.name.lower().startswith("bottom shoe") and pt == "sheet_metal")
                     or (c.name.lower().startswith("b plate") and pt in ("plastic", "die_casting") and des.get("ejector_box"))
                     or (c.name.lower().split(" (")[0] in ("cavity insert", "core insert") and pt in ("plastic", "die_casting")
                         and not run.get("ok_stress", True))):
-                fix = True           # stage 78a (bottom shoe) / 78c (B plate; R3: an insert over its steel's stress - stronger steel)
+                line["can_correct"] = True
+                fix = fix or line["decision"].get("decision") != "risk"           # stage 78a (bottom shoe) / 78c (B plate; R3: an insert over its steel's stress - stronger steel)
         tools.append({"key": des["key"], "name": des["name"], "parts": parts, "design_rev": int(des.get("design_rev") or 0),
                       "rules": {k: R[k] for k, *_ in NUM}, "is_example": R["is_example"]})
     from . import die_support, mould_support
     hist = die_support.current(d.get("sheet_inputs"))["history"] or mould_support.current(d.get("tool_inputs"))["history"]
     return {"part_id": part_id, "rev": rev["rev"], "design_rev": design_rev, "programs": available(), "tools": tools,
-            "last_job": last_job(part_id), "fix_offered": fix, "corrections": hist}
+            "last_job": last_job(part_id), "fix_offered": fix, "corrections": hist, "undecided": len(fea_decisions.undecided(tools)),
+            "to_correct": sum(1 for t in tools for p in t["parts"] if p["can_correct"] and p["decision"].get("decision") == "correct")}
 
 
 def last_job(part_id: int) -> dict | None:
     """Stage 77l: the strength check running now or the reason the last one stopped, for the FEA tab - from the job kept in
     memory, else from the newest output pack whose FEA output failed (a restart forgets jobs, not packs)."""
     from . import sim_jobs
-    j = sim_jobs.latest(part_id, "fea")
-    if j and j["status"] in ("queued", "running", "failed"):
-        return {"status": j["status"], "pct": j.get("pct") or 0, "text": j.get("text") or "", "error": j.get("error") or "",
+    j = max(filter(None, (sim_jobs.latest(part_id, k) for k in ("fea", "fea_fix"))), key=lambda x: x["created"], default=None)
+    if j and j["status"] in ("queued", "running", "failed", "stopped"):
+        return {"id": j["id"], "kind": j["kind"], "status": j["status"], "pct": j.get("pct") or 0, "text": j.get("text") or "", "error": j.get("error") or "",
                 "source": "job"}
     if j:
         return None                     # the newest check finished: its results are in the table

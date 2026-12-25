@@ -72,6 +72,16 @@ def flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
     return fp
 
 
+def for_sequence(fp: dict, codes: list[str]) -> dict:
+    """The flat pattern as the blank really is in this order of operations: when the bottom holes of a drawn part are pierced
+    after the draw, the blank has no holes; they are kept in holes_after_draw for the piercing die and the checks."""
+    from .sheet_tools import after_draw
+    if not fp.get("drawn") or not fp.get("holes") or not after_draw(codes):
+        return fp
+    return dict(fp, holes=[], holes_after_draw=fp["holes"], area_mm2=fp["length_mm"] * fp["width_mm"],
+                method=fp["method"].replace("placed on the blank", "pierced after the draw (the blank has none)"))
+
+
 def _flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
     """Outline and holes (mm, origin at the lower-left of the blank)."""
     b = geometry["bbox_mm"]
@@ -119,7 +129,7 @@ def _flat_pattern(shape, geometry: dict, blank: dict, thickness: float) -> dict:
         try:
             u = unfold(shape, thickness, k)
             return {"method": f"bent part unfolded from the 3D model (k-factor {k:g}): real outline, holes and bend lines",
-                    "outline": u["outline"], "holes": u["holes"], "bends": u["bends"], "length_mm": u["length_mm"],
+                    "outline": u["outline"], "holes": u["holes"], "bends": u["bends"], "frame": u["frame"], "length_mm": u["length_mm"],
                     "width_mm": u["width_mm"], "area_mm2": u["area_mm2"]}
         except (UnfoldError, ValueError, IndexError, ZeroDivisionError):
             pass

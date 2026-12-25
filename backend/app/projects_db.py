@@ -676,6 +676,25 @@ risk_acceptances = Table(
     Index("ix_risk_acceptances_part", "part_id"),
 )
 
+# Decision per line of the FEA table (owner, 25 Dec 2026: "out of 12 lines, 10 go with risk, 2 need correction"): added only, never
+# changed; the newest row of a run counts. decision: correct | risk | "" (taken back). A line not calculated again keeps its run,
+# and so its decision.
+fea_decisions = Table(
+    "fea_decisions", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False),
+    Column("run_id", Integer, nullable=False),
+    Column("tool_key", String(80), default=""),
+    Column("item", String(20), default=""),
+    Column("name", String(200), default=""),
+    Column("design_rev", Integer),
+    Column("decision", String(20), default=""),
+    Column("reason", Text, default=""),
+    Column("by", String(100), default=""),
+    Column("at", DateTime, default=now),
+    Index("ix_fea_decisions_part", "part_id"),
+)
+
 output_pack_auto = Table(
     "output_pack_auto", meta,
     Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), primary_key=True),

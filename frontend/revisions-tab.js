@@ -58,7 +58,7 @@ window.RevTab = (function () {
     box.innerHTML = `<h3 class="block-title" style="margin-top:0">Revisions · every step with its own revisions</h3>
       <p class="note">A step gets a new revision only when its own input or its result changes. <b>Out of date</b> = made on older data:
       it runs again by itself. A failed check (Simulation 1, Simulation 2, FEA) blocks the Tool BOM, cost and output until you choose
-      <b>Fix</b> or <b>Go with risk</b>.</p>
+      <b>Fix</b> or <b>Go with risk</b>; the FEA is decided line by line on its page.</p>
       ${banner(st.gate)}
       <p class="status">${runTxt} <button class="btn btn-outline small" type="button" id="revRun" ${run.running ? "disabled" : ""}>Run out-of-date steps now</button>
         <a class="btn btn-outline small" href="/api/parts/${pid}/revisions.pdf">Revisions and checks (PDF)</a></p>
@@ -103,7 +103,7 @@ window.RevTab = (function () {
     }
     const risk = e.target.closest("[data-revrisk]");
     if (risk) {
-      const reason = prompt("Go with risk: write the reason (kept for ever, with your name and the date)");
+      const reason = prompt(`Go with risk${risk.dataset.revrisk === "fea" ? " for every failed line without a decision" : ""}: write the reason (kept for ever, with your name and the date)`);
       if (!reason) return;
       try {
         draw(await api(`/api/parts/${pid}/steps/${risk.dataset.revrisk}/risk`, { method: "POST", body: JSON.stringify({ reason }) }));

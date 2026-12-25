@@ -101,6 +101,8 @@ def blocked(comp, gap: float) -> tuple[str, float, float, list]:
     k = 1 if axis == "x" else 0
     out = []
     for o in comp.openings or []:
+        if o.get("clamp"):                              # clamp slots are placed after the parallels, clear of them
+            continue
         if "deep from the top" in str(o.get("label", "")):
             continue                                     # a blind pocket from the top: nothing falls through
         vals = [p[k] for p in o["pts"]]
@@ -284,7 +286,8 @@ def validate(v) -> dict | None:
         dies[str(key)] = {"bands": bands, "axis": s.get("axis") if s.get("axis") in ("x", "y") else "x",
                           "shoe_mm": float(s.get("shoe_mm") or 0), "shoe_base_mm": float(s.get("shoe_base_mm") or 0),
                           "parallel_h_mm": float(s.get("parallel_h_mm") or 0), "length_mm": float(s.get("length_mm") or 0),
-                          "span_mm": float(s.get("span_mm") or 0), "rev": int(s.get("rev") or 0)}
+                          "span_mm": float(s.get("span_mm") or 0), "rev": int(s.get("rev") or 0)} | (
+            {"across_mm": float(s["across_mm"])} if s.get("across_mm") else {})
     from .blank_concepts import KINDS                  # stage 80 R5: the large-blank concept chosen per die
     con = {str(k): str(c) for k, c in (v.get("concepts") or {}).items()}
     bad = [c for c in con.values() if c not in KINDS]
@@ -314,6 +317,8 @@ def apply_design(des: dict, sup: dict | None, R: dict | None = None) -> dict:
     if extra > 1e-6:
         slab = cq.Workplane("XY").box(L, W, extra, centered=False).val()
         for o in c.openings or []:
+            if o.get("clamp"):
+                continue
             if "deep from the top" not in str(o.get("label", "")):
                 slab = slab.cut(_prism(o["pts"], -0.01, extra + 0.02).val())
         for h in c.holes or []:
@@ -356,6 +361,43 @@ def apply_design(des: dict, sup: dict | None, R: dict | None = None) -> dict:
                   "support_bands": [tuple(b) for b in sup["bands"]], "support_axis": axis, "design_rev": int(sup.get("rev") or 0)}
 
 
+def refit(des: dict, sup: dict | None, R: dict | None = None) -> dict:
+    """The stored parallels were worked out for one die set. When the die is on another one now (new blank size, new rules, part revision) or
+    an opening came where a parallel stands, they are placed again on the shoe as it is; runs last, when every hole is in the shoe."""
+    from .tool_design import Plate
+    if not sup or not sup.get("bands") or not des.get("support_bands"):
+        return des
+    c, R = shoe_of(des), R or rules()
+    axis, length, across, block = blocked(c, R["shoe_support_gap_mm"])
+    now = [tuple(float(v) for v in b) for b in des["support_bands"]]
+    clear = all(b[0] >= hi - 1 or b[1] <= lo + 1 for b in now for lo, hi in blocked(c, 0.0)[3])
+    if (axis == des.get("support_axis") and abs(length - float(sup.get("length_mm") or length)) < 1 and clear
+            and abs(across - float(sup.get("across_mm") or across)) < 1 and max(b[1] for b in now) <= across):
+        return des
+    notes = list(des.get("notes") or [])
+    try:
+        bands, span = place(across, block, _load_band(des, c, axis), R)
+    except SupportError as exc:
+        return des | {"notes": notes + [f"Designer review needed: the parallels of the FEA correction do not fit this die set any more. {exc}"]}
+    comps, (x0, y0, z0) = list(des["components"]), c.locs[0]
+    at = next(i for i, x in enumerate(comps) if x.name.startswith("Parallel "))
+    old = [x for x in comps if x.name.startswith("Parallel ")]
+    ph, new = float(old[0].size[2]), []
+    for i, (a, b) in enumerate(bands, start=1):
+        p = Plate(length, b - a, ph) if axis == "x" else Plate(b - a, length, ph)
+        new.append(p.comp(f"Parallel {i} (support under the bottom shoe)", [(x0, y0 + a, z0 - ph) if axis == "x" else (x0 + a, y0, z0 - ph)],
+                          material="C45 / S50C", color="shoe", notes=[f"Under the bottom shoe, {b - a:g} mm wide, {ph:g} mm high, clear of the slug "
+                                                                       "escapes (placed again for this die set)", "Ground both faces parallel"]))
+    comps = [x for x in comps[:at] if x not in old] + new + [x for x in comps[at:] if x not in old]
+    order = [x for k in ("made", "std", "ref") for x in comps if x.kind == k]
+    for i, x in enumerate(order, start=1):
+        x.no = f"{i:02d}" if x.kind != "ref" else "REF"
+    fit = {"bands": [[round(a, 2), round(b, 2)] for a, b in bands], "axis": axis, "length_mm": length, "across_mm": across, "span_mm": round(span, 1)}
+    return des | {"components": order, "support_bands": [tuple(b) for b in bands], "support_axis": axis, "support_refit": fit,
+                  "notes": notes + [f"The die set or its openings changed after the FEA correction: {len(bands)} parallels placed again on the "
+                                    f"{length:g} × {across:g} mm shoe (largest span {span:.0f} mm). Run the strength check again."]}
+
+
 def _load_band(des: dict, c, axis: str) -> tuple:
     """The loaded area across the shoe (the part's outline, centred on the die), in shoe coordinates."""
     ref = next((x for x in des["components"] if x.kind == "ref"), None)
@@ -366,14 +408,14 @@ def _load_band(des: dict, c, axis: str) -> tuple:
     return max(0.0, W / 2 - w / 2), min(W, W / 2 + w / 2)
 
 
-def propose(part_id: int) -> dict:
+def propose(part_id: int, only: set | None = None) -> dict:
     """What the correction would change: per die whose bottom shoe is over a limit in the latest check of the current tool
     design, the parallels, the shoe thickness and why (nothing is changed here)."""
     from . import fea, register
     d, rev, designs = register.tool_designs(part_id)
     R = rules()
     cur = current(d.get("sheet_inputs"))
-    runs = fea.latest(part_id, rev["rev"])
+    runs = fea.to_correct(fea.runs_now(part_id, rev["rev"], designs, cur["rev"]), part_id, only)
     out, stopped = [], []
     for _, des in designs:
         if des.get("part_type") != "sheet_metal":
@@ -388,6 +430,7 @@ def propose(part_id: int) -> dict:
         if run.get("limit_stress_mpa"):              # stage 78c R3: the allowed stress of the shoe's own steel
             lim = dict(lim, fea_allow_stress_mpa=float(run["limit_stress_mpa"]))
         old = cur["dies"].get(des["key"]) or {}
+        old = old | (des.get("support_refit") or {}) if old else old         # the parallels as they stand in this design
         H = float(c.size[2])
         axis, length, across, block = blocked(c, R["shoe_support_gap_mm"])
         load = _load_band(des, c, axis)
@@ -457,7 +500,7 @@ def propose(part_id: int) -> dict:
                     "after": {"shoe_mm": h1, "parallels": len(bands), "span_mm": round(span1, 1),
                               "parallel_mm": [R["shoe_support_parallel_w_mm"], R["shoe_support_parallel_h_mm"]]},
                     "support": {"bands": [[round(a, 2), round(b, 2)] for a, b in bands], "axis": axis, "shoe_mm": h1,
-                                "shoe_base_mm": base_h, "parallel_h_mm": R["shoe_support_parallel_h_mm"], "length_mm": length,
+                                "shoe_base_mm": base_h, "parallel_h_mm": R["shoe_support_parallel_h_mm"], "length_mm": length, "across_mm": across,
                                 "span_mm": round(span1, 1)},
                     "why": f"{how_b}; {how_h}.",
                     "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}}
@@ -537,17 +580,18 @@ def _steel_step(des: dict, c, run: dict, R: dict, lim: dict, old: dict, used_up:
             "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": allow}}
 
 
-def apply(part_id: int, keys: list | None = None, note: str = "") -> dict:
+def apply(part_id: int, keys: list | None = None, note: str = "", only: set | None = None) -> dict:
     """Store the proposed correction as the next tool design revision, work the tool cost and part cost out again; the tool
     design is then made again with it (its data changed) and the FEA is to be run again on it."""
     from . import register
-    p = propose(part_id)
+    p = propose(part_id, only)
     chosen = [x for x in p["dies"] if not keys or x["key"] in keys]
     if not chosen:
         if p.get("stopped"):
             raise SupportError("No further correction within the design rules: "
                                + "; ".join(f"{x['name']}: {x['why']}" for x in p["stopped"]) + ".")
-        raise SupportError("Nothing to correct: no bottom shoe over a limit in the latest strength check of the current tool design.")
+        raise SupportError("Nothing to correct: no bottom shoe over a limit in the latest strength check of the current tool design. "
+                           "(A line at Go with risk is not corrected: choose Do correction for it on the FEA page first.)")
     d = register.part_detail(part_id, with_rm=False)
     si = dict(d.get("sheet_inputs") or {})
     cur = current(si)
@@ -573,6 +617,17 @@ def apply(part_id: int, keys: list | None = None, note: str = "") -> dict:
     si["die_support"] = {"rev": new_rev, "dies": dies, "history": hist} | ({"concepts": cur["concepts"]} if cur["concepts"] else {})
     register.update_part(part_id, {"sheet_inputs": si}, refresh=False)
     cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the bottom shoe")
+    # the new tool cost may choose another die set (cost worked out by older rules): the parallels follow it, stored and costed
+    fits = {des["key"]: des["support_refit"] for _, des in register.tool_designs(part_id)[2] if des.get("support_refit")}
+    if fits:
+        si["die_support"]["dies"] = {k: v | fits.get(k, {}) for k, v in dies.items()}
+        for x in si["die_support"]["history"][-1]["dies"]:
+            f = fits.get(x["key"])
+            if f and x["after"].get("parallels"):
+                x["after"] = x["after"] | {"parallels": len(f["bands"]), "span_mm": f["span_mm"]}
+                x["why"] += f" The new tool cost chose another die set: {len(f['bands'])} parallels placed again on it."
+        register.update_part(part_id, {"sheet_inputs": si}, refresh=False)
+        cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: parallels placed again for the new die set")
     try:
         register.compute_piece(part_id, f"tool design Rev{new_rev:02d}: FEA correction of the bottom shoe")
     except Exception:  # noqa: BLE001 - the part cost follows on its own when it cannot be made now

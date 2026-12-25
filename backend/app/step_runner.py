@@ -56,6 +56,8 @@ def _job(part_id: int, kind: str, work, timeout: float) -> None:
     from . import sim_jobs
     j = sim_jobs.start(part_id, kind, work, "auto re-run")
     j = sim_jobs.wait(j["id"], timeout) or {}
+    if j.get("status") == "stopped":
+        raise sim_jobs.Stopped(j.get("text") or "Stopped")
     if j.get("status") != "done":
         raise RuntimeError(f"{kind} job {j.get('status')}: {j.get('error') or ''}"[:300])
 
@@ -89,6 +91,13 @@ def _run_step(part_id: int, step: str, why: str) -> None:
 RUNNABLE = ("design_analysis", "strip_layout", "sim1", "tool_design", "gross_weight", "sim2", "fea", "tool_cost")
 
 
+def _stopped_by_user(part_id: int, step: str) -> bool:
+    """The user pressed Stop on this calculation: it is not started again by itself, only when the user asks for it."""
+    from . import sim_jobs
+    mine = [j for j in (sim_jobs.latest(part_id, k) for k in {"fea": ("fea", "fea_fix"), "sim2": ("flow",)}.get(step, ())) if j]
+    return bool(mine) and max(mine, key=lambda j: j["created"])["status"] == "stopped"
+
+
 def _next(st: dict, tried: set) -> tuple[str | None, dict | None]:
     """(step to run next, failed check that stops the run)."""
     for s in st["steps"]:
@@ -99,9 +108,9 @@ def _next(st: dict, tried: set) -> tuple[str | None, dict | None]:
     return None, None
 
 
-def run_now(part_id: int, why: str = "data changed") -> dict:
+def run_now(part_id: int, why: str = "data changed", asked: bool = False) -> dict:
     """Run the out-of-date steps of the part here (the background thread calls this); returns the final state."""
-    from . import step_revs
+    from . import sim_jobs, step_revs
     t0 = time.time()
     _say(part_id, running=True, started=time.strftime("%Y-%m-%d %H:%M:%S"), why=why, step="Checking the steps", done=[],
          errors=[], stopped_at=None, message="")
@@ -119,12 +128,18 @@ def run_now(part_id: int, why: str = "data changed") -> dict:
             if step is None:
                 _say(part_id, message="All steps up to date" if not errors else "Done; some steps could not run (see errors)")
                 break
+            if not asked and _stopped_by_user(part_id, step):
+                _say(part_id, stopped_at=step, message=f"{step_revs.LABEL[step]} was stopped by you: press Start again on its page.")
+                break
             tried.add(step)
             _say(part_id, step=step_revs.LABEL[step])
             s0 = time.time()
             try:
                 _run_step(part_id, step, why)
                 done.append({"step": step, "s": round(time.time() - s0, 1)})
+            except sim_jobs.Stopped as exc:
+                _say(part_id, stopped_at=step, message=f"{step_revs.LABEL[step]}: {exc}. Press Start again on its page.")
+                break
             except Exception as exc:  # noqa: BLE001 - one step that cannot run never stops the rest
                 errors.append({"step": step, "error": str(exc)[:300] or traceback.format_exc().splitlines()[-1][:300]})
             _say(part_id, done=list(done), errors=list(errors))
@@ -152,7 +167,7 @@ def start(part_id: int, why: str = "data changed", force: bool = False, fresh: b
             return {k: v for k, v in r.items() if k != "thread"}
         if not force and not fresh and r.get("ended") and time.time() - r["ended"] < COOLDOWN_S:
             return {k: v for k, v in r.items() if k != "thread"}
-        th = threading.Thread(target=run_now, args=(part_id, why), name=f"step-rerun-{part_id}", daemon=True)
+        th = threading.Thread(target=run_now, args=(part_id, why, force), name=f"step-rerun-{part_id}", daemon=True)
         _RUNS[part_id] = {"running": True, "why": why, "step": "Starting", "thread": th}
     th.start()
     return state(part_id)

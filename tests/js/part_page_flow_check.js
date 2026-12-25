@@ -21,7 +21,7 @@ const { chromium } = require("playwright");
   await page.goto(`${base}/part?id=${fixed}&tab=design`);
   await page.waitForSelector("[data-td-tool]", { timeout: 60000 });
   await until(["Rev.00 - Pass"], "tool design first");
-  same(await left(), ["input", "analysis", "sim", "strip", "design", "fea", "tool", "bom", "gross", "costing", "pack", "files", "revisions", "history"], "steps of a sheet metal part");
+  same(await left(), ["input", "analysis", "sim", "strip", "stages", "design", "sim2", "fea", "bom", "tool", "gross", "costing", "pack", "files", "revisions", "history"], "steps of a sheet metal part");
   // top to bottom, one under the other, left of the content; only the open step dark
   const g = await page.$$eval("#ppTabs .pp-step", (l) => l.map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.right, getComputedStyle(b).backgroundColor, b.classList.contains("on")]; }));
   if (!g.every((x, i) => !i || (x[0] === g[0][0] && x[1] > g[i - 1][1]))) fail("the steps are not from top to bottom");
@@ -96,7 +96,7 @@ const { chromium } = require("playwright");
   await page.goto(`${base}/part?id=${mould}&tab=simulation`);
   await page.waitForSelector("#pane-sim #simRun", { timeout: 60000 });
   await until(["Rev.00 - Watch"], "simulation 1 of a mould");
-  same(await left(), ["input", "analysis", "sim", "design", "sim2", "fea", "tool", "bom", "gross", "costing", "pack", "files", "revisions", "history"], "steps of a mould");
+  same(await left(), ["input", "analysis", "sim", "design", "sim2", "fea", "bom", "tool", "gross", "costing", "pack", "files", "revisions", "history"], "steps of a mould");
   await open("sim2");
   if (!await page.$("#pane-sim2:not([hidden]) #flowBox")) fail("Simulation 2 has no block");
   await until(["Rev.00 - Not run yet"], "simulation 2 of a mould");

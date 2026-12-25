@@ -145,7 +145,9 @@ def test_fea_fail_then_correct_the_tool_design_until_the_check_passes():
     # the FEA tab: the Rev00 runs are out of date until the check runs again; no correction is offered on them
     tab = client.get(f"/api/parts/{pid}/fea").json()
     assert tab["design_rev"] == 1 and not tab["fix_offered"] and len(tab["corrections"]) == 1
-    assert all(p_["out_of_date"] for t in tab["tools"] for p_ in t["parts"] if p_["run"])
+    # line by line (25 Dec 2026): the corrected shoe is to be checked again, a part the correction did not change keeps its result
+    fixed = {x["key"] for x in p["dies"]}
+    assert all(p_["out_of_date"] == (t["key"] in fixed and p_["name"].startswith("Bottom shoe")) for t in tab["tools"] for p_ in t["parts"] if p_["run"])
     assert client.post(f"/api/parts/{pid}/fea/fix", json={}).status_code == 400       # nothing to correct before the new check
 
     # Rev01 checked, corrected again while a shoe still fails (fix until pass), at most a few rounds (R3: the shoe is now
@@ -161,7 +163,7 @@ def test_fea_fail_then_correct_the_tool_design_until_the_check_passes():
         assert a.status_code == 200, a.text
         tab = client.get(f"/api/parts/{pid}/fea").json()
     assert all(r["ok"] for r in out["runs"]), [(r["name"], r["max_deflection_mm"], r["max_von_mises_mpa"]) for r in out["runs"]]
-    final = next(r for r in out["runs"] if r["tool_key"] == die["key"] and r["name"].startswith("Bottom shoe"))
+    final = next(r for (k, _), r in fea.latest(pid).items() if k == die["key"] and r["name"].startswith("Bottom shoe"))
     assert final["max_deflection_mm"] <= 0.05 and final["max_von_mises_mpa"] <= final["limit_stress_mpa"]
     # real solver: the C45 shoe got thicker until a step lowered the stress by less than 2 %, then a stronger plate steel
     assert final["limit_stress_mpa"] == fea.steel_limit(final["steel"], fea.rules("sheet_metal"))[0]
@@ -189,7 +191,7 @@ def test_fea_page_offers_the_correction_and_marks_old_runs():
                                "before": {"shoe_mm": 40, "support": "two edge strips", "deflection_mm": 0.32, "stress_mpa": 154},
                                "after": {"shoe_mm": 75, "parallels": 2, "span_mm": 317}}]}],
                  tools=[dict(page["tools"][0], parts=[{"item": "01", "name": "Bottom shoe (die set)", "run": run, "out_of_date": True}])])
-    code = "const window = {};\n" + _fn(src, "function tdNo(") + _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + """
+    code = "const window = {};\n" + _fn(src, "function tdNo(") + _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + _fn(src, "function feaDecision(") + _fn(src, "function feaDecideBar(") + "function feaDecideWire() {}\n" + """
 const box = { innerHTML: "", querySelector() { return null; } };
 function $(id) { return id === "feBox" ? box : null; }
 const esc = (s) => String(s), fmt = (x) => String(x);
@@ -207,7 +209,7 @@ function runJob() {} function toolReviewLoad() {} function feaFixShow() {}
     assert r.returncode == 0, r.stderr
     out = json.loads(r.stdout.strip().splitlines()[-1])
     fail, done = _text(out["fail"]), _text(out["after"])
-    assert "Run strength check · tool design Rev00" in fail
+    assert "Run strength check again · all lines · tool design Rev00" in fail
     assert "Strength check failed - choose the next step" in fail and "One correction only → tool design Rev01" in fail and "Fix until pass" in fail
     assert "limits stay as they are" in fail
     assert "tool design Rev01" in done and "OUT OF DATE" in done and "checked on tool design Rev00 : run the check again" in done

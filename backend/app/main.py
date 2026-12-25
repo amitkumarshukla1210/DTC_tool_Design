@@ -1369,6 +1369,16 @@ def parts_status(part_id: int, inp: StatusChangeIn):
     return register.design_loop(part_id)
 
 
+@app.post("/api/parts/{part_id}/tool-design/release")
+def parts_tool_design_release(part_id: int, data: dict):
+    """Release the tool design {release: true}, or open a released one again {release: false, reason}."""
+    from . import drawing_data
+    register.part_detail(part_id, with_rm=False)
+    reason = str(data.get("reason") or "")
+    register.release_tool_design(part_id, reason) if data.get("release", True) else register.reopen_tool_design(part_id, reason)
+    return drawing_data.release(part_id)
+
+
 @app.get("/api/parts/{part_id}/piece-cost")
 def parts_piece_cost(part_id: int):
     """Part cost: latest stored version, versions, outdated flag and the live (traced) result (roadmap stage 8)."""
@@ -1979,9 +1989,10 @@ def parts_fea(part_id: int):
 
 
 @app.post("/api/parts/{part_id}/fea")
-def parts_fea_run(part_id: int):
-    """Start the FEA of every load-carrying part (Gmsh + CalculiX) as a background job with progress (GET .../sim-jobs/{id});
-    each part's run is stored with its picture."""
+def parts_fea_run(part_id: int, data: Optional[dict] = None):
+    """Start the FEA of the load-carrying parts still to be checked (all of them when none is open, or with {all: true}) (Gmsh +
+    CalculiX) as a background job with progress (GET .../sim-jobs/{id}); each part's run is stored with its picture."""
+    everything = bool((data or {}).get("all"))
     from . import fea, sim_jobs
     register.part_detail(part_id, with_rm=False)
     av = fea.available()
@@ -1996,15 +2007,39 @@ def parts_fea_run(part_id: int):
                                  "(e.g. a foundry pattern is rammed with sand, not loaded by a press).")
 
     def work(progress):
-        return apart.call("fea", "run_last_id", part_id, progress=progress)
+        return apart.call("fea", "run_last_id", part_id, *([True] if everything else []), progress=progress)
     return sim_jobs.start(part_id, "fea", work, register.user())
 
 
 @app.get("/api/parts/{part_id}/fea/fix")
-def parts_fea_fix(part_id: int):
+def parts_fea_fix(part_id: int, chosen: bool = False):
     """Stage 78a: what the correction of the tool design would change for every bottom shoe over a limit in the latest check
     of the current tool design (parallels, shoe thickness, before / after, why). Nothing is changed."""
-    return _design_error(lambda: _support_module(part_id).propose(part_id))
+    return _design_error(lambda: _support_module(part_id).propose(part_id, _fea_chosen(part_id) if chosen else None))
+
+
+def _fea_chosen(part_id: int) -> set:
+    """The FEA lines marked 'Do correction'."""
+    from . import fea_decisions
+    ids = {k for k, x in fea_decisions.of(part_id).items() if x["decision"] == "correct"}
+    if not ids:
+        raise fea_decisions.DecisionError("No line is marked 'Do correction'.")
+    return ids
+
+
+@app.post("/api/parts/{part_id}/fea/decisions")
+def parts_fea_decisions(part_id: int, data: dict):
+    """The decision of each failed FEA line {lines: [{run_id, decision: correct | risk | "", reason}]}; returns the FEA table."""
+    from . import fea_decisions, step_runner
+    register.part_detail(part_id, with_rm=False)
+
+    def work():
+        n = fea_decisions.save(part_id, list(data.get("lines") or []), register.user())
+        st = step_revs.refresh(part_id)
+        if n and not st["gate"]["blocked"]:
+            step_runner.start(part_id, "every failed FEA line is decided")          # the steps after the FEA go on
+        return _fea(lambda m: m.summary(part_id)) | {"saved": n}
+    return _design_error(work)
 
 
 @app.post("/api/parts/{part_id}/fea/fix")
@@ -2012,9 +2047,11 @@ def parts_fea_fix_apply(part_id: int, data: dict):
     """Stage 78a: store the correction as the next tool design revision (Rev n+1) and work the tool and part cost out again;
     the strength check is then run again on the new design. data = {dies: [die keys] (empty = all proposed), note}."""
     m = _support_module(part_id)
+    note, chosen = str(data.get("note") or ""), bool(data.get("chosen"))
+    only = (lambda: _fea_chosen(part_id) if chosen else None)            # chosen: only the lines marked 'Do correction'
     if m.__name__.endswith("mould_support"):
-        return _design_error(lambda: m.apply(part_id, str(data.get("note") or "")))
-    return _design_error(lambda: m.apply(part_id, list(data.get("dies") or []), str(data.get("note") or "")))
+        return _design_error(lambda: m.apply(part_id, note, only()))
+    return _design_error(lambda: m.apply(part_id, list(data.get("dies") or []), note, only()))
 
 
 @app.get("/api/parts/{part_id}/fea/fix-until-pass")
@@ -2232,6 +2269,31 @@ def parts_sheet_layout_file(part_id: int, kind: str):
     return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{kind.split(".")[0]}_part_{part_id}.{kind.split(".")[1]}"'})
 
 
+@app.get("/api/parts/{part_id}/stage-drawings")
+def parts_stage_drawings(part_id: int):
+    """Every stage (stage dies) or station (progressive) of a press part: what goes in, what comes out, weights, scrap, sizes to check."""
+    from . import stage_parts
+    try:
+        return stage_parts.public(stage_parts.for_part(part_id)[2])
+    except (stage_parts.StageError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/stage-drawings/{name}")
+def parts_stage_drawings_file(part_id: int, name: str):
+    """1.pdf (drawing + inspection sheet), 1.dxf, 1.step, 1.input.step, 1.png …; strip.pdf / strip.dxf (progressive); all.pdf, all.zip."""
+    from . import stage_drawings, stage_parts
+    m = re.fullmatch(r"(\d{1,3})\.((?:input\.)?step|dxf|pdf|png)", name)
+    if not m and name not in ("strip.pdf", "strip.dxf", "all.pdf", "all.zip"):
+        raise HTTPException(404, "Unknown file.")
+    try:
+        content, fname = stage_drawings.file(part_id, int(m[1]) if m else None, m[2] if m else name)
+    except (stage_parts.StageError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+    media = {"pdf": "application/pdf", "png": "image/png", "zip": "application/zip", "dxf": "application/dxf", "step": "application/step"}[name.split(".")[-1]]
+    return Response(content, media_type=media, headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
 # ---------- 3D / 2D viewer (stage 74): any STEP / STL / DXF output in a new window ----------
 
 @app.get("/viewer")
@@ -2407,6 +2469,16 @@ def parts_sim_job(part_id: int, job_id: str):
     j = sim_jobs.get(job_id, part_id)
     if not j:
         raise HTTPException(404, "This simulation job is not known (the server was restarted?). Saved runs are listed below.")
+    return j
+
+
+@app.post("/api/parts/{part_id}/sim-jobs/{job_id}/stop")
+def parts_sim_job_stop(part_id: int, job_id: str):
+    """Stop a waiting or running calculation; the lines already finished are kept."""
+    from . import sim_jobs
+    j = sim_jobs.stop(job_id, part_id, register.user())
+    if not j:
+        raise HTTPException(404, "This calculation is not known any more (the software was started again?).")
     return j
 
 

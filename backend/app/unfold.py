@@ -252,7 +252,8 @@ def unfold(shape, t: float, k_factor: float) -> dict:
     x0, y0, x1, y1 = flat.bounds
     swap = (x1 - x0) < (y1 - y0)
     def mv(x, y):
-        return [float(round(y - y0, 3)), float(round(x - x0, 3))] if swap else [float(round(x - x0, 3)), float(round(y - y0, 3))]
+        # turned a quarter (not swapped x with y: that mirrors the blank, so an L-shaped part came out as its other hand)
+        return [float(round(y - y0, 3)), float(round(x1 - x, 3))] if swap else [float(round(x - x0, 3)), float(round(y - y0, 3))]
     outline = [mv(x, y) for x, y in flat.exterior.coords]
     holes = [[mv(x, y) for x, y in r.coords] for r in flat.interiors]
     for b in bends:
@@ -262,5 +263,6 @@ def unfold(shape, t: float, k_factor: float) -> dict:
         b["line"] = _line_ends(seg, p0, p1)
         b["far_side"] = mv(*b.pop("_far"))
     L, W = (y1 - y0, x1 - x0) if swap else (x1 - x0, y1 - y0)
-    return {"outline": outline, "holes": holes, "bends": bends, "length_mm": round(L, 3), "width_mm": round(W, 3),
+    place = _affine(np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]], float) if swap else np.eye(3), (-y0, x1, 0) if swap else (-x0, -y0, 0))
+    return {"frame": [[float(v) for v in r] for r in place @ frame], "outline": outline, "holes": holes, "bends": bends, "length_mm": round(L, 3), "width_mm": round(W, 3),
             "area_mm2": round(flat.area, 2), "faces": len(polys), "k_factor": k_factor}

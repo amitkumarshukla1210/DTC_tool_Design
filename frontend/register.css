@@ -295,3 +295,21 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 /* stage 77i: how far each output of the pack is */
 .of-bar { height: 4px; background: #e3e8ef; border-radius: 2px; margin-top: 4px; overflow: hidden; max-width: 160px; }
 .of-bar span { display: block; height: 100%; background: #1f5fa8; }
+
+/* Die type chosen after the strip layout: large and bold */
+.die-type h3 { font-size: 24px; font-weight: 800; margin: 0 0 10px; color: var(--ink); }
+.die-type-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 8px; }
+.die-type-btn { text-align: left; padding: 16px 18px; border: 2px solid var(--grey-border); border-radius: 10px; background: #fff; color: var(--ink); cursor: pointer; font: inherit; }
+.die-type-btn b { display: block; font-size: 22px; font-weight: 800; }
+.die-type-btn span { display: block; font-size: 13px; margin-top: 4px; }
+.die-type-btn em { display: inline-block; margin-top: 8px; font-style: normal; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: #374151; color: #fff; }
+.die-type-btn.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+.die-type-btn:hover:not(.on):not(:disabled) { border-color: var(--brand); }
+.die-type-btn:disabled { opacity: .6; cursor: wait; }
+@media (max-width: 640px) { .die-type-row { grid-template-columns: 1fr; } }
+/* Stage drawings tab */
+.sg-stage { margin-bottom: 14px; }
+.sg-flow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(280px, 46%); gap: 14px; align-items: center; }
+.sg-flow img { width: 100%; height: auto; border: 1px solid var(--grey-border); border-radius: 8px; }
+.sg-strip { overflow-x: auto; }
+@media (max-width: 1000px) { .sg-flow { grid-template-columns: 1fr; } }

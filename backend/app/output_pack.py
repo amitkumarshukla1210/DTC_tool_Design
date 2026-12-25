@@ -99,6 +99,8 @@ CATALOGUE = {
                     _get("3d", "tool-design.step", "3D die (STEP)", 2), _get("3d", "tool-design.stl", "3D die (STL)", 2),
                     _get("3d", "tool-design.html", "3D viewer (HTML)", 2),
                     _get("strip", "sheet-layout/strip.dxf", "Strip layout (DXF)"), _get("strip", "sheet-layout/blank.dxf", "Developed blank (DXF)"),
+                    _get("strip", "stage-drawings/all.pdf", "Stage drawings with inspection sheets (PDF)", 2),
+                    _get("strip", "stage-drawings/all.zip", "Stage drawings: 3D STEP, DXF, PDF of every stage (ZIP)", 3),
                     _get("sim", "forming-simulation.pdf", "Forming simulation (PDF)", 2), _get("sim", "forming-simulation.video", "Forming simulation video", 2),
                     *CAD_LIST,
                     {"group": "fea", "kind": "fea", "path": "fea", "label": "FEA results (Excel, pictures)", "weight": 1.0},
@@ -650,6 +652,8 @@ def _run(pack_id: int) -> None:
                     if old and not any(x.get("run") for t in res.get("tools", []) for x in t["parts"]):
                         it |= {"status": "n/a", "reason": "FEA not made on the final tool design: the saved results are on an earlier (Obsolete) one."}
                     else:
+                        for x in [x for t in res.get("tools") or [] for x in t["parts"] if old and not x.get("run")]:
+                            x["run"] = {"name": x.get("name"), "result": "not checked on the final tool design yet"}
                         content = _fea_excel(res, f"{it['label']} · part {part_id}")
                         it |= {"status": "done", "file_id": _store(content, "FEA_results.xlsx"), "filename": "FEA_results.xlsx",
                                "size": len(content)}

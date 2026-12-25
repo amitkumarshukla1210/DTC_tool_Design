@@ -335,7 +335,9 @@ def _unit(v):
 
 def _sheet_faces(shape: cq.Shape, thickness: float) -> list:
     """Flat faces of the sheet itself: each has a parallel twin facing the other way one thickness away.
-    (Edge faces, the side faces of an L / U profile and the rim of a tray do not: their twin is a part size away.)"""
+    (Edge faces, the side faces of an L / U profile and the rim of a tray do not: their twin is a part size away.)
+    The metal must lie between the two: two faces that look at each other over a gap of one thickness (the edge at a corner
+    relief and the flange beside it, when the inside radius = the thickness) are not a sheet and gave false bends."""
     flats = []
     for f in shape.Faces():
         if f.geomType() == "PLANE":
@@ -343,7 +345,7 @@ def _sheet_faces(shape: cq.Shape, thickness: float) -> list:
             flats.append((f, (n.x, n.y, n.z), n.x * c.x + n.y * c.y + n.z * c.z))
     out = []
     for i, (f, n, off) in enumerate(flats):
-        if any(sum(a * b for a, b in zip(n, n2)) < -0.999 and abs(abs(off + off2) - thickness) <= 0.1 * thickness
+        if any(sum(a * b for a, b in zip(n, n2)) < -0.999 and abs(off + off2 - thickness) <= 0.1 * thickness
                for j, (_, n2, off2) in enumerate(flats) if j != i):
             out.append(f)
     return out
@@ -400,6 +402,119 @@ def extent_along(shape: cq.Shape, d: tuple) -> float:
     return (max(vals) - min(vals)) if vals else 0.0
 
 
+def sheet_holes(shape: cq.Shape, thickness: float) -> list:
+    """[(flat sheet face, inner wire)] of the openings that are cut through the sheet; a through hole shows on both skins.
+
+    The open side of a tray or cup with a rim flange is an inner wire of the flange too, but it is drawn, not pierced: it was
+    counted as one big hole (Dec 2026, a 336 x 226 filter tray: 361 holes instead of 360, 66,000 mm2 of 'hole' that does not
+    exist), so the blank, the material per part and the piercing force came out far too big. An opening counts as cut when
+    tool_design.through_holes says so (rule: Parameters hole_*), or when most of its edge is the cut edge of the sheet
+    (a lanced tab, a window next to a bend), or when one can look through it: no steel behind it (a deep extruded collar)."""
+    from .tool_design import edge_face_map, hole_rule, through_holes
+    faces = [f for f in _sheet_faces(shape, thickness) if f.innerWires()]
+    if not faces:
+        return []
+    m, hi, out = edge_face_map(shape), hole_rule("hole_skin_max_t_factor") * thickness, []
+    for f in faces:
+        found = [w for w, *_ in through_holes(f, m, thickness)]
+        n, o = f.normalAt(), f.Center()
+        for w in f.innerWires():
+            if any(w.wrapped.IsSame(x.wrapped) for x in found):
+                out.append((f, w))
+                continue
+            cut = 0.0
+            for e in w.Edges():
+                for g in m.FindFromKey(e.wrapped):
+                    if not g.IsSame(f.wrapped):
+                        deep = max((abs((v.Center() - o).dot(n)) for v in cq.Face(g).Vertices()), default=0.0)
+                        if 0.5 * thickness < deep <= hi and cq.Face(g).geomType() not in DOUBLY_CURVED and _square_to(cq.Face(g), n):
+                            cut += e.Length()
+            if cut > 0.5 * w.Length() or _see_through(shape, w, n):
+                out.append((f, w))
+    return out
+
+
+def _see_through(shape, wire, n) -> bool:
+    """No steel in front of or behind most of the opening (a tray has its bottom there, also a perforated one)."""
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+    try:
+        c = cq.Face.makeFromWires(wire).Center()
+    except Exception:       # noqa: BLE001 - not a flat closed outline
+        return False
+    look = IntCurvesFace_ShapeIntersector()
+    look.Load(shape.wrapped, 1e-4)
+    hit = tot = 0
+    for i in range(12):
+        q = wire.positionAt(i / 12)
+        for k in (0.2, 0.5, 0.75):
+            p = c + (q - c) * k
+            look.Perform(gp_Lin(gp_Pnt(*p.toTuple()), gp_Dir(*n.toTuple())), -1e5, 1e5)
+            tot += 1
+            hit += look.IsDone() and look.NbPnt() > 0
+    return hit <= 0.1 * tot
+
+
+def _square_to(face, n) -> bool:
+    """The face stands square to the sheet at its middle (the cut edge of a hole; not the radius of a drawn wall)."""
+    try:
+        return abs(face.normalAt().dot(n)) < 0.2
+    except Exception:       # noqa: BLE001 - no normal at the middle
+        return False
+
+
+def drawn_blank(shape: cq.Shape, flat_area: float, thickness: float) -> dict | None:
+    """The blank of a drawn part by the rule of equal area: the outline of the part seen along the press grows by the same
+    amount e on all sides until it has the area of the sheet in the part (a round cup gives the textbook sqrt(d2 + 4dh)),
+    plus the trim allowance per side (Parameters draw_trim_allow_mm), as a rectangle. None when the part is not drawn."""
+    import math
+    from shapely.geometry import MultiPoint
+    from . import master_data
+    from .tool_design import draw_axis
+    params = master_data.parameters("sheet_metal")
+    if drawn_share(shape) <= (params.get("drawn_min_share") or 0.001):
+        return None
+    k = "xyz".index(draw_axis(shape))
+    bb = shape.BoundingBox()
+    if (bb.xlen, bb.ylen, bb.zlen)[k] <= (params.get("draw_height_ratio") or 5) * thickness:
+        return None
+    u, v = [i for i in range(3) if i != k]
+    hull = MultiPoint([(p[u], p[v]) for e in shape.Edges() for p in
+                       [e.positionAt(i / 8).toTuple() for i in range(1 if e.geomType() == "LINE" else 0, 9, 8 if e.geomType() == "LINE" else 1)]
+                       + [e.startPoint().toTuple()]]).convex_hull
+    if hull.geom_type != "Polygon":
+        return None
+    extra = flat_area - hull.area
+    if extra <= 0:
+        return None
+    e = (-hull.length + math.sqrt(hull.length ** 2 + 4 * math.pi * extra)) / (2 * math.pi)
+    allow = params.get("draw_trim_allow_mm")
+    allow = float(allow) if isinstance(allow, (int, float)) else DRAW_PARAMETERS["draw_trim_allow_mm"][0]
+    x0, y0, x1, y1 = hull.bounds
+    a, b = sorted((x1 - x0 + 2 * (e + allow), y1 - y0 + 2 * (e + allow)), reverse=True)
+    return {"length": a, "width": b, "grow_mm": e, "allow_mm": allow}
+
+
+DRAW_PARAMETERS = {
+    "draw_trim_allow_mm": (3.0, "mm", "Drawn part: material left per side of the blank for trimming the rim after the draw"),
+    "pierce_after_draw": (1.0, "0 / 1", "Drawn part: 1 = the holes of the bottom are pierced after drawing and trimming (they stay "
+                                        "round and in place); 0 = pierced in the flat blank before the draw"),
+}
+
+
+def seed_draw_rules() -> int:
+    """Add the drawn-part Parameters that are missing (existing rows are never changed)."""
+    from . import master_data
+    sheets = master_data.tables()
+    have = {(r["part_type"], r["parameter"]) for r in sheets["Parameters"]}
+    new = [{"part_type": "sheet_metal", "parameter": k, "value": v, "unit": u, "description": d + " (EXAMPLE)"}
+           for k, (v, u, d) in DRAW_PARAMETERS.items() if ("sheet_metal", k) not in have]
+    if new:
+        sheets["Parameters"] += new
+        master_data.write(sheets)
+    return len(new)
+
+
 def developed_blank(shape: cq.Shape, volume_mm3: float, bbox_mm: dict, thickness: float) -> dict:
     """The flat blank of a sheet-metal part, chosen for the best material yield.
 
@@ -412,7 +527,7 @@ def developed_blank(shape: cq.Shape, volume_mm3: float, bbox_mm: dict, thickness
     old = blank_estimate(volume_mm3, bbox_mm, thickness)
     hole_area = 0.0
     if shape is not None:   # holes punched through the sheet (each shows on both faces of the sheet)
-        hole_area = sum(cq.Face.makeFromWires(w).Area() for f in _sheet_faces(shape, thickness) for w in f.innerWires()) / 2
+        hole_area = sum(cq.Face.makeFromWires(w).Area() for _, w in sheet_holes(shape, thickness)) / 2
     flat_area = volume_mm3 / thickness + hole_area
     opt = lambda name, l, w, note: {"name": name, "length": round(l, 1), "width": round(w, 1), "area_mm2": round(l * w, 1),
                                     "yield_pct": round(100 * flat_area / max(l * w, 1e-9), 1), "note": note}
@@ -423,6 +538,15 @@ def developed_blank(shape: cq.Shape, volume_mm3: float, bbox_mm: dict, thickness
     options = [opt("Rectangle keeping the formed width", old["length"], old["width"],
                    "part width × developed length: wide blank, low yield when the part is L / U shaped")]
     axes = bend_axes(shape, thickness)
+    d = drawn_blank(shape, flat_area, thickness)
+    if d:                                 # drawn, not bent: a straight strip or folded flanges are not its blank
+        o = opt("Drawn blank (equal area + trim allowance)", d["length"], d["width"],
+                f"drawn part: its outline grows {d['grow_mm']:.1f} mm per side to the area of the sheet in the part, plus "
+                f"{d['allow_mm']:g} mm per side to trim (Parameters → draw_trim_allow_mm)") | {"possible": True}
+        options[0] |= {"possible": False, "note": "not used: the part is drawn, not bent. " + options[0]["note"]}
+        options.append(o)
+        return {"length": o["length"], "width": o["width"], "method": o["name"], "options": options, "chosen": o["name"],
+                "flat_area_mm2": round(flat_area, 1), "bends": 1 if len(axes) == 1 else len(axes), "bend_axes": len(axes)}
     # the main bend direction: the one most of the sheet area is bent around (faces whose normal is square to it);
     # small stiffeners, embossings or tabs add other directions but do not make the part a tray
     faces = _sheet_faces(shape, thickness)
@@ -482,15 +606,13 @@ def sheet_features(shape: cq.Shape, thickness: float) -> dict:
     """
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     holes = []
-    sheet = {f.hashCode() for f in _sheet_faces(shape, thickness)}
-    for face in shape.Faces():
-        if face.geomType() != "PLANE" or face.Area() < thickness * thickness or face.hashCode() not in sheet:
-            continue                     # only the faces of the sheet itself (not the rim / edge faces of a tray)
+    for face, w in sheet_holes(shape, thickness):    # cut openings only (not the open side of a tray with a rim flange)
+        if face.Area() < thickness * thickness:
+            continue
         nrm = face.normalAt()
-        for w in face.innerWires():
-            area = cq.Face.makeFromWires(w).Area()
-            c = w.Center()
-            holes.append((w.Length(), area, (nrm.x, nrm.y, nrm.z), (c.x, c.y, c.z)))
+        area = cq.Face.makeFromWires(w).Area()
+        c = w.Center()
+        holes.append((w.Length(), area, (nrm.x, nrm.y, nrm.z), (c.x, c.y, c.z)))
     holes = sorted(holes, key=lambda h: (round(h[1], 3), round(abs(h[2][0]), 3), round(abs(h[2][1]), 3)))
     holes = holes[::2] if len(holes) % 2 == 0 else holes   # both sides of a through hole
     cyl = []

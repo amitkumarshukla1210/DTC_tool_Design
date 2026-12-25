@@ -414,7 +414,7 @@ def part_save(part_id: int, items: list[dict]) -> dict:
     """items: [{tool, item, fields, notes}] replace the stored data of those parts (an empty field = the default)."""
     rel = release(part_id)
     if rel["released"]:
-        raise auth.AuthError(f"The tool design is released (design loop: {rel['status']}, {rel['date']}): step the design loop back to change "
+        raise auth.AuthError(f"The tool design is released ({rel['date']}): press Open again on the Tool design page to change "
                              "the drawing data; the change is then printed in the revision history.", 400)
     known = {(t["key"], i["item"]): (t["part_type"], i["name"]) for t in part_data(part_id)["tools"] for i in t["items"]}
     changed = []

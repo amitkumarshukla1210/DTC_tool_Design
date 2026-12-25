@@ -39,7 +39,7 @@ ADMIN_PREFIXES = ("/api/users", "/api/admin/users", "/api/admin/bot", "/api/admi
 
 # action -> (default lowest role, label, what it covers). Order = order on the Admin page.
 PERMISSIONS = {
-    "change_data": ("engineer", "Change project data", "Create and change projects, variants, parts, revisions, imports, costs, design-loop status, CAPEX, BOM extracts"),
+    "change_data": ("engineer", "Change project data", "Create and change projects, variants, parts, revisions, imports, costs, release of the tool design, CAPEX, BOM extracts"),
     "edit_master_data": ("engineer", "Edit master data", "General master data, mould & die database, countries, machines & formulas, part register setup"),
     "edit_rates": ("engineer", "Edit rates", "Create, change, upload and fetch rate drafts; rate settings"),
     "approve_rates": ("approver", "Approve rates", "Approve rate drafts (only approved rates are used in costing)"),

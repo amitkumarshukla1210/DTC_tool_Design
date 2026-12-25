@@ -508,6 +508,14 @@ def self_check(cx: _Ctx, impression, outline: list, flash: bool, flash_t: float,
     return {"issues": issues, "facts": facts}
 
 
+def _pocket(c, pts, z0: float, z1: float, label: str) -> None:
+    """A pocket in a plate from height z0 to z1 (die coordinates), with its line on the drawing."""
+    q = c.locs[0]
+    own = [(x - q[0], y - q[1]) for x, y in pts]
+    c.shape, c.plate = c.shape.cut(_prism(own, z0 - q[2], z1 - z0).val()), None
+    c.openings = list(c.openings or []) + [{"pts": [list(p) for p in own], "label": f"{label}, {z0 - q[2]:.0f} to {z1 - q[2]:.0f} mm above the bottom face", "tol": "general"}]
+
+
 def _trim_design(cx: _Ctx, outline: list, holes: list, impression) -> dict:
     """Trim die with the flash-line opening, trim punch, a pierce punch per pierced hole, die holder."""
     from shapely.geometry import Polygon
@@ -547,12 +555,41 @@ def _trim_design(cx: _Ctx, outline: list, holes: list, impression) -> dict:
                           drawing="solid", notes=[f"Hole − {pc:g} mm each side; the web falls through the trim die"]))
     hp_ = Plate(L + 2 * hm, W + 2 * hm, hh)
     hp_.opening(_move(_offset(outline, tc + 5), L / 2 + hm, W / 2 + hm), "Clearance for the forging falling through", "+5")
+    for x, y in ((edge, edge), (L - edge, edge), (edge, W - edge), (L - edge, W - edge)):
+        hp_.hole(x + hm, y + hm, 0.85 * bd, "tap", f"M{bd:g} tapped for the trim die", depth=hh / 2 + 2)
     comps.append(hp_.comp("Trim die holder", [(-L / 2 - hm, -W / 2 - hm, -hh)], material=hgrade, hardness=hhard, color="shoe",
                           notes=["Bolted to the trim press bolster"]))
+    # the upper half (audit of 25 Dec 2026: the punches hung in the air, nothing to clamp to the ram)
+    z_up = tp + top + 1 + th
+    upper = Plate(L + 2 * hm, W + 2 * hm, hh).comp("Trim punch holder", [(-L / 2 - hm, -W / 2 - hm, z_up)], material=hgrade, hardness=hhard, color="shoe",
+                                                   notes=["Bolted to the trim press ram; the punches are screwed to it"])
+    for h in holes:
+        _pocket(upper, _offset(h, -pc), z_up, z_up + 20, "Seat of a pierce punch")
+    comps.append(upper)
+    if holes:                                                       # the pierced forging sits tight on the punches: it is held back under the die
+        ox0, oy0, ox1, oy1 = Polygon(outline).bounds
+        ring = Polygon(outline).exterior.coords
+        for i, (ax, s_) in enumerate(((0, 1), (0, -1), (1, 1), (1, -1)), start=1):
+            far = (ox1 if s_ > 0 else ox0) if ax == 0 else (oy1 if s_ > 0 else oy0)
+            at = [q[1 - ax] for q in ring if abs(q[ax] - far) < 0.5]
+            mid, a, b = (min(at) + max(at)) / 2, far - 3 * s_, far + 40 * s_
+            box = lambda a_, b_, half: [(min(a_, b_), mid - half), (max(a_, b_), mid - half), (max(a_, b_), mid + half), (min(a_, b_), mid + half)] if ax == 0 else [
+                (mid - half, min(a_, b_)), (mid + half, min(a_, b_)), (mid + half, max(a_, b_)), (mid - half, max(a_, b_))]
+            low = next(c for c in comps if c.name == "Trim die holder")
+            _pocket(low, box(far, b + 12 * s_, 12.1), -20.0, 0.0, "Pocket of a stripper latch")
+            pts = box(a, b, 12)
+            lx, ly = min(q[0] for q in pts), min(q[1] for q in pts)
+            comps.append(Comp(f"Stripper latch {i} (spring)", _prism([(x - lx, y - ly) for x, y in pts], 0, 17.5).val(), [(lx, ly, -18.5)], material=grade, hardness=hard,
+                              color="hard", size=(max(q[0] for q in pts) - lx, max(q[1] for q in pts) - ly, 17.5), drawing="solid",
+                              notes=["Nose 45° on top: the forging pushes it back on the way down, the spring (12 mm stroke) brings it over the forging, "
+                                     "so the forging comes off the pierce punches when the ram goes up"]))
     comps.append(Comp(f"Clamp bolt M{bd:g}", cq.Solid.makeCylinder(bd / 2, tp + hh / 2), [
         (x - L / 2, y - W / 2, -hh / 2) for x, y in ((edge, edge), (L - edge, edge), (edge, W - edge), (L - edge, W - edge))],
         kind="std", std=f"Socket head cap screw M{bd:g} × {tp + hh / 2:.0f} (ISO 4762, 12.9)", size=(bd, bd, tp + hh / 2), color="screw",
         drawing="none"))
+    from . import die_fixing
+    loose = [c.name for c in comps if c.name.startswith(("Trim punch", "Pierce punch")) and c is not upper
+             and die_fixing._screws(comps, upper, c, bd if c.name == "Trim punch" else 0.6 * bd, False, 4 if c.name == "Trim punch" else 1) < 1]
     ib = impression.BoundingBox()
     comps.append(Comp("Forging (reference)", impression, [(0.0, 0.0, tp)], kind="ref",
                       size=(ib.xlen, ib.ylen, ib.zlen), color="ref", drawing="none"))
@@ -560,9 +597,11 @@ def _trim_design(cx: _Ctx, outline: list, holes: list, impression) -> dict:
     for i, c in enumerate(order, start=1):
         c.no = f"{i:02d}" if c.kind != "ref" else "REF"
     notes = [f"Trim die {L:.0f} × {W:.0f} × {tp:g} mm, opening = flash line + {tc:g} mm."
-             + (f" {len(holes)} pierce punch(es), hole − {pc:g} mm." if holes else "")]
+             + (f" {len(holes)} pierce punch(es), hole − {pc:g} mm; spring latches under the die strip the forging off them." if holes else "")]
+    if loose:
+        notes.append("Designer review needed: no room for the usual screws, choose another holding (head in a retainer plate): " + ", ".join(loose) + ".")
     return {"name": "Trim & pierce die" if holes else "Trim die", "key": "trim", "components": order, "notes": notes,
-            "shut_height": round(tp + hh + th, 1), "die_set": f"Trim die holder {L + 2 * hm:.0f} × {W + 2 * hm:.0f} × {hh:g} mm",
+            "shut_height": round(tp + hh + th + hh, 1), "die_set": f"Trim die holder {L + 2 * hm:.0f} × {W + 2 * hm:.0f} × {hh:g} mm",
             "rules_are_examples": R.is_example, "part_type": PART_TYPE}
 
 

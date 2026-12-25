@@ -147,7 +147,7 @@ TOOLS: dict[str, tuple[str, str, dict, list]] = {
     "tool_design": ("/api/parts/{part_id}/tool-design", "3D tool design: each tool (die stage or mould) with its parts, material, hardness, standard parts.", PART, ["part_id"]),
     "process_parameters": ("/api/parts/{part_id}/process-parameters", "Machine settings for the first trial with their range, and quality warnings.", PART, ["part_id"]),
     "machine_check": ("/api/parts/{part_id}/machine-check", "Each tool checked against the production machine, or the recommended machine.", PART, ["part_id"]),
-    "design_loop": ("/api/parts/{part_id}/design-loop", "Design loop status of the part: steps, corrections, approvals.", PART, ["part_id"]),
+    "design_loop": ("/api/parts/{part_id}/design-loop", "Release of the tool design (who, when), simulation result, and the history of statuses and revisions.", PART, ["part_id"]),
     "country_comparison": ("/api/parts/{part_id}/country-comparison", "Part and tool made in each country: ex-works and landed in India with freight and duties.", {
         **PART, "countries": _str("Comma-separated country codes, e.g. IN,CN,TH (optional)"),
         "mode": _str("Freight: sea or air (default sea)")}, ["part_id"]),

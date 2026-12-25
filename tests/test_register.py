@@ -197,6 +197,12 @@ def test_search_10000_parts_is_fast():
     assert elapsed < 2.0, f"search took {elapsed:.2f} s"
 
 
+def fail_check(pid, step="fea"):
+    """A check of the part failed at its latest revision: an open correction (25 Dec 2026: no longer the design-loop status)."""
+    with db.engine().begin() as conn:
+        conn.execute(db.step_revisions.insert().values(part_id=pid, step=step, rev=0, part_rev="A", result="Fail", sig="x", detail="over the limit"))
+
+
 def test_dashboard_and_exports():
     p = project()
     m = preview()
@@ -205,6 +211,8 @@ def test_dashboard_and_exports():
     client.put(f"/api/parts/{pid}", json={"target_piece_cost_inr": 40})
     for st, c in (("concept_tool", ""), ("simulation", ""), ("corrections_required", "add draft")):   # design-loop order
         assert client.post(f"/api/parts/{pid}/status", json={"status": st, "comment": c}).status_code == 200
+    assert client.get(f"/api/projects/{p['id']}/dashboard").json()["open_corrections"] == 0      # the old status alone is no failed check
+    fail_check(pid)
     d = client.get(f"/api/projects/{p['id']}/dashboard").json()
     assert d["parts_total"] == 6 and d["open_corrections"] == 1 and d["parts_with_target"] == 1
     assert {s["code"]: s["count"] for s in d["status"]}["uploaded"] == 5

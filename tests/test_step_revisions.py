@@ -155,12 +155,20 @@ def test_fea_fail_blocks_bom_cost_output_then_risk_then_fix_reruns_by_itself_and
     assert s["_all"]["sets"][0]["rev"] == "Rev.00" and s["_all"]["sets"][0]["steps"]["fea"]["result"] == "Fail"
 
     # Fix in the loop: the FEA page's correction = tool design Rev01; the FEA on Rev00 is out of date
+    # (25 Dec 2026: a line at Go with risk is left alone until it is set to Do correction)
     a = client.post(f"/api/parts/{pid}/fea/fix", json={"note": "pillars"})
+    assert a.status_code == 400 and "Go with risk is not corrected" in a.json()["detail"]
+    row = next(p for t in client.get(f"/api/parts/{pid}/fea").json()["tools"] for p in t["parts"] if p["name"].startswith("B plate"))
+    assert client.post(f"/api/parts/{pid}/fea/decisions", json={"lines": [{"run_id": row["run"]["id"], "decision": "correct"}]}).status_code == 200
+    assert client.get(f"/api/parts/{pid}/tool-bom").status_code == 409                    # no longer accepted: blocked again
+    a = client.post(f"/api/parts/{pid}/fea/fix", json={"note": "pillars", "chosen": True})
     assert a.status_code == 200, a.text
     state["fail"] = False
     monkeypatch.setenv("DTC_AUTO_RERUN", "1")                      # decision 3: the later steps run again by themselves
-    s = _steps(pid)                                                # sees the tool design out of date → starts the re-run
-    assert s["tool_design"]["state"] == "Out of date" and s["fea"]["state"] in ("Out of date", "Risk")
+    s = _steps(pid)                                                # sees the FEA out of date → starts the re-run
+    # the correction makes the corrected design at once (its pillars are checked on the mould base really used): Rev01, the FEA is still on Rev00
+    assert s["tool_design"]["state"] == "Pass" and s["tool_design"]["latest"]["rev"] == 1
+    assert s["fea"]["state"] == "Out of date" and s["fea"]["latest"]["rev"] == 0
     t0 = time.time()
     while step_runner.state(pid).get("running") and time.time() - t0 < 600:
         time.sleep(1)
@@ -172,7 +180,7 @@ def test_fea_fail_blocks_bom_cost_output_then_risk_then_fix_reruns_by_itself_and
     assert s["fea"]["revisions"][1]["result"] == "Fail"                      # kept for ever
     assert "result Fail → Pass" in s["fea"]["latest"]["change"]
     risk = s["_all"]["risks"][0]
-    assert risk["closed_at"] and risk["closed_note"] == "FEA Rev01 Pass"     # closed by itself
+    assert risk["closed_at"] and "correction" in risk["closed_note"]         # closed when the line went to Do correction
     g = s["_all"]["gate"]
     assert not g["blocked"] and not g["risks"]
     # the tool cost with the pillars: made again by the re-run, from tool design Rev01
