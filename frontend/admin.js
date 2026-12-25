@@ -268,6 +268,7 @@ async function loadBackups() {
     $("backups").closest(".table-wrap").hidden = !info.mine.backups;
     if (b) {
       $("backupWhere").textContent = `Backups are kept in ${b.folder}. Each one holds master data, projects and CAD files. ` +
+        (b.keep ? `Only the ${b.keep} newest are kept, always with the newest full one. ` : "") +
         "Copy them to OneDrive or a pen drive too (backup_copy_to in dtc_settings.ini).";
       $("backups").innerHTML = `<thead><tr><th>Backup</th><th>Made</th><th class="num">Size (MB)</th><th></th></tr></thead><tbody>${
         b.backups.map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.created.replace("T", " "))}</td><td class="num">${x.size_mb}</td>

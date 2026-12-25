@@ -807,7 +807,7 @@ uvicorn backend.app.main:app --host 0.0.0.0 --port 8100           # put an HTTPS
 - **Not changed**: the costing database (rates, formulas, machines, mould and sheet tables, `master_data/costing_db.sqlite`) and `master_data.xlsx` stay files on the server (one web process, a few
   dozen users is fine; back them up with the database). `GET /api/server/health` reports mode, database kind and whether the storage folder is writable.
 
-PostgreSQL was **not** available where this stage was built: the migration and the app were tested on SQLite only. Try the migration on a copy first.
+The migration is the checked copy of `projects_copy.py` (tested on PostgreSQL 16, December 2026).
 
 ## Scanned drawings and DWG (roadmap stage 16)
 
@@ -984,7 +984,15 @@ version shipped: `backend/app/shipped_rows.json` holds a fingerprint of every ro
 
 **Rates on PostgreSQL.** When `DTC_Data\keys\costing_database_url` holds a PostgreSQL address, `DTC_Backup.bat`, the copy before an update, `DTC_Restore.bat` and `DTC_Rollback.bat` copy the rates and master data from / to PostgreSQL (checked row by row; PostgreSQL must be running). The address with its password is never in a backup. Backups made by `DTC_Backup.bat` before 25 Dec 2026 hold only the old rates file: restore says so, and replaces the rates on PostgreSQL with them only when you answer yes.
 
-**Backup plan.** Automatic: before every update, before every restore and once a day at start. By hand: `DTC_Backup.bat`. The 30 newest are kept
+**Projects on PostgreSQL.** `DTC_Move_Projects.bat` moves the projects database (projects, parts, costs, results, users) onto the same PostgreSQL
+server as the rates (schema `projects`); run it again to move everything back into the file. It first checks the file and lists every problem, makes a backup,
+copies in one step (all or nothing) and compares every row. The file is not changed and stays in `DTC_Data\data`. CAD files stay in their folder.
+The switch is the file `DTC_Data\keys\projects_on_postgresql`. Backup, restore, update and rollback then include the projects from PostgreSQL. A backup made
+before the move replaces the live projects only when you answer yes. The app behaves on PostgreSQL as on the file (UTC times, sort order, row order, empty
+values, long text, large numbers: rules in `backend/app/projects_db.py`). Tests: `DTC_TEST_PG_URL` (tests/test_projects_pg.py) and `DTC_TEST_PROJECTS_PG`
+(the whole suite with the projects on PostgreSQL).
+
+**Backup plan.** Automatic: before every update, before every restore and once a day at start. By hand: `DTC_Backup.bat`. The 3 newest are kept (always with the newest full one)
 (`keep_backups`). Set `backup_copy_to` in `dtc_settings.ini` to a OneDrive / Google Drive / network folder so every backup also leaves the laptop.
 To move to a new laptop: copy the base folder, or set up the kit there and restore the newest backup with `DTC_Restore.bat`.
 
@@ -2614,6 +2622,8 @@ process while the tab shows *Working…*. Every table with *Formula / rule* and 
 column between them: the formula with this part's own numbers, ending on the value (e.g. *blank_dia 54.9 ÷ max(draw_dia 50,
 0.001) = 1.098*); an if / else rule says which branch was used and why (*draw_depth 4 > 0 is true, so …*); the design force
 says how it comes from the stages. The PDF has the column too.
+The tab says which tool design revision it shows and what was corrected (25 Dec 2026); after an FEA correction or a mould fix it loads
+the new design when you open it again, and leaves an unchanged one as it is.
 
 **Master data edits reach the kept tool designs (stage 77n).** A master data change saved or uploaded on a *Master data* page
 (mould & die database, master data, costing setup, register setup) makes the tool designs fresh the next time they are

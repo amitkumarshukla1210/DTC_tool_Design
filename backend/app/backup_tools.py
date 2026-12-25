@@ -6,7 +6,8 @@
     python update.py                       backup, then git pull; master_data/ edited by you is never overwritten silently
     python update.py --keep-mine | --take-new     what to do when you AND the new version both changed master_data/
 
-Project data lives in data/ (SQLite) and the storage folder; with PostgreSQL (server mode) use pg_dump for the database.
+Project data lives in data/ (SQLite) and the storage folder. Projects and costing tables that are on PostgreSQL are copied into
+the backup as the same SQLite files, and a restore puts them back on PostgreSQL.
 """
 
 from __future__ import annotations
@@ -47,7 +48,8 @@ def locations(root: Path = ROOT) -> dict[str, Path]:
     md = os.environ.get("COSTING_DB_PATH") or os.environ.get("MASTER_DATA_PATH")
     url = os.environ.get("DATABASE_URL", "")
     return {"master_data": Path(md).parent if md else root / "master_data",
-            "data": Path(url.removeprefix("sqlite:///")).parent if url.startswith("sqlite:///") else root / "data",
+            "data": Path(url.removeprefix("sqlite:///")).parent if url.startswith("sqlite:///") else
+            Path(os.environ["DTC_DATA_FOLDER"]) / "data" if url and os.environ.get("DTC_DATA_FOLDER") else root / "data",
             "storage": storage_dir(root)}
 
 
@@ -55,20 +57,65 @@ def backups_dir(root: Path = ROOT) -> Path:
     return Path(os.environ["DTC_BACKUP_FOLDER"]) if os.environ.get("DTC_BACKUP_FOLDER") else root / BACKUPS
 
 
-def make_backup(root: Path = ROOT, label: str = "dtc-backup") -> Path:
+def is_full(archive: Path) -> bool:
+    """A whole, readable backup with the projects AND the CAD files."""
+    try:
+        with zipfile.ZipFile(archive) as z:
+            names = z.namelist()
+        return any(n.startswith("data/") for n in names) and any(n.startswith("storage/") for n in names)
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def to_prune(files: list[Path], keep: int) -> list[Path]:
+    """The backups to delete, so that `keep` stay: the newest ones, and always the newest full backup among them (small
+    copies made before updates must never push out the only backup of the projects and CAD files)."""
+    files = sorted(files, key=lambda f: f.stat().st_mtime, reverse=True)
+    stay = files[:max(keep, 1)]
+    if not any(is_full(f) for f in stay):
+        full = next((f for f in files[len(stay):] if is_full(f)), None)
+        if full:
+            stay = stay[:max(keep, 1) - 1] + [full] if keep > 1 else [full]
+    return [f for f in files if f not in stay]
+
+
+def prune(folder: Path, protect: Path | None = None) -> None:
+    """Only the newest backups stay (DTC_KEEP_BACKUPS, set by the Windows kit from dtc_settings.ini; not set = keep all)."""
+    keep = os.environ.get("DTC_KEEP_BACKUPS", "").strip()
+    if not keep.isdigit():
+        return
+    for f in to_prune(list(folder.glob("*.zip")), int(keep)):
+        if protect and f.resolve() == protect.resolve():
+            continue
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass                                    # in use (a download, OneDrive): next time
+
+
+def make_backup(root: Path = ROOT, label: str = "dtc-backup", protect: Path | None = None) -> Path:
     out_dir = backups_dir(root)
     out_dir.mkdir(exist_ok=True)
     target = out_dir / f"{label}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+    # written as .part and named .zip only when it is whole: an unfinished backup showed in the list as a small ZIP
+    tmp = target.with_suffix(".part")
     manifest = {"created": datetime.now().isoformat(timespec="seconds"), "parts": {}}
-    pg_file = _costing_export(out_dir)              # R6-4b: the costing tables on PostgreSQL, as a file in the backup
+    pg_file = projects_file = None
     try:
-        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        pg_file = _costing_export(out_dir)          # R6-4b: the costing tables on PostgreSQL, as a file in the backup
+        projects_file = _projects_export(out_dir)   # the projects on PostgreSQL, the same way
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for part, folder in locations(root).items():
                 n = 0
+                cache = (folder / "kept").resolve()          # the app's re-buildable cache: not needed in a backup
                 if folder.exists():
                     for f in sorted(folder.rglob("*")):
                         if pg_file and part == "master_data" and f.name == "costing_db.sqlite" and f.parent == folder:
                             continue                     # the server's tables replace the (unused) file
+                        if projects_file and part == "data" and f.name == "projects.sqlite" and f.parent == folder:
+                            continue
+                        if part == "storage" and cache in f.resolve().parents:
+                            continue
                         if f.is_file() and out_dir.resolve() not in f.resolve().parents:      # never zip the backups themselves
                             z.write(f, f"{part}/{f.relative_to(folder).as_posix()}")
                             n += 1
@@ -76,12 +123,35 @@ def make_backup(root: Path = ROOT, label: str = "dtc-backup") -> Path:
                     z.write(pg_file, "master_data/costing_db.sqlite")
                     n += 1
                     manifest["costing_db"] = "PostgreSQL: " + _costing_where() + " (exported into master_data/costing_db.sqlite)"
+                if projects_file and part == "data":
+                    z.write(projects_file, "data/projects.sqlite")
+                    n += 1
+                    manifest["projects_db"] = "PostgreSQL (copied into data/projects.sqlite)"
                 manifest["parts"][part] = {"files": n, "from": str(folder)}
             z.writestr("manifest.json", json.dumps(manifest, indent=2))
+        tmp.replace(target)
     finally:
-        if pg_file:
-            pg_file.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
+        for f in (pg_file, projects_file):
+            if f:
+                f.unlink(missing_ok=True)
+    prune(out_dir, protect)
     return target
+
+
+def _projects_export(out_dir: Path) -> Path | None:
+    from . import projects_db
+    if not projects_db.is_pg():
+        return None
+    from . import projects_copy
+    f = out_dir / f".projects-export-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.sqlite"
+    try:
+        projects_copy.to_file(projects_db.database_url(), f)
+    except projects_copy.NoTables:
+        return None                      # nothing there yet (a new server): there is nothing to save, and a restore must go on
+    except projects_copy.CopyError as exc:
+        raise BackupError(f"The projects on PostgreSQL could not be copied for the backup: {exc}") from None
+    return f
 
 
 def _costing_where() -> str:
@@ -116,7 +186,9 @@ def restore(archive: Path, root: Path = ROOT, only: tuple[str, ...] = PARTS) -> 
         raise BackupError(f"--only takes {', '.join(PARTS)} (got '{bad[0]}').")
     if not archive.exists():
         raise BackupError(f"Backup file not found: {archive}")
-    safety = make_backup(root, "dtc-before-restore")
+    safety = make_backup(root, "dtc-before-restore", protect=archive)
+    from . import projects_db
+    projects_pg = projects_db.is_pg()
     loc = locations(root)
     done = {}
     with zipfile.ZipFile(archive) as z:
@@ -126,7 +198,10 @@ def restore(archive: Path, root: Path = ROOT, only: tuple[str, ...] = PARTS) -> 
                 done[part] = 0
                 continue
             folder = loc[part].resolve()
-            if folder.exists():
+            if projects_pg and part == "data" and "data/projects.sqlite" in names:
+                _projects_back(z, safety.parent)                     # onto the server; the unused file here is left alone
+                names.remove("data/projects.sqlite")
+            elif folder.exists():
                 shutil.rmtree(folder)
             for n in names:
                 dest = (folder / n[len(part) + 1:]).resolve()
@@ -134,7 +209,7 @@ def restore(archive: Path, root: Path = ROOT, only: tuple[str, ...] = PARTS) -> 
                     raise BackupError(f"The backup contains an unsafe path: {n}")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(z.read(n))
-            done[part] = len(names)
+            done[part] = len(names) + (1 if projects_pg and part == "data" else 0)
     out = {"restored": done, "safety_backup": str(safety)}
     from . import costing_db
     if costing_db.is_pg() and done.get("master_data") and (loc["master_data"] / "costing_db.sqlite").exists():
@@ -142,6 +217,19 @@ def restore(archive: Path, root: Path = ROOT, only: tuple[str, ...] = PARTS) -> 
         rep = costing_copy.to_pg(loc["master_data"] / "costing_db.sqlite", costing_db._pg_url(), costing_db.schema())
         out["costing_db"] = {"to": costing_db.where(), "check_ok": rep["check"]["ok"]}
     return out
+
+
+def _projects_back(z: zipfile.ZipFile, work: Path) -> None:
+    import tempfile
+
+    from . import projects_copy, projects_db
+    with tempfile.TemporaryDirectory(prefix=".restore-", dir=work) as tmp:
+        f = Path(tmp) / "projects.sqlite"
+        f.write_bytes(z.read("data/projects.sqlite"))
+        try:
+            projects_copy.to_pg(f, projects_db.database_url(), replace=True)
+        except projects_copy.CopyError as exc:
+            raise BackupError(f"The projects could not be put back on PostgreSQL (nothing was changed there): {exc}") from None
 
 
 # ---------- update ----------

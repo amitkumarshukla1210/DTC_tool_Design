@@ -38,7 +38,7 @@ def _text(html: str) -> str:
 def _parts(script: str) -> dict:
     code = """
 const els = {};
-const el = (id) => els[id] || (els[id] = { id, innerHTML: "", textContent: "", className: "", disabled: false, href: "",
+const el = (id) => els[id] || (els[id] = { id, dataset: {}, innerHTML: "", textContent: "", className: "", disabled: false, href: "",
   querySelector(sel) { return sel === "tr[data-id]" && this.innerHTML.includes("data-id=") ? {} : null; } });
 const $ = (id) => el(id);
 const LIST = true, PAGE = 50; let offset = 0, part = null;
@@ -168,7 +168,7 @@ def _design(script: str) -> dict:
     td = td[:td.index("\n}\n", td.index("async function toolDesignLoad(")) + 3]
     code = """
 const els = {};
-const el = (id) => els[id] || (els[id] = { id, innerHTML: "", textContent: "", className: "" });
+const el = (id) => els[id] || (els[id] = { id, dataset: {}, innerHTML: "", textContent: "", className: "" });
 const $ = (id) => el(id);
 const document = { querySelectorAll: () => [] };
 let laid = 0;

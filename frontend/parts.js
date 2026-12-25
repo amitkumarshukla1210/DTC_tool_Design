@@ -2301,6 +2301,15 @@ window.PartTools = {
     try { kept = (await api(`/api/parts/${part.id}/tool-design/kept`)).kept; } catch { kept = null; }
     return kept ? toolDesignLoad() : cavitiesFirst();
   },
+  // the tab is opened again: a design changed meanwhile (FEA correction, mould fix, another window) is loaded, an unchanged
+  // one stays as it is (owner, 25 Dec 2026: "FEA passed, the cost is updated, but I cannot see the updated tool design")
+  async refreshDesign() {
+    const out = $("tdOut"), pid = part?.id;
+    if (!out?.querySelector("[data-td-tool]") || !out.dataset.state) return;      // nothing shown yet, or being made
+    let now;
+    try { now = (await api(`/api/parts/${pid}/tool-design/kept`)).state; } catch { return; }
+    if (part?.id === pid && $("tdOut") === out && now && out.dataset.state && now !== out.dataset.state) return toolDesignLoad();
+  },
 };
 
 async function toolDesignLoad(mode) {
@@ -2314,6 +2323,7 @@ async function toolDesignLoad(mode) {
   if (mode !== "poll") {
     status($("tdStatus"), fresh ? "Making the tool design again…" : "Getting the tool design…");
     if (mode === "again" || fresh) tdBoxes(tdWorkingHtml({}));
+    delete out.dataset.state;
   }
   let r;
   try {
@@ -2338,10 +2348,13 @@ async function toolDesignLoad(mode) {
     status($("tdStatus"), "");
     const kept = r.kept ? `<p class="note" data-td-kept>Kept tool design, made ${esc(r.kept.at)}${r.kept.older_software ? " with the earlier software version" : ""}.
       It is used until the part's data changes; press <b>Make the tool design</b> for a fresh one.</p>` : "";
-    tdBoxes(kept + r.tools.map((t) => {
+    const revNo = (n) => `Rev${String(n || 0).padStart(2, "0")}`;
+    const changed = (r.changes || []).map((h) => `<li><b>${revNo(h.rev)}</b>${h.by ? ` · ${esc(h.by)}` : ""}${h.what.length ? ` · ${h.what.map(esc).join("; ")}` : ""}</li>`).join("");
+    const revLine = `<p data-td-rev="${r.design_rev || 0}"><b>Tool design ${revNo(r.design_rev)}</b>${changed ? " · corrections in this design:" : ""}</p>${changed ? `<ul class="note" data-td-changes>${changed}</ul>` : ""}`;
+    tdBoxes(revLine + kept + r.tools.map((t) => {
       const q = r.tools.length > 1 || t.key !== "mould" ? `?die=${encodeURIComponent(t.key)}` : "";
       return `<div class="card" data-td-tool><h4>Tool ${t.stage}: ${esc(t.name)}</h4>
-        <img src="/api/parts/${part.id}/tool-design.png${q}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />
+        <img src="/api/parts/${part.id}/tool-design.png${q ? `${q}&` : "?"}t=${encodeURIComponent(r.state || "")}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />
         <p class="note">${esc(t.die_set)} · shut / mould height ${fmt(t.shut_height, 1)} mm${t.rules_are_examples ? " · <b>uses EXAMPLE design rules</b>" : ""}</p>
         ${t.notes.some((n) => n.startsWith("Designer review needed")) ? `<div class="status error" data-td-review><b>Designer review needed</b> (design self-check):<br/>${t.notes.filter((n) => n.startsWith("Designer review needed")).map((n) => `<span class="badge missing">REVIEW</span> ${esc(n.replace("Designer review needed: ", ""))}`).join("<br/>")}</div>` : ""}
         <p class="note">${t.notes.filter((n) => !n.startsWith("Designer review needed")).map(esc).join("<br/>")}</p>
@@ -2364,6 +2377,7 @@ async function toolDesignLoad(mode) {
     }).join("") + (r.tools.length > 1 ? `<p class="downloads"><a class="btn btn-primary dl-wait" href="/api/parts/${part.id}/tool-design.zip">⬇ Release pack of all ${r.tools.length} tools</a>
         <span class="note dl-status"></span></p>` : "")
       + `<div id="pdBox" class="card" data-tab="tool"></div><div id="feBox" class="card" data-tab="fea">${feaWaitHtml()}</div><div id="ddBox" class="card"></div><div id="rvBox" class="card"></div>`);
+    out.dataset.state = r.state || "";
     // once every block of the panel has loaded, the server makes the drawing set and the release pack in the
     // background, so they are ready when clicked (it never slows the panel itself)
     const partId = part.id;

@@ -159,7 +159,7 @@ def activity_excel(**filters) -> bytes:
 def backups() -> dict:
     folder = backup_tools.backups_dir()
     files = sorted(folder.glob("*.zip"), key=lambda f: f.stat().st_mtime, reverse=True) if folder.exists() else []
-    return {"folder": str(folder), "locations": {k: str(v) for k, v in backup_tools.locations().items()},
+    return {"folder": str(folder), "keep": os.environ.get("DTC_KEEP_BACKUPS", ""), "locations": {k: str(v) for k, v in backup_tools.locations().items()},
             "backups": [{"name": f.name, "size_mb": round(f.stat().st_size / 1e6, 2),
                          "created": datetime.fromtimestamp(f.stat().st_mtime).isoformat(timespec="seconds")} for f in files]}
 
@@ -246,7 +246,7 @@ def about() -> dict:
     from . import auth
     release = (ROOT / "VERSION").read_text(encoding="utf-8").strip() if (ROOT / "VERSION").exists() else ""
     return {"version": version, "release": release, "data_folder": str(data) if data else "", "logins": auth.server_mode(),
-            "database": db.database_url().split(":", 1)[0], "costing_database": _costing_where(), "update_reports": reports}
+            "database": db.where(), "costing_database": _costing_where(), "update_reports": reports}
 
 
 def _costing_where() -> str:

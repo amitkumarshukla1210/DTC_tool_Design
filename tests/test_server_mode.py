@@ -152,7 +152,7 @@ def test_cli_create_user_and_check(capsys):
     assert server_tools.main(["create-user", "cli.user", "--role", "approver", "--password", PW]) == 0
     assert "approver" in capsys.readouterr().out
     assert server_tools.main(["create-user", "cli.user", "--password", PW]) == 1
-    assert server_tools.main(["check"]) == 0 and "sqlite" in capsys.readouterr().out
+    assert server_tools.main(["check"]) == 0 and projects_db.engine().dialect.name in capsys.readouterr().out
 
 
 def test_a_session_in_use_is_extended(server):
