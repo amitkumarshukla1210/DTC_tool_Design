@@ -105,7 +105,7 @@ window.PartTabs = (function () {
     if ((k === "design" || k === "fea") && out && !out.children.length && document.getElementById("tdRun") && !out.dataset.started) {
       out.dataset.started = "1";
       if (window.PartTools?.openDesign) window.PartTools.openDesign(); else document.getElementById("tdRun").click();
-    }
+    } else if (k === "design" || k === "fea") window.PartTools?.refreshDesign?.();      // shown before: is it still the current one?
     if (k === "sim") {
       const fill = document.getElementById("fgFillOut");
       if (fill && !fill.children.length && document.getElementById("fgFill")) document.getElementById("fgFill").click();

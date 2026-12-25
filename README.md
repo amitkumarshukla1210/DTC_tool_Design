@@ -2622,6 +2622,8 @@ process while the tab shows *Working…*. Every table with *Formula / rule* and 
 column between them: the formula with this part's own numbers, ending on the value (e.g. *blank_dia 54.9 ÷ max(draw_dia 50,
 0.001) = 1.098*); an if / else rule says which branch was used and why (*draw_depth 4 > 0 is true, so …*); the design force
 says how it comes from the stages. The PDF has the column too.
+The tab says which tool design revision it shows and what was corrected (25 Dec 2026); after an FEA correction or a mould fix it loads
+the new design when you open it again, and leaves an unchanged one as it is.
 
 **Master data edits reach the kept tool designs (stage 77n).** A master data change saved or uploaded on a *Master data* page
 (mould & die database, master data, costing setup, register setup) makes the tool designs fresh the next time they are

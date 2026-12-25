@@ -4385,10 +4385,34 @@ def _internals(des: dict) -> dict:
     return tool_review.internals(des)
 
 
+def tool_design_state(part_id: int) -> str:
+    """Changes when the part's own data (an FEA correction, a mould fix, a new revision ...) changes the tool design: the page
+    compares it with the design it shows and loads the new one."""
+    return _design_fingerprint(part_id, files=False)[:16]
+
+
+def tool_design_changes(d: dict) -> list[dict]:
+    """The corrections in the tool design, newest first: [{rev, by, what: [...]}] of every tool type."""
+    from . import die_support, mould_fix, mould_support
+    ti = d.get("tool_inputs") or {}
+    out = []
+    for h in die_support.current(d.get("sheet_inputs"))["history"] + mould_support.current(ti)["history"] + mould_fix.current(ti)["history"]:
+        what = [f"{x.get('name') or x.get('key') or 'Tool'}: {x.get('why') or 'corrected'}" for x in h.get("dies") or []]
+        what += [f"{x.get('label') or x.get('kind') or 'Fix'}{' at ' + str(x['where']) if x.get('where') else ''}" for x in h.get("fixes") or []]
+        c = h.get("concept")
+        if c:
+            what.append(f"{c.get('die_name') or c.get('die')}: {c.get('title')}")
+        out.append({"rev": int(h.get("rev") or 0), "by": h.get("by") or "", "what": what})
+    return sorted(out, key=lambda h: -h["rev"])
+
+
 def tool_design_summary(part_id: int) -> dict:
     """What the part panel lists: each tool with its parts (no geometry), and when the kept design was made."""
+    state = tool_design_state(part_id)            # before the design: a change meanwhile shows as a new state
     d, rev, designs = tool_designs(part_id)
-    return {"part_id": part_id, "rev": rev["rev"], "kept": tool_design_kept(part_id), "tools": [
+    return {"part_id": part_id, "rev": rev["rev"], "kept": tool_design_kept(part_id), "state": state,
+            "design_rev": max((int(des.get("design_rev") or 0) for _, des in designs), default=0),
+            "changes": tool_design_changes(d), "tools": [
         {"stage": k, "key": des["key"], "name": des["name"], "notes": des["notes"], "review": des.get("review"), "shut_height": des["shut_height"],
          "die_set": des["die_set"], "rules_are_examples": des["rules_are_examples"], "internals": _internals(des),
          "systems": des.get("systems"), "gates": [{k: v for k, v in g.items() if k != "cell"} for g in des.get("gates") or []],
