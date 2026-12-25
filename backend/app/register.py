@@ -5091,6 +5091,11 @@ def design_gates(part_id: int) -> dict | None:
             "source": f"gate(s) of the mould design ({', '.join(sorted({g['kind'] for g in gates}))}, Mould systems)"}
 
 
+def flow_run_apart(part_id: int, gates: int, gate_point, video: bool, gate_from: str, progress=None) -> int:
+    """flow_simulation_run for a job in its own process (apart.py)."""
+    return flow_simulation_run(part_id, gates, gate_point, video, progress, gate_from)
+
+
 def flow_simulation_run(part_id: int, gates: int = 1, gate_point: list | None = None, video: bool = True, progress=None,
                         gate_from: str = "design") -> int:
     """Flow simulation of the part's current revision (flow_sim.py) with its PDF report and video, saved as a run.

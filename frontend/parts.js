@@ -128,6 +128,7 @@ async function openPart(id) {
   }
   if (LIST) history.replaceState(null, "", `?part=${id}`);
   const p = part, none = Promise.resolve(null);
+  window.PartTabs?.first(p);                                 // part page: name and picture now, the rest when it is worked out
   // everything the panel shows is asked for at the same time (before: one request after the other)
   const get = (url, fallback = null) => api(url).catch(() => fallback);
   const sheet = !p.is_assembly && /sheet_metal/.test(p.process || "")

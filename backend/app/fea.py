@@ -1083,6 +1083,11 @@ def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=No
     return jobs
 
 
+def run_last_id(part_id: int, progress=None) -> int | None:
+    """run() for a job in its own process (apart.py): only the last run's id comes back."""
+    return (run(part_id, progress)["runs"] or [{}])[-1].get("id")
+
+
 def run(part_id: int, progress=None) -> dict:
     """FEA of every load-carrying part of every tool of the part; each result stored with its picture.
     progress(pct, text) when it runs as a background job. Stage 77n: a part that cannot be checked is stored with its reason

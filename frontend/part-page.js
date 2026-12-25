@@ -259,6 +259,14 @@ window.PartTabs = (function () {
     if (b) open(b.dataset.ptab);
   });
 
+  // the part is known, its blocks are still being worked out (opening the page only; a part drawn again keeps its header)
+  function first(p) {
+    if (!$("ppTop") || $("ppTop").querySelector("h2")) return;
+    document.title = `${p.part_code} · Part · Design to Cost`;
+    $("ppTop").innerHTML = `<div class="pp-pic">${p.thumbnail_file_id ? `<img src="/api/files/${p.thumbnail_file_id}" alt="" />` : '<span class="note">no 3D</span>'}</div>
+      <div class="pp-id"><h2>${esc(p.part_code)} <span>${esc(p.name)}</span></h2><p class="note">Opening its steps and costs…</p></div>`;
+  }
+
   // header: picture, part, revision chooser, the cost tiles (each from its stored / live trace)
   function header() {
     if (!part || !$("ppTop")) return;
@@ -337,5 +345,5 @@ window.PartTabs = (function () {
     if ($("ppPanes")) Object.values(panes()).forEach((p) => { p.innerHTML = ""; });
   }
 
-  return { layout, header, open, toActive, clear, steps: setSteps };
+  return { layout, header, first, open, toActive, clear, steps: setSteps };
 })();

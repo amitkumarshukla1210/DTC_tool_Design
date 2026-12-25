@@ -2691,6 +2691,13 @@ support, span, deflection, stress against the limits) and the correction with th
   the check could not be run again, e.g. FEA programs missing). Nothing is calculated differently.
 - Tests: `tests/test_part_page_flow.py` (browser: `tests/js/part_page_flow_check.js`).
 
+## Pages answer while the steps run again (25 Dec 2026)
+
+The automatic re-run of out-of-date steps, the FEA, Fix until pass and the flow simulation do their 3D work in their own process (`apart.py`), as output packs
+and the Tool design tab already did. Before, they held Python's GIL inside the app and every page waited: a sample part opened in 14.5 s instead of 0.9 s.
+Two heavy processes at most run side by side, below the priority of the pages. The part page shows the part's name and picture at once.
+`DTC_PACK_PROCESS=0` works everything out inside the app as before. Test: `tests/test_pages_answer_while_busy.py`.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

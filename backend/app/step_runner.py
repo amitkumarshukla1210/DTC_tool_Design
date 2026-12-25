@@ -61,27 +61,27 @@ def _job(part_id: int, kind: str, work, timeout: float) -> None:
 
 
 def _run_step(part_id: int, step: str, why: str) -> None:
-    from . import design_analysis, fea, register
+    from . import apart, fea
     reason = f"auto re-run ({why})"[:280]
     if step == "design_analysis":
-        design_analysis.run(part_id)
+        apart.call("design_analysis", "run", part_id)
     elif step == "strip_layout":
-        register.sheet_layout_result(part_id)
+        apart.call("register", "sheet_layout_result", part_id)
     elif step == "gross_weight":
-        register.compute_rm(part_id, reason)
+        apart.call("register", "compute_rm", part_id, reason)
     elif step == "sim1":
-        register.simulation_result(part_id)
+        apart.call("register", "simulation_result", part_id)
     elif step == "tool_design":
-        register.tool_design_summary(part_id)
+        apart.call("register", "tool_design_summary", part_id)
     elif step == "sim2":
-        _job(part_id, "flow", lambda progress: register.flow_simulation_run(part_id, 1, None, False, progress, "design"), 1800)
+        _job(part_id, "flow", lambda progress: apart.call("register", "flow_run_apart", part_id, 1, None, False, "design", progress=progress), 1800)
     elif step == "fea":
         av = fea.available()
         if not av["available"]:
             raise RuntimeError(av["message"])
-        _job(part_id, "fea", lambda progress: (fea.run(part_id, progress)["runs"] or [{}])[-1].get("id"), 3600)
+        _job(part_id, "fea", lambda progress: apart.call("fea", "run_last_id", part_id, progress=progress), 3600)
     elif step == "tool_cost":
-        register.compute_tool(part_id, reason)
+        apart.call("register", "compute_tool", part_id, reason)
     else:
         raise RuntimeError(f"{step}: nothing to run")
 
