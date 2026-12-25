@@ -15,7 +15,7 @@
 Every run is stored (tool_fea_runs, append only) with its picture; the toolmaker review reads the latest run of the revision.
 
 Stage 77n (speed, every die checked): one part that cannot be checked no longer stops the others (it is stored with its reason);
-a solve that takes longer than SOLVE_SECONDS is solved again on a coarser mesh; through openings closer to each other than half
+a solve that takes longer than SOLVE_SECONDS is solved again on a coarser mesh (it goes on when no coarser mesh is possible); through openings closer to each other than half
 of fea_mesh_mm are taken as one opening in the check (the thin webs between them made meshes of 150,000+ elements; the plate is
 then a little weaker in the check than in the tool: on the safe side); a part that is the same as one already solved in the
 same check (same shape, outline and support: e.g. the bottom shoe of every die of a multi-stage tool) is not solved again, its
@@ -89,6 +89,9 @@ class TooSlow(SolverStopped):
 # part takes at most about three times this, and a full check of a multi-stage tool finishes instead of stopping after 10 minutes.
 MESH_SECONDS = 300
 SOLVE_SECONDS = 300
+# 25 Dec 2026: a part whose mesh cannot be made with half the elements (hundreds of holes in a thick shoe) goes on up to this long
+# instead: stopping it left the part without any result.
+SOLVE_LONGEST = 1800
 
 
 # Windows exit codes of a program that crashed, in words (stage 77l)
@@ -676,9 +679,11 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         job.with_suffix(".inp").write_text(_inp(nodes, elems, sup, pins, loads, R["fea_e_mpa"], R["fea_poisson"],
                                                   held=not strip))
         try:
-            run = subprocess.run([available()["ccx"], "-i", str(job)], cwd=tmp, capture_output=True, text=True, timeout=SOLVE_SECONDS,
-                                 env=_solver_env())
-        except subprocess.TimeoutExpired:
+            run = _solve(job, tmp, lambda: _smaller_mesh(shape, R, len(elems)))
+        except subprocess.TimeoutExpired as exc:
+            if exc.timeout > SOLVE_SECONDS:                          # no coarser mesh to try: this is the end
+                raise FeaError(f"CalculiX took more than {int(exc.timeout) // 60} minutes to solve a mesh of {len(elems):,} elements, and "
+                               "the part cannot be meshed coarser.") from None
             raise TooSlow(f"CalculiX took more than {SOLVE_SECONDS // 60} minutes to solve a mesh of {len(elems):,} elements.",
                           len(elems)) from None
         dat = job.with_suffix(".dat")
@@ -717,6 +722,40 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
             + (f" {flat:,} flat elements (no volume, on a flat face) left out: they hold no steel." if flat else "")).strip(), "is_example": R["is_example"],
             "flat_dropped": flat,
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
+
+
+def _smaller_mesh(shape, R: dict, n: int) -> bool:
+    """Can the part be meshed with half of n elements (what the next try would take)?"""
+    if n * 0.5 < MIN_RETRY_ELEMENTS:
+        return False
+    try:
+        _mesh(shape, R["fea_mesh_mm"], 0, None, n * 0.5, R["fea_mesh_per_circle"], spread=int(R.get("_spread", 1)))
+        return True
+    except FeaError:
+        return False
+
+
+def _solve(job, tmp: str, smaller) -> subprocess.CompletedProcess:
+    """CalculiX on one job. Longer than SOLVE_SECONDS: stopped (TimeoutExpired) when smaller() says a coarser mesh is possible, else it
+    goes on up to SOLVE_LONGEST. Cause (owner's perforated part, corrected Die 2 shoe, 25 Dec 2026): 360 holes through a 90 mm shoe
+    need 132,357 elements at the coarsest; the solve was stopped after 5 minutes, half of its 142,780 elements could not be meshed,
+    and the shoe stayed "not checked" - it passes when the solver may finish (0.047 mm, 93 MPa)."""
+    cmd = [available()["ccx"], "-i", str(job)]
+    with subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_solver_env()) as p:
+        try:
+            try:
+                out, err = p.communicate(timeout=SOLVE_SECONDS)
+            except subprocess.TimeoutExpired:
+                if smaller():
+                    raise
+                try:
+                    out, err = p.communicate(timeout=max(1, SOLVE_LONGEST - SOLVE_SECONDS))
+                except subprocess.TimeoutExpired:
+                    raise subprocess.TimeoutExpired(cmd, SOLVE_LONGEST) from None
+        except BaseException:
+            p.kill()
+            raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
 def _support_text(strip, back_top: bool = False) -> str:

@@ -81,3 +81,39 @@ def test_when_the_holes_cannot_be_solved_only_a_result_over_the_limit_counts(mon
     monkeypatch.setattr(fea, "check_part", check(True))
     with pytest.raises(fea.FeaError, match="68,298 elements. .*not proven"):        # never "OK" on a shape stiffer than the part
         fea._solve_one(_job(c, _net_web=5.0))
+
+
+@needs_solver
+def test_a_mesh_that_cannot_be_made_coarser_is_solved_to_the_end(monkeypatch):
+    """The corrected Die 2 shoe (90 mm thick, 25 Dec 2026): stopped after 5 minutes, half of its elements cannot be meshed, so it was
+    "not checked" although it passes. The solver now goes on when there is no coarser mesh; else it still stops and tries again."""
+    c = _field(nx=10, ny=8, H=60.0)
+    R = dict(fea.rules("sheet_metal"), fea_mesh_mm=25.0, fea_mesh_per_circle=4.0, _spread=0)
+    check = lambda: fea.check_part(c.shape, c.size, 60000.0, (150.0, 110.0), 30.0, R, "t")
+    whole = check()
+    assert whole["elements"] > 4000
+    asked, real = [], fea._smaller_mesh
+    monkeypatch.setattr(fea, "MIN_RETRY_ELEMENTS", 100)
+    monkeypatch.setattr(fea, "_smaller_mesh", lambda *a: asked.append(real(*a)) or asked[-1])
+    monkeypatch.setattr(fea, "SOLVE_SECONDS", 0.2)
+    res = check()
+    assert asked == [False]                                                              # really no coarser mesh for these holes
+    assert (res["elements"], res["max_deflection_mm"], res["mesh_note"]) == (whole["elements"], whole["max_deflection_mm"], whole["mesh_note"])
+    monkeypatch.setattr(fea, "SOLVE_LONGEST", 1.2)                                       # never without an end
+    with pytest.raises(fea.FeaError, match="cannot be meshed coarser"):
+        check()
+
+
+@needs_solver
+def test_a_mesh_that_can_be_made_coarser_is_still_stopped_and_tried_again(monkeypatch):
+    import cadquery as cq
+    shape, stops, real = cq.Workplane("XY").box(220, 180, 40, centered=False).val(), [], fea._solve
+
+    def once(job, tmp, smaller):                                                         # only the first solve is too slow
+        monkeypatch.setattr(fea, "SOLVE_SECONDS", 300 if stops else 0.05)
+        stops.append(1)
+        return real(job, tmp, smaller)
+    monkeypatch.setattr(fea, "_solve", once)
+    monkeypatch.setattr(fea, "MIN_RETRY_ELEMENTS", 100)
+    res = fea.check_part(shape, (220, 180, 40), 60000.0, (150.0, 110.0), 30.0, dict(fea.rules("sheet_metal"), fea_mesh_mm=8.0), "t")
+    assert len(stops) == 2 and "solved again on a coarser mesh" in res["mesh_note"]
