@@ -2,6 +2,7 @@
 step above it. A step made again keeps its earlier revision as Obsolete: view and download only, for ever. Going on with the
 risk keeps the revision current. The output pack holds the final revision only. No result is calculated differently."""
 import io
+import os
 import shutil
 import subprocess
 import threading
@@ -95,13 +96,13 @@ def test_the_earlier_tool_design_is_kept_with_its_3d_and_drawings_and_marked_obs
     # the Design analysis page also lists the die's rules: the parallels are new there, so its Rev01 is a real change
     rows = [[r[0] for t in client.get(f"/api/parts/{pid}/steps/design_analysis/{n}").json()["tables"] for r in t["rows"]] for n in (0, 1)]
     assert [any("Parallel (support" in x for x in r) for r in rows] == [False, True]
-    client.put(f"/api/parts/{pid}", json={"material": "Stainless steel 304"})
-    assert [r["rev"] for r in _steps(pid)["sim1"]["revisions"]] == [1, 0]          # the material did change
 
     v = client.get(f"/api/parts/{pid}/steps/tool_design/0").json()
     assert v["obsolete"] and v["name"] == "Rev.00" and v["replaced_by"]["name"] == "Rev.01" and not v["note"]
     kept = {r[2]: r[6] for t in v["tables"] if t["title"].startswith("Tool 1:") for r in t["rows"]}
-    assert set(kept) == set(des0) and kept["Bottom shoe"] == " × ".join(f"{x:g}" for x in des0["Bottom shoe"])
+    assert kept == {n: " × ".join(f"{x:g}" for x in size) for n, size in des0.items()} and any("Bottom shoe" in n for n in kept)
+    new = {c["name"]: c["size"] for c in client.get(f"/api/parts/{pid}/tool-design").json()["tools"][0]["components"]}
+    assert new != des0                                   # the current design did change; the kept one did not follow it
     die = v["pictures"][0]["url"].split("die=")[1]
     base = f"/api/parts/{pid}/steps/tool_design/0/file"
     for kind, start in (("png", b"\x89PNG"), ("step", b"ISO-10303"), ("html", b"<"), ("stl", b""), ("pdf", b"%PDF")):
@@ -117,11 +118,19 @@ def test_the_earlier_tool_design_is_kept_with_its_3d_and_drawings_and_marked_obs
     f = client.get(f"/api/parts/{pid}/steps/fea/0").json()
     assert f["obsolete"] and f["result"] == "Fail" and any("Over limit" in r for t in f["tables"] for r in t["rows"])
     assert f["pictures"] and client.get(f["pictures"][0]["url"]).status_code == 200
+    r = client.get(f"/api/parts/{pid}/steps/fea/0/report.pdf")
+    assert r.status_code == 200 and all("OBSOLETE Rev.00" in p.extract_text() for p in PdfReader(io.BytesIO(r.content)).pages)
+    assert "OBSOLETE" in r.headers["content-disposition"]
+    if out := os.environ.get("SHOTS"):
+        Path(out, "obsolete.pdf").write_bytes(client.get(f"{base}/pdf?die={die}").content)
+        Path(out, "obsolete_report.pdf").write_bytes(r.content)
     # there is nothing to change an old revision with
     for m in ("post", "put", "delete"):
         assert getattr(client, m)(f"/api/parts/{pid}/steps/tool_design/0").status_code == 405
     assert client.get(f"/api/parts/{pid}/steps/tool_design/7").status_code == 404
     assert client.get(f"/api/parts/{pid}/steps/nothing/0").status_code == 404
+    client.put(f"/api/parts/{pid}", json={"material": "Stainless steel 304"})
+    assert [r["rev"] for r in _steps(pid)["sim1"]["revisions"]] == [1, 0]          # the material did change
 
 
 def test_every_revision_of_every_step_opens_with_its_downloads(monkeypatch):

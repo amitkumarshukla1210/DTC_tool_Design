@@ -309,8 +309,8 @@ def _stamp_pdf(data: bytes, text: str) -> bytes:
     """`text` in large grey letters across every page: a drawing of a replaced design is never taken for the current one."""
     from pypdf import PdfReader, PdfWriter
     from reportlab.pdfgen import canvas
-    w = PdfWriter()
-    for page in PdfReader(io.BytesIO(data)).pages:
+    w = PdfWriter(clone_from=PdfReader(io.BytesIO(data)))
+    for page in w.pages:
         pw, ph = float(page.mediabox.width), float(page.mediabox.height)
         bio = io.BytesIO()
         c = canvas.Canvas(bio, pagesize=(pw, ph))
@@ -321,7 +321,6 @@ def _stamp_pdf(data: bytes, text: str) -> bytes:
         c.drawCentredString(0, 0, text)
         c.save()
         page.merge_page(PdfReader(io.BytesIO(bio.getvalue())).pages[0])
-        w.add_page(page)
     out = io.BytesIO()
     w.write(out)
     return out.getvalue()
