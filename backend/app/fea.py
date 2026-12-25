@@ -15,7 +15,7 @@
 Every run is stored (tool_fea_runs, append only) with its picture; the toolmaker review reads the latest run of the revision.
 
 Stage 77n (speed, every die checked): one part that cannot be checked no longer stops the others (it is stored with its reason);
-a solve that takes longer than SOLVE_SECONDS is solved again on a coarser mesh; through openings closer to each other than half
+a solve that takes longer than SOLVE_SECONDS is solved again on a coarser mesh (it goes on when no coarser mesh is possible); through openings closer to each other than half
 of fea_mesh_mm are taken as one opening in the check (the thin webs between them made meshes of 150,000+ elements; the plate is
 then a little weaker in the check than in the tool: on the safe side); a part that is the same as one already solved in the
 same check (same shape, outline and support: e.g. the bottom shoe of every die of a multi-stage tool) is not solved again, its
@@ -89,6 +89,9 @@ class TooSlow(SolverStopped):
 # part takes at most about three times this, and a full check of a multi-stage tool finishes instead of stopping after 10 minutes.
 MESH_SECONDS = 300
 SOLVE_SECONDS = 300
+# 25 Dec 2026: a part whose mesh cannot be made with half the elements (hundreds of holes in a thick shoe) goes on up to this long
+# instead: stopping it left the part without any result.
+SOLVE_LONGEST = 1800
 
 
 # Windows exit codes of a program that crashed, in words (stage 77l)
@@ -676,9 +679,11 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
         job.with_suffix(".inp").write_text(_inp(nodes, elems, sup, pins, loads, R["fea_e_mpa"], R["fea_poisson"],
                                                   held=not strip))
         try:
-            run = subprocess.run([available()["ccx"], "-i", str(job)], cwd=tmp, capture_output=True, text=True, timeout=SOLVE_SECONDS,
-                                 env=_solver_env())
-        except subprocess.TimeoutExpired:
+            run = _solve(job, tmp, lambda: _smaller_mesh(shape, R, len(elems)))
+        except subprocess.TimeoutExpired as exc:
+            if exc.timeout > SOLVE_SECONDS:                          # no coarser mesh to try: this is the end
+                raise FeaError(f"CalculiX took more than {int(exc.timeout) // 60} minutes to solve a mesh of {len(elems):,} elements, and "
+                               "the part cannot be meshed coarser.") from None
             raise TooSlow(f"CalculiX took more than {SOLVE_SECONDS // 60} minutes to solve a mesh of {len(elems):,} elements.",
                           len(elems)) from None
         dat = job.with_suffix(".dat")
@@ -717,6 +722,40 @@ def _check_part(shape, size, force_n: float, patch: tuple, strip: float | None, 
             + (f" {flat:,} flat elements (no volume, on a flat face) left out: they hold no steel." if flat else "")).strip(), "is_example": R["is_example"],
             "flat_dropped": flat,
             "png": _picture(nodes, disp, face_nodes, title or "FEA"), "_raw": (defl, vm, p, nodes, disp, face_nodes)}
+
+
+def _smaller_mesh(shape, R: dict, n: int) -> bool:
+    """Can the part be meshed with half of n elements (what the next try would take)?"""
+    if n * 0.5 < MIN_RETRY_ELEMENTS:
+        return False
+    try:
+        _mesh(shape, R["fea_mesh_mm"], 0, None, n * 0.5, R["fea_mesh_per_circle"], spread=int(R.get("_spread", 1)))
+        return True
+    except FeaError:
+        return False
+
+
+def _solve(job, tmp: str, smaller) -> subprocess.CompletedProcess:
+    """CalculiX on one job. Longer than SOLVE_SECONDS: stopped (TimeoutExpired) when smaller() says a coarser mesh is possible, else it
+    goes on up to SOLVE_LONGEST. Cause (owner's perforated part, corrected Die 2 shoe, 25 Dec 2026): 360 holes through a 90 mm shoe
+    need 132,357 elements at the coarsest; the solve was stopped after 5 minutes, half of its 142,780 elements could not be meshed,
+    and the shoe stayed "not checked" - it passes when the solver may finish (0.047 mm, 93 MPa)."""
+    cmd = [available()["ccx"], "-i", str(job)]
+    with subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_solver_env()) as p:
+        try:
+            try:
+                out, err = p.communicate(timeout=SOLVE_SECONDS)
+            except subprocess.TimeoutExpired:
+                if smaller():
+                    raise
+                try:
+                    out, err = p.communicate(timeout=max(1, SOLVE_LONGEST - SOLVE_SECONDS))
+                except subprocess.TimeoutExpired:
+                    raise subprocess.TimeoutExpired(cmd, SOLVE_LONGEST) from None
+        except BaseException:
+            p.kill()
+            raise
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
 def _support_text(strip, back_top: bool = False) -> str:
@@ -814,24 +853,52 @@ def _solve_one(job) -> dict:
     des, c, force, source, strip, patch, R, title, shape, note, key, err = job
     outline, face = _parts_of(c, force, R)
     t0 = time.time()
+    # a net of webs (perforated part): begun with the mesh the coarser tries come to (check_part: elements x 1.6, half as many round
+    # a hole, twice; the fine size kept at the holes) - 68,000 elements instead of 958,000, deflection within 2 % of a finer mesh
+    Rm = R if not R.get("_net_web") else dict(R, _spread=0, fea_mesh_mm=R["fea_mesh_mm"] * 1.6 ** 2, fea_mesh_per_circle=(
+        max(4.0, R["fea_mesh_per_circle"] / 4) if R["fea_mesh_per_circle"] else 0.0))
     try:
-        res = check_part(shape, c.size, outline, patch, strip, R, title, **({"face_n": face} if face else {}))
+        res = check_part(shape, c.size, outline, patch, strip, Rm, title, **({"face_n": face} if face else {}))
     except FeaError as exc:
-        if not str(exc).startswith(("Gmsh could not mesh", "Gmsh took more than")):
+        if R.get("_net_web"):
+            res = _net_joined(c, outline, face, patch, strip, R, title, exc)
+        elif not str(exc).startswith(("Gmsh could not mesh", "Gmsh took more than")):
             raise
-        # stage 79 (flow sample insert_moulding after Fix part 3D): where three fillets meet, the corner patch of the core
-        # insert has a zero-length edge; Gmsh never finished meshing it (rev A without fillets: 0.6 s). Same fallback.
-        # stage 78c (real PP tub cover, cavity insert): cutting the moulded part out of the block left faces Gmsh cannot
-        # mesh ("Impossible to mesh periodic surface"); the check runs on the insert built from flat layers instead
-        with _OCC_LOCK:
-            layered, lnote = _layered(shape, LAYERS)
-        if layered is None:
-            raise
-        res = check_part(layered, c.size, outline, patch, strip, R, title, **({"face_n": face} if face else {}))
-        res["mesh_note"] = (lnote + " " + (res.get("mesh_note") or "")).strip()
+        else:
+            res = _by_layers(c, shape, outline, face, patch, strip, R, title)
+            if res is None:
+                raise
     if note:
         res["mesh_note"] = (note + " " + (res.get("mesh_note") or "")).strip()
     res["seconds"] = round(time.time() - t0, 1)
+    return res
+
+
+def _net_joined(c, outline, face, patch, strip, R, title, exc) -> dict:
+    """The net of webs could not be solved as designed: solved with its openings as one. That plate can bend less than the real one,
+    so the result counts only when it is over a limit; within the limits nothing is proven and the part stays not checked."""
+    with _OCC_LOCK:
+        shape, _ = _fea_shape(c, R["_net_web"], join_nets=True)
+    res = check_part(shape, c.size, outline, patch, strip, R, title, **({"face_n": face} if face else {}))
+    if res["ok"]:
+        raise FeaError(f"{exc} With the openings taken as one the part is within the limits, but the real part bends more: not proven.")
+    res["mesh_note"] = ("As designed the part could not be solved, so its openings were taken as one: over the limit already this way, the "
+                        "real part bends more. " + (res.get("mesh_note") or "")).strip()
+    return res
+
+
+def _by_layers(c, shape, outline, face, patch, strip, R, title) -> dict | None:
+    """A part Gmsh cannot mesh, checked on its layered shape (None = no layered shape)."""
+    # stage 79 (flow sample insert_moulding after Fix part 3D): where three fillets meet, the corner patch of the core
+    # insert has a zero-length edge; Gmsh never finished meshing it (rev A without fillets: 0.6 s). Same fallback.
+    # stage 78c (real PP tub cover, cavity insert): cutting the moulded part out of the block left faces Gmsh cannot
+    # mesh ("Impossible to mesh periodic surface"); the check runs on the insert built from flat layers instead
+    with _OCC_LOCK:
+        layered, lnote = _layered(shape, LAYERS)
+    if layered is None:
+        return None
+    res = check_part(layered, c.size, outline, patch, strip, R, title, **({"face_n": face} if face else {}))
+    res["mesh_note"] = (lnote + " " + (res.get("mesh_note") or "")).strip()
     return res
 
 
@@ -884,11 +951,29 @@ def _layered(shape, n: int = LAYERS) -> tuple:
         return None, str(exc)
 
 
-def _fea_shape(c, min_web: float) -> tuple:
+def _is_net(region, opening, members: list) -> bool:
+    """The steel between the openings of a group is a net (a perforated field), not single webs: some piece of it lies between more
+    than two openings, or would hang loose in the joined opening. region: the group closed to one outline; opening: what would be cut
+    out (region made simple and grown); members: the openings as designed."""
+    from shapely.ops import unary_union
+    if any(g.interiors for g in (opening.geoms if hasattr(opening, "geoms") else [opening])):
+        return True
+    webs = region.difference(unary_union(members)).buffer(-0.05)       # pieces that only touch at a point are apart
+    pieces = list(webs.geoms) if hasattr(webs, "geoms") else [webs]
+    return any(sum(q.distance(w) < 0.2 for q in members) > 2 for w in pieces if w.area > 0.1)
+
+
+def _fea_shape(c, min_web: float, nets: list | None = None, join_nets: bool = False) -> tuple:
     """(shape, note) for the check (stage 77n): through openings of a plate closer to each other than min_web are taken as one
     opening - the thin webs between them (e.g. slug escapes of a slotted part) would need tiny elements everywhere and made
     meshes of 150,000+ elements that took CalculiX over 10 minutes. The plate is then a little weaker in the check than in the
-    tool, so the result is on the safe side. Blind pockets and round holes are kept as they are."""
+    tool, so the result is on the safe side. Blind pockets and round holes are kept as they are.
+
+    Only single webs in a row are left out. A net of webs (perforated part: 360 slug escapes 12 mm apart, 25 Dec 2026) is kept as
+    designed: joined, 322 steel pieces between the holes hung loose in the opening and CalculiX never came to an end; with them
+    taken out the shoe bent 1.92 mm instead of 2.22 mm, because the net carries load that then sat at the edge of the opening - not
+    on the safe side. nets (a list) gets the number of openings of each net; join_nets: joined all the same, loose pieces taken
+    out (_solve_one's last way, used only to show that a part is over a limit)."""
     ops = [o for o in (getattr(c, "openings", None) or []) if "deep from the top" not in str(o.get("label", ""))]
     if len(ops) < 2 or min_web <= 0:
         return c.shape, ""
@@ -909,7 +994,8 @@ def _fea_shape(c, min_web: float) -> tuple:
     H = float(c.size[2]) if c.size else 1000.0
     tools, merged = [], 0
     for g in groups:
-        members = [gr for gr in grown if gr.intersects(g)]
+        inside = [i for i, gr in enumerate(grown) if gr.intersects(g)]
+        members = [grown[i] for i in inside]
         if len(members) < 2:
             continue
         # closing (grow, join, shrink back), then the outline made simple (its many short edges along the slot ends would
@@ -917,14 +1003,17 @@ def _fea_shape(c, min_web: float) -> tuple:
         # of the tool lies exactly on a face of the plate)
         region = unary_union(members).buffer(-min_web / 2, join_style=2, mitre_limit=5)
         tol = min_web / 4
-        region = region.simplify(tol, preserve_topology=True).buffer(tol + 0.05, join_style=2, mitre_limit=2)
+        opening = region.simplify(tol, preserve_topology=True).buffer(tol + 0.05, join_style=2, mitre_limit=2)
+        if _is_net(region, opening, [polys[i] for i in inside]):
+            if nets is not None:
+                nets.append(len(members))
+            if not join_nets:
+                continue
+        region = opening
         for part in (region.geoms if region.geom_type == "MultiPolygon" else [region]):
             ext = [tuple(map(float, xy)) for xy in part.exterior.coords][:-1]
             tool = cq.Workplane("XY").workplane(offset=-1.0).polyline(ext).close().extrude(H + 2.0)
-            for hole in part.interiors:          # an island the openings go round stays in the plate
-                pts = [tuple(map(float, xy)) for xy in hole.coords][:-1]
-                tool = tool.cut(cq.Workplane("XY").workplane(offset=-2.0).polyline(pts).close().extrude(H + 4.0))
-            tools.append(tool.val())
+            tools.append(tool.val())             # steel the opening goes round is out too: held by nothing (join_nets only)
         merged += len(members)
     if not tools:
         return c.shape, ""
@@ -1074,7 +1163,11 @@ def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=No
                        "_defl_from": sl["text"]}
             shape = note = key = err = None
             try:
-                shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2)
+                nets = []
+                shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2, nets)
+                if nets:
+                    note = (note + f" {sum(nets)} openings close to each other are a net of webs: checked as designed.").strip()
+                    Rc["_net_web"] = R["fea_mesh_mm"] / 2
                 o, f_ = _parts_of(c, force, R)
                 key = _same_key(c, shape, patch, strip, R) + (round(f_ / o, 4) if o else 0.0,)   # the same split only
             except FeaError as exc:
