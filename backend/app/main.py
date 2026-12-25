@@ -24,7 +24,7 @@ from .geometry import PART_TYPES, analyze, blank_estimate, load_step, sheet_thic
 from . import bom_extract as bom_extract_mod
 from . import (capacity, costing_setup, country_rates, file_store, gross_weight, master_data, mould, mould_db, rate_engine, rates,
                register, register_setup, rm_cost, tool_cost, example_values)
-from . import family_tool, price_master, projects_db, step_revs
+from . import apart, family_tool, price_master, projects_db, step_revs
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 THEME_DIR = Path(__file__).resolve().parents[2] / "theme"
@@ -1996,8 +1996,7 @@ def parts_fea_run(part_id: int):
                                  "(e.g. a foundry pattern is rammed with sand, not loaded by a press).")
 
     def work(progress):
-        runs = fea.run(part_id, progress)["runs"]
-        return runs[-1]["id"] if runs else None
+        return apart.call("fea", "run_last_id", part_id, progress=progress)
     return sim_jobs.start(part_id, "fea", work, register.user())
 
 
@@ -2390,8 +2389,8 @@ def parts_flow_simulation(part_id: int, data: Optional[dict] = None):
         raise HTTPException(400, "Gates: 1 to 8. Gate point: x, y, z in mm.")
     register.part_detail(part_id, with_rm=False)
     gate_from = "auto" if data.get("gate_from") == "auto" else "design"      # stage 46: the gates of the mould design by default
-    return sim_jobs.start(part_id, "flow", lambda progress: register.flow_simulation_run(
-        part_id, gates, gp, bool(data.get("video", True)), progress, gate_from), register.user())
+    return sim_jobs.start(part_id, "flow", lambda progress: apart.call(
+        "register", "flow_run_apart", part_id, gates, gp, bool(data.get("video", True)), gate_from, progress=progress), register.user())
 
 
 @app.post("/api/parts/{part_id}/simulation/video-job")
@@ -2399,7 +2398,7 @@ def parts_simulation_video_job(part_id: int):
     """Make the Simulation & analysis video in the background (with progress) and save it as a run."""
     from . import sim_jobs
     register.part_detail(part_id, with_rm=False)
-    return sim_jobs.start(part_id, "analysis_video", lambda progress: register.simulation_video_run(part_id, progress), register.user())
+    return sim_jobs.start(part_id, "analysis_video", lambda progress: apart.call("register", "simulation_video_run", part_id, progress=progress), register.user())
 
 
 @app.get("/api/parts/{part_id}/sim-jobs/{job_id}")

@@ -37,6 +37,14 @@ const { chromium } = require("playwright");
   await page.waitForSelector("#feFixShow", { timeout: 60000 });
   await page.click("#feFixShow");
   await page.waitForSelector("#feFixApply", { timeout: 60000 });
+  // the box is loaded again by the page before the answer of Apply is there: must not end in a page error
+  await page.route("**/fea/fix", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const answer = await route.fetch({ timeout: 90000 });
+    await page.evaluate(() => feaLoad());
+    await page.waitForFunction(() => !document.querySelector("#feFixApply"), null, { timeout: 60000 });
+    await route.fulfill({ response: answer });
+  });
   await page.click("#feFixApply");
   await until(["Rev.00 - Obsolete", "Rev.01 - Run again"], "FEA after the correction", 90000);
   await shot("2_fea_run_again");

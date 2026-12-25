@@ -827,7 +827,7 @@ def _fea_now(part_id: int, pick: list[dict]) -> dict:
 def start_fea_check(part_id: int, ids: list[str] | None = None) -> dict:
     """Decision 8: the FEA of the core insert with the ticked squeeze pins drawn in, as a background job (sim job
     'mould_fix_fea'); the draft then shows it, and a failing squeeze pin is offered as a jet cooler instead."""
-    from . import register, sim_jobs
+    from . import apart, register, sim_jobs
     p = propose(part_id)
     chosen = {i["id"] for i in p["items"]} if ids is None else set(ids)
     pick = [i for i in p["items"] if i["id"] in chosen and i["kind"] in FEA_KINDS]
@@ -842,7 +842,7 @@ def start_fea_check(part_id: int, ids: list[str] | None = None) -> dict:
     def work(progress):
         progress(5, f"FEA of the core insert with {len(pick)} squeeze pin bore(s)")
         try:
-            r = _fea_now(part_id, pick)
+            r = apart.call("mould_fix", "_fea_now", part_id, pick)
             state["result"] = {"ok": bool(r.get("ok")), "insert": "core insert", "stress_mpa": r["max_von_mises_mpa"],
                                "limit_mpa": r["limit_stress_mpa"], "steel": r.get("steel") or "the insert steel",
                                "deflection_mm": r["max_deflection_mm"], "limit_mm": r["limit_deflection_mm"],

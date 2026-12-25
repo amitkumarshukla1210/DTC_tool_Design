@@ -155,7 +155,7 @@ def start(part_id: int, ceiling_pct: float | None = None, note: str = "") -> dic
 
 
 def _loop(part_id: int, res: dict, base: float, pct: float, max_steps: int, progress) -> int | None:
-    from . import fea, register, step_revs
+    from . import apart, step_revs
     mod = _module(part_id)
     ceiling = base * (1 + pct / 100.0)
     made = 0
@@ -165,8 +165,8 @@ def _loop(part_id: int, res: dict, base: float, pct: float, max_steps: int, prog
             st = fea_state(part_id)
             if st["state"] == "Not run":
                 progress(5 + min(90, made * 90 / max(1, max_steps)), f"FEA on tool design Rev{st['design_rev']:02d}")
-                runs = fea.run(part_id, lambda p, t: progress(5 + min(90, made * 90 / max(1, max_steps)), t))["runs"]
-                last_run = runs[-1]["id"] if runs else last_run
+                last_run = apart.call("fea", "run_last_id", part_id,
+                                      progress=lambda p, t: progress(5 + min(90, made * 90 / max(1, max_steps)), t)) or last_run
                 step_revs.record_quiet(part_id)
                 st = fea_state(part_id)
             if res["steps"]:
