@@ -103,6 +103,8 @@ def _projects_export(out_dir: Path) -> Path | None:
     f = out_dir / f".projects-export-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.sqlite"
     try:
         projects_copy.to_file(projects_db.database_url(), f)
+    except projects_copy.NoTables:
+        return None                      # nothing there yet (a new server): there is nothing to save, and a restore must go on
     except projects_copy.CopyError as exc:
         raise BackupError(f"The projects on PostgreSQL could not be copied for the backup: {exc}") from None
     return f

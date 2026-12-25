@@ -187,7 +187,7 @@ def test_admin_backup_and_restore_hold_the_projects(filled, schema, monkeypatch,
     z = backup_tools.make_backup()
     with zipfile.ZipFile(z) as a:
         assert a.namelist().count("data/projects.sqlite") == 1 and "projects_db" in json.loads(a.read("manifest.json"))
-        assert PG not in a.read("manifest.json").decode()
+        assert "://" not in json.loads(a.read("manifest.json"))["projects_db"]
         a.extract("data/projects.sqlite", tmp_path / "x")
     with closing(sqlite3.connect(tmp_path / "x" / "data" / "projects.sqlite")) as con:
         assert {r[0] for r in con.execute("SELECT code FROM projects")} == {"MV1", "LIVE"}
@@ -196,6 +196,15 @@ def test_admin_backup_and_restore_hold_the_projects(filled, schema, monkeypatch,
     backup_tools.restore(z, only=("data",))
     assert {p["code"] for p in c.get("/api/projects").json()} == {"MV1", "LIVE"}
     assert old.read_bytes().startswith(b"the unused") and not [x for x in z.parent.iterdir() if x.name.startswith(".")]
+
+
+def test_admin_restore_onto_an_empty_server(filled, schema, monkeypatch, tmp_path):
+    """Found by the full run: the safety backup before a restore stopped when PostgreSQL held no projects yet."""
+    z = backup_tools.make_backup()                                      # made on the file
+    monkeypatch.setenv("DATABASE_URL", pg_url(schema))
+    monkeypatch.setenv("DTC_DATA_FOLDER", str(tmp_path / "DTC_Data"))
+    backup_tools.restore(z, only=("data",))
+    assert [p["code"] for p in TestClient(app).get("/api/projects").json()] == ["MV1"]
 
 
 # ---------- the Windows kit ----------
