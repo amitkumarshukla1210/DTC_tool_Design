@@ -2144,7 +2144,7 @@ async function mouldFixFea() {
     }
     if (j && j.status === "failed") throw new Error(j.error || "the FEA of the squeeze pins stopped");
     mouldFixLoad(ids);
-  } catch (err) { status($("mfStatus"), err.message, "error"); if ($("mfFea")) $("mfFea").disabled = false; }
+  } catch (err) { if ($("mfStatus")) status($("mfStatus"), err.message, "error"); if ($("mfFea")) $("mfFea").disabled = false; }
 }
 async function mouldFixApprove() {
   const f = $("mfForm").elements;
@@ -2613,18 +2613,19 @@ async function feaFixShow(pid) {
     <p class="status" id="feFixStatus"></p>${stopped}`;
   $("bcShow")?.addEventListener("click", () => blankConceptsShow(pid));
   $("feFixApply").addEventListener("click", async () => {
+    const feFixApply = $("feFixApply"), feFixStatus = $("feFixStatus");     // held: the box may be drawn again before the answer
     const dies = [...document.querySelectorAll(".feFixDie:checked")].map((c) => c.value);
-    if (!dies.length) { $("feFixStatus").textContent = "Tick at least one die."; return; }
-    $("feFixApply").disabled = true;
-    $("feFixStatus").textContent = "Saving the correction and working the tool cost out again…";
+    if (!dies.length) { feFixStatus.textContent = "Tick at least one die."; return; }
+    feFixApply.disabled = true;
+    feFixStatus.textContent = "Saving the correction and working the tool cost out again…";
     try {
       const a = await api(`/api/parts/${pid}/fea/fix`, { method: "POST", body: JSON.stringify({ dies, note: $("feFixNote").value }) });
       if (part?.id !== pid) return;
-      $("feFixStatus").textContent = `Tool design ${rev(a.design_rev)} saved${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
+      feFixStatus.textContent = `Tool design ${rev(a.design_rev)} saved${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
       setTimeout(() => { feaLoad(); }, 800);
     } catch (err) {
-      $("feFixApply").disabled = false;
-      $("feFixStatus").textContent = err.message;
+      feFixApply.disabled = false;
+      feFixStatus.textContent = err.message;
     }
   });
 }
@@ -2676,20 +2677,21 @@ async function blankConceptsShow(pid, again) {
       }
       if (j && j.status === "failed") throw new Error(j.error || "the FEA of (a) stopped");
       blankConceptsShow(pid, true);
-    } catch (err) { if ($("bcStatus")) { $("bcStatus").textContent = err.message; $("bcPreview").disabled = false; } }
+    } catch (err) { if ($("bcStatus")) $("bcStatus").textContent = err.message; if ($("bcPreview")) $("bcPreview").disabled = false; }
   });
   $("bcApprove").addEventListener("click", async () => {
+    const bcApprove = $("bcApprove"), bcStatus = $("bcStatus");     // held: the box may be drawn again before the answer
     const pick = document.querySelector('input[name="bcPick"]:checked');
-    if (!pick) { $("bcStatus").textContent = "Tick one choice."; return; }
+    if (!pick) { bcStatus.textContent = "Tick one choice."; return; }
     const [die, concept] = pick.value.split("|");
-    $("bcApprove").disabled = true;
-    $("bcStatus").textContent = "Saving the choice and working the cost out again…";
+    bcApprove.disabled = true;
+    bcStatus.textContent = "Saving the choice and working the cost out again…";
     try {
       const a = await api(`/api/parts/${pid}/fea/blank-concepts`, { method: "POST", body: JSON.stringify({ die, concept, note: $("bcNote").value }) });
       if (part?.id !== pid) return;
-      $("bcStatus").textContent = `Tool design ${rev(a.design_rev)} saved (${a.record.title}, approved by ${a.record.by} ${a.record.at})${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
+      bcStatus.textContent = `Tool design ${rev(a.design_rev)} saved (${a.record.title}, approved by ${a.record.by} ${a.record.at})${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
       setTimeout(() => { feaLoad(); }, 1500);
-    } catch (err) { $("bcApprove").disabled = false; $("bcStatus").textContent = err.message; }
+    } catch (err) { bcApprove.disabled = false; bcStatus.textContent = err.message; }
   });
   void again;
 }
@@ -2740,15 +2742,16 @@ async function feaFixUntilPass(pid) {
     <label>Note (kept with your approval) <input id="feFupNote" maxlength="300" /></label>
     <p><button type="button" class="btn btn-primary small" id="feFupGo">Approve and fix until pass</button> <span class="status" id="feFupStatus"></span></p></div>`;
   $("feFupGo").addEventListener("click", async () => {
-    $("feFupGo").disabled = true;
-    $("feFupStatus").textContent = "Approved: working in the background…";
+    const feFupGo = $("feFupGo"), feFupStatus = $("feFupStatus");     // held: the box may be drawn again before the answer
+    feFupGo.disabled = true;
+    feFupStatus.textContent = "Approved: working in the background…";
     try {
       await api(`/api/parts/${pid}/fea/fix-until-pass`, { method: "POST", body: JSON.stringify({ ceiling_pct: $("feFupPct").value, note: $("feFupNote").value }) });
       out.innerHTML = "";
       feaFixUntilPassLast(pid);
     } catch (err) {
-      $("feFupGo").disabled = false;
-      $("feFupStatus").textContent = err.message;
+      feFupGo.disabled = false;
+      feFupStatus.textContent = err.message;
     }
   });
 }
