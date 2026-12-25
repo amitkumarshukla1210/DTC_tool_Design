@@ -47,7 +47,7 @@ def test_only_the_mould_b_plate_gets_bending_only(monkeypatch):
     monkeypatch.setattr(fea, "_force_n", lambda tr, des, basis: (1e6, "test"))
     monkeypatch.setattr(fea, "_split", lambda tr, des, basis, R, force, source: (None, source))
     monkeypatch.setattr(fea, "targets", lambda des, pt: [c for c in des["components"] if c.name != "Spacer block" and c.kind != "ref"])
-    monkeypatch.setattr(fea, "_fea_shape", lambda c, m: (c.shape, ""))
+    monkeypatch.setattr(fea, "_fea_shape", lambda c, m, nets=None: (c.shape, ""))
     jobs = fea.make_jobs(1, {"part_code": "T"}, {"rev": "A"}, [(1, des)], {"part_type": "die_casting"})
     flags = {j[1].name: bool(j[6].get("_bending_only")) for j in jobs}
     assert flags == {"B plate (core side)": True, "Core insert": False}
