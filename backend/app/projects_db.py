@@ -2,13 +2,15 @@
 
 This is YOUR project data (not master data), so it lives outside git:
     data/projects.sqlite        default; set DATABASE_URL for another database
-                                (e.g. postgresql+psycopg://user:pw@server/dtc later)
+                                (e.g. postgresql+psycopg://user:pw@server/dtc; copy tool: projects_copy.py)
 
-SQLAlchemy Core keeps the same code working on SQLite now and PostgreSQL later.
+SQLAlchemy Core keeps the same code working on SQLite and on PostgreSQL.
 """
 
 from __future__ import annotations
 
+import json
+import math
 import os
 import threading
 from datetime import datetime, timezone
@@ -16,8 +18,11 @@ from functools import lru_cache
 from pathlib import Path
 
 from sqlalchemy import (JSON, Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, LargeBinary, MetaData, String, Table,
-                        Text, UniqueConstraint, create_engine, event)
+                        Text, UniqueConstraint, create_engine, event, nulls_first, nulls_last)
 from sqlalchemy.engine import Engine
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.sql import Join, Select, operators, visitors
+from sqlalchemy.sql.functions import FunctionElement
 
 ROOT = Path(__file__).resolve().parents[2]
 meta = MetaData()
@@ -739,18 +744,117 @@ def database_url() -> str:
     return os.environ.get("DATABASE_URL") or f"sqlite:///{ROOT / 'data' / 'projects.sqlite'}"
 
 
-@lru_cache(maxsize=4)
-def _engine(url: str) -> Engine:
+def where() -> str:
+    """Where the projects are, for the screens (no password)."""
+    url = database_url()
+    if url.startswith("sqlite"):
+        return "SQLite file " + url.removeprefix("sqlite:///")
+    from sqlalchemy.engine import make_url
+    u = make_url(url)
+    return f"PostgreSQL {u.username or ''}@{u.host or ''}:{u.port or 5432}/{u.database or ''}"
+
+
+def is_pg() -> bool:
+    return database_url().startswith("postgres")
+
+
+# ---------- the same behaviour on PostgreSQL as on the file ----------
+# The app was written on the SQLite file; PostgreSQL differs in ways that show no error, only another result:
+#   text length   SQLite never enforced String(40); PostgreSQL refuses longer text           -> TEXT without a limit
+#   whole numbers the file takes any size, INTEGER ends at 2,147,483,647 (output_packs.priority
+#                 is a time in milliseconds: "Make this pack next" failed)                   -> BIGINT
+#   sorting       "a" / "B" / "É" by the server's language, differently on every PC          -> COLLATE "C", as SQLite
+#   times         now() (UTC) was stored in the server's own time zone: 5:30 h off in India  -> every connection is UTC
+#   row order     without ORDER BY the file gives the order the rows were made; PostgreSQL
+#                 moves a changed row to the end                                             -> ordered by the key
+#   empty values  the smallest on the file, the largest on PostgreSQL                       -> as on the file
+#   NaN in JSON   PostgreSQL refuses it                                                      -> null
+
+@compiles(String, "postgresql")
+@compiles(Text, "postgresql")
+def _pg_text(type_, compiler, **kw):
+    return 'TEXT COLLATE "C"' if kw.get("type_expression") is not None else "TEXT"
+
+
+@compiles(Integer, "postgresql")
+def _pg_integer(type_, compiler, **kw):
+    return "BIGINT"
+
+
+def no_nan(v):
+    """v with every NaN / infinity replaced by None (JSON has no such numbers)."""
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: no_nan(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [no_nan(x) for x in v]
+    return v
+
+
+def _json_text(v) -> str:
+    try:
+        return json.dumps(v, allow_nan=False)
+    except ValueError:
+        return json.dumps(no_nan(v))
+
+
+def _row_order(conn, clause, multiparams, params, execution_options):
+    """Rows in the order the file gives them: empty values are the smallest, and rows that are otherwise equal (or a list
+    without its own order) come in the order they were made (by key)."""
+    if not isinstance(clause, Select):
+        return clause, multiparams, params
+    order = [_nulls(c) for c in clause._order_by_clauses]
+    if not clause._group_by_clauses and not clause._distinct and not any(
+            isinstance(e, FunctionElement) for c in clause.selected_columns for e in visitors.iterate(c)):
+        order += [c for f in clause.get_final_froms() for t in _tables_of(f) for c in t.primary_key]
+    if order:
+        clause = clause.order_by(None).order_by(*order)
+    return clause, multiparams, params
+
+
+def _nulls(c):
+    how = getattr(c, "modifier", None)
+    if how in (operators.nulls_first_op, operators.nulls_last_op):
+        return c
+    return nulls_last(c) if how is operators.desc_op else nulls_first(c)
+
+
+def _tables_of(f) -> list:
+    if isinstance(f, Join):
+        return _tables_of(f.left) + _tables_of(f.right)
+    return [f] if isinstance(f, Table) else []
+
+
+def _pg_session(dbapi_con, _):
+    was, dbapi_con.autocommit = dbapi_con.autocommit, True
+    dbapi_con.execute("SET TIME ZONE 'UTC'")
+    dbapi_con.autocommit = was
+
+
+def make_engine(url: str) -> Engine:
+    """A new engine on the database, with every table and column this version needs."""
     if url.startswith("sqlite:///"):
         Path(url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(url, future=True)
     if url.startswith("sqlite"):
+        engine = create_engine(url, future=True)
+
         @event.listens_for(engine, "connect")
         def _fk(dbapi_con, _):
             dbapi_con.execute("PRAGMA foreign_keys = ON")
+    else:
+        # pre_ping: after a restart of the PostgreSQL service the app connects again by itself
+        engine = create_engine(url, future=True, json_serializer=_json_text, pool_pre_ping=True)
+        event.listen(engine, "connect", _pg_session)
+        event.listen(engine, "before_execute", _row_order, retval=True)
     meta.create_all(engine)
     _add_new_columns(engine)
     return engine
+
+
+@lru_cache(maxsize=4)
+def _engine(url: str) -> Engine:
+    return make_engine(url)
 
 
 def _add_new_columns(engine: Engine) -> None:
@@ -762,7 +866,8 @@ def _add_new_columns(engine: Engine) -> None:
             have = {c["name"] for c in insp.get_columns(table.name)}
             for c in table.columns:
                 if c.name not in have:
-                    conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {c.name} {c.type.compile(engine.dialect)}'))
+                    kind = engine.dialect.type_compiler_instance.process(c.type, type_expression=c)
+                    conn.execute(text(f'ALTER TABLE {table.name} ADD COLUMN {c.name} {kind}'))
 
 
 _ENGINE_LOCK = threading.Lock()

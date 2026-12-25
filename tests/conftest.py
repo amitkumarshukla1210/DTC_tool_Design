@@ -29,6 +29,16 @@ def master_data_copy(tmp_path, monkeypatch, request):
         request.addfinalizer(lambda: _drop_schema(pg, schema))
     # project data and CAD files of each test go to its own temporary folder
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'projects.sqlite'}")
+    # DTC_TEST_PROJECTS_PG=postgresql://... runs every test with the projects on PostgreSQL (its own schema)
+    ppg = os.environ.get("DTC_TEST_PROJECTS_PG", "")
+    if ppg:
+        import psycopg
+        name = "p_" + uuid.uuid4().hex[:12]
+        with psycopg.connect(ppg, autocommit=True) as c:
+            c.execute(f'CREATE SCHEMA "{name}"')
+        projects_url = ppg.replace("postgresql://", "postgresql+psycopg://") + f"?options=-csearch_path%3D{name}"
+        monkeypatch.setenv("DATABASE_URL", projects_url)
+        request.addfinalizer(lambda: _drop_projects(ppg, projects_url, name))
     monkeypatch.setenv("DTC_STORAGE_FOLDER", str(tmp_path / "storage"))
     monkeypatch.setenv("DTC_BACKUP_FOLDER", str(tmp_path / "backups"))
     monkeypatch.setenv("DTC_PASSWORD_KEY_FILE", str(tmp_path / "password_view.key"))
@@ -86,4 +96,14 @@ def _drop_schema(url: str, schema: str) -> None:
     from backend.app import costing_pg
     costing_pg.reset_pool()
     with psycopg.connect(url, autocommit=True) as c:
+        c.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+
+
+def _drop_projects(url: str, projects_url: str, schema: str) -> None:
+    import psycopg
+
+    from backend.app import projects_db
+    projects_db._engine(projects_url).dispose()
+    with psycopg.connect(url, autocommit=True) as c:
+        c.execute("SET lock_timeout = '20s'")
         c.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')

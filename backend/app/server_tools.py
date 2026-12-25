@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import getpass
 import sys
+from pathlib import Path
 
 from sqlalchemy import create_engine, func, select, text
 
@@ -21,8 +22,19 @@ from . import auth, projects_db
 
 
 def migrate(src_url: str, dst_url: str) -> dict:
+    """The checked copy of projects_copy.py (row by row), for a file -> an empty PostgreSQL database."""
     if src_url == dst_url:
         raise ValueError("The source and the target are the same database.")
+    if dst_url.startswith("sqlite"):
+        return _migrate_plain(src_url, dst_url)
+    from . import projects_copy
+    try:
+        return projects_copy.to_pg(Path(src_url.removeprefix("sqlite:///")), dst_url)["tables"]
+    except projects_copy.CopyError as exc:
+        raise ValueError(str(exc)) from None
+
+
+def _migrate_plain(src_url: str, dst_url: str) -> dict:
     src = create_engine(src_url, future=True)
     dst = projects_db._engine(dst_url)                       # creates the tables, adds missing columns
     counts = {}
@@ -35,10 +47,6 @@ def migrate(src_url: str, dst_url: str) -> dict:
             if rows:
                 d.execute(t.insert(), rows)
             counts[t.name] = len(rows)
-        if dst.dialect.name == "postgresql":                 # keep the id counters in step with the copied ids
-            for t in projects_db.meta.sorted_tables:
-                if "id" in t.c and counts[t.name]:
-                    d.execute(text(f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), (SELECT max(id) FROM {t.name}))"))
     return counts
 
 

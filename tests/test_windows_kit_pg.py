@@ -70,7 +70,7 @@ def in_zip(z, tmp_path):
 def old_backup(kit):  # noqa: F811
     """A ZIP as DTC_Backup.bat made it before the fix: only files, no mark in the manifest."""
     kit.BACKUPS.mkdir(exist_ok=True)
-    return kit._zip_parts(kit.BACKUPS / "dtc-backup-20261224-100000.zip", kit.locations(), None)
+    return kit._zip_parts(kit.BACKUPS / "dtc-backup-20261224-100000.zip", kit.locations())
 
 
 @needs_pg
