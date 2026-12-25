@@ -233,8 +233,69 @@ def locations() -> dict[str, Path]:
     return {"master_data": DATA / "master_data", "data": DATA / "data", "storage": storage_dir()}
 
 
-def zip_parts(target: Path, parts: dict[str, Path]) -> Path:
+# The rates and master data can be on PostgreSQL (address in DTC_Data\\keys\\costing_database_url). Root cause of a gap found on
+# 25 Dec 2026: the kit copied only files, so DTC_Backup.bat saved the old, unused costing_db.sqlite and not the live rates, and
+# restore / rollback put back only that file. The kit now asks the app's own copy tool (which checks every row) for the tables.
+COSTING_FILE = "costing_db.sqlite"
+COPY_TOOL = Path("scripts") / "costing_db_copy.py"
+
+
+class NoTables(KitError):
+    pass
+
+
+def pg_url() -> str:
+    """The PostgreSQL address of the rates and master data, found as the app does it (costing_db.url); empty = the file."""
+    v = os.environ.get("COSTING_DATABASE_URL")
+    if v is None:
+        try:
+            v = (DATA / "keys" / "costing_database_url").read_text(encoding="utf-8").strip().splitlines()[0]
+        except (OSError, IndexError):
+            v = ""
+    v = v.strip().replace("postgresql+psycopg://", "postgresql://")
+    return v if v.startswith(("postgresql://", "postgres://")) else ""
+
+
+def pg_copy(action: str, file: Path, app: Path | None = None) -> None:
+    """to-file: the PostgreSQL tables into a file; to-pg: a file into PostgreSQL (all or nothing). Both are checked row by row."""
+    app = next((a for a in (app, app_dir()) if a and (a / COPY_TOOL).exists()), None)
+    if not app or not venv_python().exists():
+        raise KitError("Your rates and master data are on PostgreSQL, but the installed app has no tool to copy them. "
+                       "Run DTC_Update.bat, then try again.")
+    env = {**app_env(), "COSTING_DATABASE_URL": pg_url()}       # the address holds a password: never on the command line
+    r = subprocess.run([str(venv_python()), str(COPY_TOOL), action, "--file", str(file)], cwd=app, env=env, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace")
+    if r.returncode:
+        why = ((r.stderr or "").strip() or (r.stdout or "").strip() or "no message").splitlines()[-1]
+        if "holds no tables" in why:
+            raise NoTables("There are no rates and master data on PostgreSQL yet.")
+        raise KitError(f"The rates and master data on PostgreSQL could not be copied: {why}\n"
+                       "Check that the PostgreSQL service is running, then try again.")
+
+
+def zip_parts(target: Path, parts: dict[str, Path], app: Path | None = None, empty_pg_ok: bool = False) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
+    export = None
+    if "master_data" in parts and pg_url():
+        say("  copying the rates and master data from PostgreSQL ...")
+        export = target.with_name(f".{target.stem}.sqlite")
+        try:
+            pg_copy("to-file", export, app)
+        except NoTables:
+            if not empty_pg_ok:
+                raise
+            export = None                                # an empty server (new laptop): nothing there to save before a restore
+        except KitError:
+            export.unlink(missing_ok=True)
+            raise
+    try:
+        return _zip_parts(target, parts, export)
+    finally:
+        if export:
+            export.unlink(missing_ok=True)
+
+
+def _zip_parts(target: Path, parts: dict[str, Path], export: Path | None) -> Path:
     manifest = {"created": datetime.now().isoformat(timespec="seconds"), "parts": {}}
     tmp = target.with_suffix(".part")
     with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
@@ -244,12 +305,18 @@ def zip_parts(target: Path, parts: dict[str, Path]) -> Path:
                 say(f"  backing up {part} ({folder}) ...")
                 cache = (folder / "kept").resolve()      # the app's re-buildable cache (3D, FEA, drawings): not needed in a backup
                 for f in sorted(folder.rglob("*")):
+                    if export and part == "master_data" and f == folder / COSTING_FILE:
+                        continue                         # the PostgreSQL tables take the place of the unused file
                     if f.is_file() and not f.name.startswith(".write-test") and target.parent.resolve() not in f.resolve().parents \
                             and cache not in f.resolve().parents:
                         z.write(f, f"{part}/{f.relative_to(folder).as_posix()}")
                         n += 1
                         if n % 500 == 0:
                             say(f"    {n} files ...")
+            if export and part == "master_data":
+                z.write(export, f"master_data/{COSTING_FILE}")
+                n += 1
+                manifest["costing_db"] = f"PostgreSQL (copied into master_data/{COSTING_FILE})"
             manifest["parts"][part] = {"files": n, "from": str(folder)}
         z.writestr("manifest.json", json.dumps(manifest, indent=2))
     tmp.replace(target)
@@ -260,12 +327,12 @@ def auto_backup() -> bool:
     return cfg().get("auto_backup", "no").strip().lower() in ("yes", "y", "true", "1", "on")
 
 
-def backup(label: str = "dtc-backup", parts: tuple[str, ...] = PARTS) -> Path:
+def backup(label: str = "dtc-backup", parts: tuple[str, ...] = PARTS, app: Path | None = None, empty_pg_ok: bool = False) -> Path:
     if not (DATA / "master_data").exists():
         raise KitError("There is no data to back up yet (DTC_Data is empty). Run DTC_Update.bat first.")
     say("Backing up your data (a large storage folder can take some minutes) ..." if "storage" in parts else
         f"Safety copy of {', '.join(parts)} (small, a few seconds) ...")
-    z = zip_parts(BACKUPS / f"{label}-{stamp()}.zip", {k: v for k, v in locations().items() if k in parts})
+    z = zip_parts(BACKUPS / f"{label}-{stamp()}.zip", {k: v for k, v in locations().items() if k in parts}, app, empty_pg_ok)
     say(f"Backup written: {z}  ({z.stat().st_size / 1e6:.1f} MB)")
     copy_to = cfg().get("backup_copy_to", "").strip()
     if copy_to:
@@ -289,7 +356,17 @@ def prune_backups() -> None:
         f.unlink(missing_ok=True)
 
 
-def restore(archive: Path, only: tuple[str, ...] = PARTS) -> Path | None:
+def from_postgresql(archive: Path) -> bool:
+    """The backup's rates were copied from PostgreSQL (else from the file: before the move, or by DTC_Backup.bat before the fix)."""
+    try:
+        with zipfile.ZipFile(archive) as z:
+            return str(json.loads(z.read("manifest.json")).get("costing_db", "")).startswith("PostgreSQL")
+    except (KeyError, ValueError, AttributeError):
+        return False
+
+
+def restore(archive: Path, only: tuple[str, ...] = PARTS, app: Path | None = None, old_rates: bool = False) -> Path | None:
+    """old_rates: also put a backup's rates onto PostgreSQL when they were not copied from there (they can be out of date)."""
     if not zipfile.is_zipfile(archive):
         raise KitError(f"Not a backup ZIP: {archive}")
     with zipfile.ZipFile(archive) as z:
@@ -298,8 +375,19 @@ def restore(archive: Path, only: tuple[str, ...] = PARTS) -> Path | None:
             raise KitError(f"{archive.name} holds no master_data/, data/ or storage/ folder: it is not a Design to Cost backup.")
         # safety copy of what is about to be replaced (only those parts: a master-data restore does not copy all CAD files)
         hit = tuple(p for p in only if any(n.startswith(p + "/") for n in names))
-        safety = backup("dtc-before-restore", hit) if (DATA / "master_data").exists() and hit else None
+        safety = backup("dtc-before-restore", hit, app, empty_pg_ok=True) if (DATA / "master_data").exists() and hit else None
         loc = locations()
+        if pg_url() and "master_data" in only and f"master_data/{COSTING_FILE}" in names:
+            if old_rates or from_postgresql(archive):          # first: when the server refuses, no file has been touched yet
+                say("  putting the rates and master data back on PostgreSQL ...")
+                BACKUPS.mkdir(exist_ok=True)
+                with tempfile.TemporaryDirectory(prefix=".restore-", dir=BACKUPS) as tmp:
+                    f = Path(tmp) / COSTING_FILE
+                    f.write_bytes(z.read(f"master_data/{COSTING_FILE}"))
+                    pg_copy("to-pg", f, app)
+            else:
+                say("  NOTE: this backup does not hold the rates of PostgreSQL (only an older rates file): your rates and master data on "
+                    "PostgreSQL stay as they are.")
         for part in only:
             files = [n for n in names if n.startswith(part + "/")]
             if not files:
@@ -555,9 +643,8 @@ def cmd_update(args) -> None:
         old_app = Path(v["migrated_from"])                         # data moved out earlier, the update did not finish then
     # an update is a software update: a full backup only with auto_backup = yes (make your own: Admin -> Backups or
     # DTC_Backup.bat). The update adds the new version's rows to your master data, so that (small) is always copied first.
+    # (after the libraries are installed: copying from PostgreSQL needs them, also when the venv folder was deleted)
     before = None
-    if (DATA / "master_data").exists():
-        before = backup("dtc-before-update") if auto_backup() else backup("dtc-before-update-master-data", ("master_data",))
     src, info = choose_zip(zip_arg)
 
     staging = Path(tempfile.mkdtemp(prefix=f"{STAGING.name}_", dir=BASE))
@@ -571,6 +658,9 @@ def cmd_update(args) -> None:
         ensure_venv()
         pip_install(new_app)
         smoke_test(new_app)
+        if (DATA / "master_data").exists():
+            before = backup("dtc-before-update", app=new_app) if auto_backup() else \
+                backup("dtc-before-update-master-data", ("master_data",), app=new_app)
     except KitError:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -709,7 +799,11 @@ def cmd_restore(args) -> None:
     if not yes(f"Put {archive.name} back ({', '.join(only)})? What is there now is backed up first.", False):
         say("Cancelled.")
         return
-    safety = restore(archive, only)
+    old_rates = False
+    if "master_data" in only and pg_url() and zipfile.is_zipfile(archive) and not from_postgresql(archive):
+        say("This backup does not hold the rates of PostgreSQL, only an older rates file (they can be out of date).")
+        old_rates = yes("Replace your live rates and master data on PostgreSQL with those older ones?", False)
+    safety = restore(archive, only, old_rates=old_rates)
     say(f"RESTORED. What was there before is in {safety}" if safety else "RESTORED.")
 
 
@@ -735,12 +829,20 @@ def cmd_rollback(_args) -> None:
     if not yes("Go back?", False):
         say("Cancelled.")
         return
-    app = app_dir()
+    app, newer = app_dir(), None
+    if pg_url() and "master_data" in in_zip:                    # PostgreSQL must answer before anything is moved
+        BACKUPS.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".check-", dir=BACKUPS) as tmp:
+            try:
+                pg_copy("to-file", Path(tmp) / COSTING_FILE)
+            except NoTables:
+                pass
     if app.exists():
-        move(app, OLD / f"{app.name}-rolled-back-{stamp()}")
+        newer = OLD / f"{app.name}-rolled-back-{stamp()}"
+        move(app, newer)
     move(prev, app)
     if data_zip.exists():
-        restore(data_zip)
+        restore(data_zip, app=newer)                            # the newer version's copy tool: an old version may have none
     write_version({**v, "installed": datetime.now().isoformat(timespec="seconds"), "previous_app": "", "rolled_back_from": v.get("commit", v.get("zip", ""))})
     say("ROLLED BACK. Start the app with DTC_Start.bat.")
 
@@ -752,6 +854,7 @@ def cmd_status(_args) -> None:
     say(f"App:            {app_dir()} {'(installed)' if is_app(app_dir()) else '(NOT installed)'}")
     say(f"Version:        {v.get('release') or '-'} ({v.get('commit') or v.get('zip', '-')})  installed {v.get('installed', '-')}")
     say(f"Your data:      {DATA}")
+    say(f"Rates:          {'on PostgreSQL (DTC_Backup.bat copies them into the backup)' if pg_url() else 'file in DTC_Data'}")
     say(f"CAD files:      {storage_dir()}")
     say(f"Backups:        {BACKUPS}  ({len(last)}; last {last[0].name if last else 'none'})")
     say(f"Backup copy to: {cfg().get('backup_copy_to') or '(not set)'}")

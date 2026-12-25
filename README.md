@@ -982,6 +982,8 @@ your rate versions are never changed (only rate rows you do not have are added).
 version shipped: `backend/app/shipped_rows.json` holds a fingerprint of every row ever shipped (developers: after changing `master_data/`, run
 `python -m backend.app.upgrade_tools fingerprints`; a test fails until you do).
 
+**Rates on PostgreSQL.** When `DTC_Data\keys\costing_database_url` holds a PostgreSQL address, `DTC_Backup.bat`, the copy before an update, `DTC_Restore.bat` and `DTC_Rollback.bat` copy the rates and master data from / to PostgreSQL (checked row by row; PostgreSQL must be running). The address with its password is never in a backup. Backups made by `DTC_Backup.bat` before 25 Dec 2026 hold only the old rates file: restore says so, and replaces the rates on PostgreSQL with them only when you answer yes.
+
 **Backup plan.** Automatic: before every update, before every restore and once a day at start. By hand: `DTC_Backup.bat`. The 30 newest are kept
 (`keep_backups`). Set `backup_copy_to` in `dtc_settings.ini` to a OneDrive / Google Drive / network folder so every backup also leaves the laptop.
 To move to a new laptop: copy the base folder, or set up the kit there and restore the newest backup with `DTC_Restore.bat`.
