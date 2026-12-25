@@ -2609,7 +2609,8 @@ so Dies 2-4 stayed *not checked on this revision*; and the slug escapes of a slo
 meshes of 150,000-380,000 elements that CalculiX could not solve in 10 minutes. Now every part is checked: a part that cannot
 be is shown with its reason (*NOT CHECKED*) and the others still get their result. Through openings closer to each other than
 half of `fea_mesh_mm` are taken as one opening in the check (the thin webs left out: the plate is a little weaker in the check
-than in the tool, on the safe side; the note says so). A mesh or solve that takes longer than 5 minutes is made coarser and
+than in the tool, on the safe side; the note says so). Only single webs in a row: the net of webs of a perforated part is
+checked as designed (25 Dec 2026: joined, the steel between 360 holes hung loose and the solver never ended). A mesh or solve that takes longer than 5 minutes is made coarser and
 solved again by itself (at most twice). A part that is the same as one already solved in the check (same shape, outline and
 support) is not solved again: its result is scaled to its own force (a linear check). The time per part is shown. On the
 slotted test part all five parts took 2 min 12 s (before: stopped after 12 min with two checked). A strength check result,
