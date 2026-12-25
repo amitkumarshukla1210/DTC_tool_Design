@@ -57,23 +57,64 @@ def backups_dir(root: Path = ROOT) -> Path:
     return Path(os.environ["DTC_BACKUP_FOLDER"]) if os.environ.get("DTC_BACKUP_FOLDER") else root / BACKUPS
 
 
-def make_backup(root: Path = ROOT, label: str = "dtc-backup") -> Path:
+def is_full(archive: Path) -> bool:
+    """A whole, readable backup with the projects AND the CAD files."""
+    try:
+        with zipfile.ZipFile(archive) as z:
+            names = z.namelist()
+        return any(n.startswith("data/") for n in names) and any(n.startswith("storage/") for n in names)
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def to_prune(files: list[Path], keep: int) -> list[Path]:
+    """The backups to delete, so that `keep` stay: the newest ones, and always the newest full backup among them (small
+    copies made before updates must never push out the only backup of the projects and CAD files)."""
+    files = sorted(files, key=lambda f: f.stat().st_mtime, reverse=True)
+    stay = files[:max(keep, 1)]
+    if not any(is_full(f) for f in stay):
+        full = next((f for f in files[len(stay):] if is_full(f)), None)
+        if full:
+            stay = stay[:max(keep, 1) - 1] + [full] if keep > 1 else [full]
+    return [f for f in files if f not in stay]
+
+
+def prune(folder: Path, protect: Path | None = None) -> None:
+    """Only the newest backups stay (DTC_KEEP_BACKUPS, set by the Windows kit from dtc_settings.ini; not set = keep all)."""
+    keep = os.environ.get("DTC_KEEP_BACKUPS", "").strip()
+    if not keep.isdigit():
+        return
+    for f in to_prune(list(folder.glob("*.zip")), int(keep)):
+        if protect and f.resolve() == protect.resolve():
+            continue
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass                                    # in use (a download, OneDrive): next time
+
+
+def make_backup(root: Path = ROOT, label: str = "dtc-backup", protect: Path | None = None) -> Path:
     out_dir = backups_dir(root)
     out_dir.mkdir(exist_ok=True)
     target = out_dir / f"{label}-{datetime.now().strftime('%Y%m%d-%H%M%S')}.zip"
+    # written as .part and named .zip only when it is whole: an unfinished backup showed in the list as a small ZIP
+    tmp = target.with_suffix(".part")
     manifest = {"created": datetime.now().isoformat(timespec="seconds"), "parts": {}}
     pg_file = projects_file = None
     try:
         pg_file = _costing_export(out_dir)          # R6-4b: the costing tables on PostgreSQL, as a file in the backup
         projects_file = _projects_export(out_dir)   # the projects on PostgreSQL, the same way
-        with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as z:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
             for part, folder in locations(root).items():
                 n = 0
+                cache = (folder / "kept").resolve()          # the app's re-buildable cache: not needed in a backup
                 if folder.exists():
                     for f in sorted(folder.rglob("*")):
                         if pg_file and part == "master_data" and f.name == "costing_db.sqlite" and f.parent == folder:
                             continue                     # the server's tables replace the (unused) file
                         if projects_file and part == "data" and f.name == "projects.sqlite" and f.parent == folder:
+                            continue
+                        if part == "storage" and cache in f.resolve().parents:
                             continue
                         if f.is_file() and out_dir.resolve() not in f.resolve().parents:      # never zip the backups themselves
                             z.write(f, f"{part}/{f.relative_to(folder).as_posix()}")
@@ -88,10 +129,13 @@ def make_backup(root: Path = ROOT, label: str = "dtc-backup") -> Path:
                     manifest["projects_db"] = "PostgreSQL (copied into data/projects.sqlite)"
                 manifest["parts"][part] = {"files": n, "from": str(folder)}
             z.writestr("manifest.json", json.dumps(manifest, indent=2))
+        tmp.replace(target)
     finally:
+        tmp.unlink(missing_ok=True)
         for f in (pg_file, projects_file):
             if f:
                 f.unlink(missing_ok=True)
+    prune(out_dir, protect)
     return target
 
 
@@ -142,7 +186,7 @@ def restore(archive: Path, root: Path = ROOT, only: tuple[str, ...] = PARTS) -> 
         raise BackupError(f"--only takes {', '.join(PARTS)} (got '{bad[0]}').")
     if not archive.exists():
         raise BackupError(f"Backup file not found: {archive}")
-    safety = make_backup(root, "dtc-before-restore")
+    safety = make_backup(root, "dtc-before-restore", protect=archive)
     from . import projects_db
     projects_pg = projects_db.is_pg()
     loc = locations(root)

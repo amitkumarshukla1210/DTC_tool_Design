@@ -243,6 +243,7 @@ def test_kit_move_backup_restore_update_rollback_and_back(laptop, schema, tmp_pa
     k = laptop
     file = k.DATA / "data" / "projects.sqlite"
     raw = file.read_bytes()
+    k.SETTINGS.write_text("[dtc]\nkeep_backups = 20\n")                      # this test goes back to its oldest backup
     old_zip = k.backup()                                                    # a backup of before the move
     assert k.main(["move-projects"]) == 0
     out = capsys.readouterr().out

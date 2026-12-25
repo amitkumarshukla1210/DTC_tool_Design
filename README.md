@@ -992,7 +992,7 @@ before the move replaces the live projects only when you answer yes. The app beh
 values, long text, large numbers: rules in `backend/app/projects_db.py`). Tests: `DTC_TEST_PG_URL` (tests/test_projects_pg.py) and `DTC_TEST_PROJECTS_PG`
 (the whole suite with the projects on PostgreSQL).
 
-**Backup plan.** Automatic: before every update, before every restore and once a day at start. By hand: `DTC_Backup.bat`. The 30 newest are kept
+**Backup plan.** Automatic: before every update, before every restore and once a day at start. By hand: `DTC_Backup.bat`. The 3 newest are kept (always with the newest full one)
 (`keep_backups`). Set `backup_copy_to` in `dtc_settings.ini` to a OneDrive / Google Drive / network folder so every backup also leaves the laptop.
 To move to a new laptop: copy the base folder, or set up the kit there and restore the newest backup with `DTC_Restore.bat`.
 

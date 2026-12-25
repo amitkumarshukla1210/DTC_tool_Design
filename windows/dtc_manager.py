@@ -75,8 +75,8 @@ branch = main
 github_token =
 ; a second copy of every backup, e.g. C:\\Users\\<you>\\OneDrive\\DTC_Backups (empty = only DTC_Backups)
 backup_copy_to =
-; backups kept in DTC_Backups (older ones are deleted; the first migration backup is always kept)
-keep_backups = 30
+; backups kept in DTC_Backups: older ones are deleted after each new backup (the newest full one is always among those kept)
+keep_backups = 3
 ; automatic backups: no = only when YOU make one (Admin -> Backups, or DTC_Backup.bat); yes = DTC_Start.bat makes one
 ; when the last is older than auto_backup_days, and DTC_Update.bat makes a full one before it updates
 auto_backup = no
@@ -144,6 +144,8 @@ def cfg() -> configparser.SectionProxy:
     c.read(SETTINGS, encoding="utf-8")
     if c["dtc"].get("github_repo", "").strip().lower() == OLD_REPO.lower():     # the repository was renamed (Dec 2026)
         c["dtc"]["github_repo"] = NEW_REPO
+    if c["dtc"].get("keep_backups", "").strip() == "30":        # the default until Dec 2026: the owner wants only the last 3
+        c["dtc"]["keep_backups"] = "3"
     return c["dtc"]
 
 
@@ -170,6 +172,7 @@ def app_env() -> dict:
         "DTC_BACKUP_FOLDER": str(BACKUPS),
         "DTC_DATA_FOLDER": str(DATA),               # Admin page: version.json and the update reports in logs\
         "DTC_PASSWORD_KEY_FILE": str(DATA / "keys" / "password_view.key"),   # admin sees passwords; kept over updates, not in backups
+        "DTC_KEEP_BACKUPS": str(keep_backups()),
         "DTC_KIT_MANAGER": str(BASE / "dtc_manager.py"),
         "DTC_PORT": str(port()),
         "DTC_AUTO_RATES": "1",                    # stage 52: new month -> new approved country rates at app start
@@ -400,7 +403,8 @@ def auto_backup() -> bool:
     return cfg().get("auto_backup", "no").strip().lower() in ("yes", "y", "true", "1", "on")
 
 
-def backup(label: str = "dtc-backup", parts: tuple[str, ...] = PARTS, app: Path | None = None, empty_pg_ok: bool = False) -> Path:
+def backup(label: str = "dtc-backup", parts: tuple[str, ...] = PARTS, app: Path | None = None, empty_pg_ok: bool = False,
+           protect: Path | None = None) -> Path:
     if not (DATA / "master_data").exists():
         raise KitError("There is no data to back up yet (DTC_Data is empty). Run DTC_Update.bat first.")
     say("Backing up your data (a large storage folder can take some minutes) ..." if "storage" in parts else
@@ -415,7 +419,7 @@ def backup(label: str = "dtc-backup", parts: tuple[str, ...] = PARTS, app: Path 
             say(f"Copy written:   {Path(copy_to) / z.name}")
         except OSError as exc:
             say(f"WARNING: the copy to {copy_to} failed ({exc}). The backup in DTC_Backups is fine.")
-    prune_backups()
+    prune_backups(protect)
     return z
 
 
@@ -423,10 +427,40 @@ def backup_list() -> list[Path]:
     return sorted(BACKUPS.glob("*.zip"), key=lambda f: f.stat().st_mtime, reverse=True) if BACKUPS.exists() else []
 
 
-def prune_backups() -> None:
-    keep = int(cfg().get("keep_backups") or 30)
-    for f in [f for f in backup_list() if not f.name.startswith("dtc-before-migration")][keep:]:
-        f.unlink(missing_ok=True)
+def keep_backups() -> int:
+    return max(int(cfg().get("keep_backups") or 3), 1)
+
+
+def is_full(archive: Path) -> bool:
+    """A whole, readable backup with the projects AND the CAD files."""
+    try:
+        with zipfile.ZipFile(archive) as z:
+            names = z.namelist()
+        return any(n.startswith("data/") for n in names) and any(n.startswith("storage/") for n in names)
+    except (OSError, zipfile.BadZipFile):
+        return False
+
+
+def to_prune(files: list[Path], keep: int) -> list[Path]:
+    """The backups to delete, so that `keep` stay: the newest ones, and always the newest full backup among them (small
+    copies made before updates must never push out the only backup of the projects and CAD files)."""
+    files = sorted(files, key=lambda f: f.stat().st_mtime, reverse=True)
+    stay = files[:max(keep, 1)]
+    if not any(is_full(f) for f in stay):
+        full = next((f for f in files[len(stay):] if is_full(f)), None)
+        if full:
+            stay = stay[:max(keep, 1) - 1] + [full] if keep > 1 else [full]
+    return [f for f in files if f not in stay]
+
+
+def prune_backups(protect: Path | None = None) -> None:
+    for f in to_prune(backup_list(), keep_backups()):
+        if protect and f.resolve() == protect.resolve():
+            continue                                             # the backup being restored right now
+        try:
+            f.unlink(missing_ok=True)
+        except OSError:
+            pass                                                 # in use (OneDrive, a download): next time
 
 
 def from_postgresql(archive: Path, part: str = "master_data") -> bool:
@@ -456,7 +490,7 @@ def restore(archive: Path, only: tuple[str, ...] = PARTS, app: Path | None = Non
             raise KitError(f"{archive.name} holds no master_data/, data/ or storage/ folder: it is not a Design to Cost backup.")
         # safety copy of what is about to be replaced (only those parts: a master-data restore does not copy all CAD files)
         hit = tuple(p for p in only if any(n.startswith(p + "/") for n in names))
-        safety = backup("dtc-before-restore", hit, app, empty_pg_ok=True) if (DATA / "master_data").exists() and hit else None
+        safety = backup("dtc-before-restore", hit, app, empty_pg_ok=True, protect=archive) if (DATA / "master_data").exists() and hit else None
         loc = locations()
         older = older_parts(archive, only)
         back = [p for p, on in (("master_data", bool(pg_url())), ("data", projects_switch().exists()))
@@ -1047,7 +1081,7 @@ def _holds_data(app: Path) -> bool:
 
 
 def leftovers() -> tuple[list[tuple[Path, str]], list[str]]:
-    """What the cleanup may delete: (path, why) and notes on what it keeps. DTC_Data, DTC_Backups, venv, the app, the kit
+    """What the cleanup may delete: (path, why) and notes on what it keeps. DTC_Data, the newest backups, venv, the app, the kit
     files and an app copy holding data are never in the list."""
     out, keep = [], []
     current = app_dir().resolve()
@@ -1068,6 +1102,7 @@ def leftovers() -> tuple[list[tuple[Path, str]], list[str]]:
                 out.append((d, "extra copy of the app, not used - your data is in DTC_Data"))
     zips = sorted(DOWNLOADS.glob("*.zip"), key=lambda f: f.stat().st_mtime, reverse=True) if DOWNLOADS.exists() else []
     out += [(z, "old version ZIP (the newest one is kept)") for z in zips[1:]]
+    out += [(z, f"old backup (the {keep_backups()} newest are kept, with the newest full one)") for z in to_prune(backup_list(), keep_backups())]
     prev = (read_version().get("previous_app") or "").strip()
     for d in sorted(OLD.iterdir()) if OLD.exists() else []:
         if prev and d.resolve() == Path(prev).resolve():
@@ -1091,7 +1126,7 @@ def cmd_cleanup(args) -> None:
     for p, why in items:
         say(f"  delete  {p.relative_to(BASE)}   {sizes[p] / 1e6:,.0f} MB   ({why})")
     total = sum(sizes.values())
-    say(f"Together {total / 1e9:.2f} GB. DTC_Data (your data), DTC_Backups, venv, the app and the kit files are not touched.")
+    say(f"Together {total / 1e9:.2f} GB. DTC_Data (your data), the newest backups, venv, the app and the kit files are not touched.")
     if "--yes" not in args and not yes("Delete these?", False):
         say("Cancelled.")
         return
