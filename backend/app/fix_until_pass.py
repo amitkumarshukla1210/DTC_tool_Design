@@ -89,7 +89,7 @@ def fea_state(part_id: int) -> dict:
         return {"state": "Not run", "over": [], "design_rev": s["design_rev"]}
     over = [{"tool": tn, "part": p["name"], "deflection_mm": p["run"].get("max_deflection_mm"),
              "stress_mpa": p["run"].get("max_von_mises_mpa"), "failed": bool(p["run"].get("failed"))}
-            for tn, p in cur if p["run"].get("failed") or not p["run"].get("ok")]
+            for tn, p in cur if (p["run"].get("failed") or not p["run"].get("ok")) and (p.get("decision") or {}).get("decision") != "risk"]
     return {"state": "Fail" if over else "Pass", "over": over, "design_rev": s["design_rev"]}
 
 
@@ -134,7 +134,8 @@ def start(part_id: int, ceiling_pct: float | None = None, note: str = "") -> dic
         raise FixError("The cost ceiling cannot be negative.")
     st = fea_state(part_id)
     if st["state"] == "Pass":
-        raise FixError("The FEA passes on the current tool design: nothing to fix.")
+        raise FixError("Nothing to fix: every line of the FEA passes on the current tool design or goes with risk "
+                       "(choose Do correction for a line on the FEA page to have it corrected).")
     if st["state"] == "N/A":
         raise FixError("No load-carrying tool part to check.")
     base = _capex(part_id)
@@ -155,7 +156,7 @@ def start(part_id: int, ceiling_pct: float | None = None, note: str = "") -> dic
 
 
 def _loop(part_id: int, res: dict, base: float, pct: float, max_steps: int, progress) -> int | None:
-    from . import apart, step_revs
+    from . import apart, sim_jobs, step_revs
     mod = _module(part_id)
     ceiling = base * (1 + pct / 100.0)
     made = 0
@@ -200,6 +201,9 @@ def _loop(part_id: int, res: dict, base: float, pct: float, max_steps: int, prog
                             f"Tool cost {cost:,.0f} is {(cost / base - 1) * 100:+.1f}% against the approval ({base:,.0f}), above the "
                             f"ceiling of {pct:g}%: tool design Rev{out['design_rev']:02d} is kept, its FEA is not run. Approve again "
                             "with a higher ceiling, or Go with risk.", last_run)
+    except sim_jobs.Stopped:
+        _end(part_id, res, "Stopped", f"Stopped by you after {made} correction(s); the finished checks are kept.", last_run)
+        raise
     except Exception as exc:
         _end(part_id, res, "Failed", str(exc) or exc.__class__.__name__, last_run)
         raise

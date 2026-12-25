@@ -484,7 +484,21 @@ cycle 98 s, part cost ₹26.78 instead of ₹37.83. The *Core out thick sections
 cored to the nominal wall (`cooling_cored_s`, `cycle_cored_s`), and the part cost shows the **design saving** worked out with the
 same part cost formulas (housing: cycle 17 s, ₹17.82, **₹8.95 less per part**). All rows EXAMPLE.
 
-## Design loop (roadmap stage 7)
+## FEA line by line, Stop, Release (25 Dec 2026)
+
+- **Decision per failed line** (`fea_decisions.py`, table `fea_decisions`, append only): *Do correction* or *Go with risk* (reason, one for many lines).
+  *Do correction* is offered where the software has a correction (bottom shoe, B plate, over-stressed insert); a die plate has none.
+  Tool BOM, cost and output stay blocked until each failed line has passed or goes with risk.
+- **Only changed lines are calculated again**: a line keeps its result while shape, size, steel, support and outline (`fea.line_of`) are the same.
+  Before, any new tool design revision made every line out of date. *Run all lines again* is still there.
+- **Stop / Start again**: Stop ends the mesher and solver; finished lines are stored as they come and kept; a stopped check is not restarted by itself.
+- **Time**: a mesh that ran into the 5-minute limit on this PC is not tried again at that size (30 days). A part that cannot be meshed coarser
+  goes on up to 30 minutes instead of ending without a result.
+- **Release tool design** (`POST /api/parts/{id}/tool-design/release`) replaces the Design loop table; *Open again* needs a reason. The old status history is kept.
+  Dashboard and leader view: *Open corrections* = parts with a check failed at its latest revision and no accepted risk.
+- Press tools show *Simulation 2 · Not needed*; Tool BOM comes before Tool / mould cost. Tests: `tests/test_fea_decisions.py`.
+
+## Design loop (roadmap stage 7; its table was replaced by the Release button on 25 Dec 2026)
 
 Each part's panel has a **Design loop** card: the status flow, *Move to* (the allowed next statuses, plus **↩ Back to** any
 earlier status, e.g. a forgotten Concept tool step; a step back always needs a comment and shows as ↩ in the timeline) with a comment,
@@ -2674,6 +2688,9 @@ support, span, deflection, stress against the limits) and the correction with th
 - The limits (`fea_max_deflection_mm`, `fea_allow_stress_mpa`) are never changed by the correction. All new rules are Mould & die
   database → Design rules (sheet_metal, EXAMPLE). Code `die_support.py`; test `tests/test_bottom_shoe_fix.py` (a thin-shoe die fails,
   is corrected from the page API and passes: 0.219 mm / 783 MPa at 15 mm → 0.048 mm / 230 MPa at 35 mm on two parallels).
+- **The supports follow the die set:** when the die set size or its openings change after a correction (a new tool cost chose another
+  set), the stored parallels are placed again on the shoe that is really used, with a note to run the strength check again. The
+  support pillars of a mould do the same when the mould base, its span or the pins change.
 
 ## Part page as the process flow, with the revisions of every step (25 Dec 2026)
 
@@ -2708,6 +2725,30 @@ Two heavy processes at most run side by side, below the priority of the pages. T
 - A **Tool BOM** made from an out-of-date tool cost is out of date too.
 - **One number on the page**: the tool design is named by its step (*Rev.02*); the number in the drawings' title block follows only where it differs
   (*Rev.02 (drawing Rev01)*). Revisions recorded before are kept. Tests: `tests/test_revision_counts.py`, `tests/test_part_page_flow.py`.
+
+## FEA decided line by line, release button (25 Dec 2026)
+
+- **Stop / Start again** of the strength check: finished lines are kept, *Start again* checks the open ones only.
+- **A decision on every failed line**: *Correct the tool design* or *Go with risk* (reason needed). Tool BOM, tool cost and output open when every line is decided.
+- **Simulation 2** says *Not needed* for press tools. Tool BOM comes before Tool / mould cost. The Design loop table is replaced by the buttons
+  *Release tool design* and *Open again* (with a reason). Tests: `tests/test_fea_decisions.py`.
+
+## Die type, stage drawings, clamp slots and the tooling-head audit (25 Dec 2026)
+
+- **Die type** (Strip layout, large and bold): *Stage type* or *Progressive*; one is suggested, both can be chosen (`parts.sheet_inputs.mode`). Tool design,
+  stage drawings, strip, material, tool and part cost follow it: the change works the costs out again (before, the dies and costs of the other type stayed).
+- **Stage drawings tab** (`stage_parts.py`, `stage_drawings.py`, `frontend/stage-drawings.js`): every stage / station with what goes in, what comes out, weight, scrap
+  and the sizes to check with the part's general tolerance; per stage PDF (drawing + inspection sheet), DXF, STEP of input and output; progressive: strip by
+  station (PDF, DXF). `GET /api/parts/{id}/stage-drawings[/{n}.pdf|dxf|step|input.step|png, strip.pdf|dxf, all.pdf|zip]`. Weights add up: in = out + scrap.
+- **Clamp slots** (`clamping.py`): each half of every press die, forging die and mould has U-slots (T-bolt by hand) with a pocket for the nut or a hydraulic clamp jaw, on
+  the machine's T-slot pitch; a die on parallels gets clamp blocks. They are in the 3D, the drawings and the FEA mesh. Sizes: Design rules `clamp_*` (EXAMPLE).
+- **The die is opened step by step** (`die_motion.py`): no steel in the part when closed, the part leaves the upper and the lower half, the strip can feed, the cams
+  are back before the part lifts. The result is in the review rows of the tool design.
+- **Every die part is held** (`die_fixing.py`): socket or countersunk screws for fixed parts, stop bolts (ISO 7379) for sprung ones, keeper blocks under lifter rails, a knock-out rod
+  where springs cannot follow the draw, cushion pins under blank holders. No room = *Designer review needed* names the part. Moulds: `mould_seats.py`.
+- **Known limits, said on the design**: bends of more than 90° need one more operation; a progressive die for bends in both directions needs a form-up station; a lip
+  that turns in under the web needs a cam or must be closed last.
+- Tests: `tests/test_die_motion.py`, `tests/test_clamping.py`, `tests/test_stage_drawings.py` (parts: `tests/press_parts.py`).
 
 ## User guide
 

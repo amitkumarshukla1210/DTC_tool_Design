@@ -30,6 +30,7 @@ FEATURES = {
     "rib_area": "Total rib area on the sheet (mm²)", "rib_h": "Highest rib above the sheet (mm)",
     "cam_hole_count": "Holes in a drawn wall, pierced after the draw by a cam (stage 78d)",
     "cam_hole_perimeter": "Total perimeter of the cam-pierced holes (mm)",
+    "pierce_drawn": "1 = the bottom holes are pierced after the draw, on the drawn part",
 }
 MATERIAL_VARS = ("shear_mpa", "tensile_mpa", "yield_mpa", "e_gpa", "min_bend_r_factor", "min_hole_factor", "ldr")
 
@@ -103,6 +104,15 @@ def features(shape, geometry: dict, blank: dict, typed: dict, density: float, an
     if depth and drawn and typed.get("bend_radius_mm") is None:
         n_bends, bend_len = 0, 0.0      # wall / floor radii of a drawn part are formed in the draw, not bent
     foot = b["length"] * b["width"]
+    dims = (b["length"], b["width"])
+    if depth and drawn and typed.get("draw_depth_mm") is None:
+        # deeper than wide: the draw runs along the press axis, not along the smallest size of the part
+        from .tool_design import draw_axis
+        bb = flat.BoundingBox()
+        size = dict(zip("xyz", (bb.xlen, bb.ylen, bb.zlen)))
+        up = size.pop(draw_axis(flat))
+        if up > b["height"] + 0.5:
+            depth, dims, foot = up - t, tuple(sorted(size.values(), reverse=True)), math.prod(size.values())
     # stage 78d: a hole in the wall of a DRAWN part (its axis across the press direction) cannot be pierced in the flat
     # blank - the draw would stretch it out of shape and place - so it is pierced after the draw by a cam (side action).
     # Holes in the flanges of a bent part are pierced flat before bending, as before.
@@ -120,13 +130,58 @@ def features(shape, geometry: dict, blank: dict, typed: dict, density: float, an
         "min_hole_d": min((math.sqrt(4 * h["area_mm2"] / math.pi) for h in holes), default=0.0),
         "bends": n_bends, "bend_len": bend_len, "bend_radius": radius, "draw_depth": depth,
         "draw_dia": math.sqrt(4 * foot / math.pi) if depth else 0.0,
-        "part_l": b["length"], "part_w": b["width"], "part_h": b["height"],
+        "part_l": dims[0], "part_w": dims[1], "part_h": b["height"],
         "weight_g": geometry["volume_mm3"] / 1000 * density,
         "annual_volume": annual_volume or params.get("annual_volume", 0), "programme_years": years or params.get("programme_years", 0),
         "density": density,
         "ribs": rib["ribs"], "rib_len": rib["rib_len"], "rib_area": rib["rib_area"], "rib_h": rib["rib_h"],
         "cam_hole_count": len(cam), "cam_hole_perimeter": sum(h["perimeter_mm"] for h in cam),
+        "cam_hole_area": sum(h["area_mm2"] for h in cam), "drawn": 1.0 if depth and drawn else 0.0, "pierce_drawn": 0.0,
+        **dict(zip(("cam_set_l", "cam_set_w"), _cam_space(shape, t) if cam else (0.0, 0.0))),
     }
+
+
+def _cam_space(shape, t: float) -> tuple[float, float]:
+    from .tool_design import DesignError, cam_space
+    try:
+        return cam_space(shape, t)
+    except (DesignError, ValueError):
+        return 0.0, 0.0
+
+
+def after_draw(codes: list[str]) -> bool:
+    """The bottom holes are pierced after the draw in this order of operations."""
+    return "pierce" in codes and "draw" in codes and codes.index("pierce") > codes.index("draw")
+
+
+def pierce_last(chosen: list[dict], feat: dict) -> list[dict]:
+    """Suggested order of a drawn part: blank, draw, trim, then pierce (owner's decision, 25 Dec 2026: "Pierce after drawing").
+    A hole pierced in the flat blank is stretched out of round and out of place by the draw. Parameters pierce_after_draw = 0
+    keeps the old order; a sequence typed on the part is never changed."""
+    codes = [r["code"] for r in chosen]
+    rule = master_data.parameters("sheet_metal").get("pierce_after_draw")
+    if not feat.get("drawn") or "draw" not in codes or "pierce" not in codes or (rule is not None and not rule):
+        return chosen
+    p = next(r for r in chosen if r["code"] == "pierce")
+    rest = [r for r in chosen if r is not p]
+    at = max(i for i, r in enumerate(rest) if r["code"] in ("draw", "trim", "form")) + 1
+    return rest[:at] + [p] + rest[at:]
+
+
+def weights(feat: dict, codes: list[str]) -> list[dict]:
+    """Weight in, weight out and scrap of every operation (g): from the blank to the finished part nothing is lost - what
+    goes in is what comes out plus the scrap. Blanking starts at the sheet of one part on the strip (added by the register)."""
+    g = lambda mm2: mm2 * feat["t"] * feat["density"] / 1000
+    slug, cam, net = g(feat["hole_area"]), g(feat.get("cam_hole_area") or 0), feat["weight_g"]
+    blank = net + slug + cam                          # the blank follows the part's outline ...
+    trim = max(0.0, g(feat["blank_l"] * feat["blank_w"]) - blank) if feat.get("drawn") else 0.0    # ... a drawn blank is a rectangle
+    w, out = blank + trim, []
+    lose = {"pierce": slug, "cam_pierce": cam, "trim": trim}
+    for c in codes:
+        s = lose.pop(c, 0.0)
+        out.append({"in_g": w, "out_g": w - s, "scrap_g": s})
+        w -= s
+    return out
 
 
 def library() -> list[dict]:
@@ -164,16 +219,17 @@ def run(feat: dict, material: str, typed: dict, default_mode: str = "") -> dict:
         source = "your sequence"
     else:
         chosen = [r for r in lib if formula.evaluate(r["condition"], env)]
+        chosen = pierce_last(chosen, feat)
         source = "suggested from the part features and Sheet operations"
+    order = [r["code"] for r in chosen]
+    feat["pierce_drawn"] = env["pierce_drawn"] = 1.0 if feat.get("drawn") and after_draw(order) else 0.0
     mode = typed.get("mode") or default_mode or ("progressive" if env.get("progressive_ok") else "multi_stage")
     safety = env.get("press_safety_factor", 1.0)
-    slug_g = feat["hole_area"] * feat["t"] * feat["density"] / 1000
-    weight, ops = feat["weight_g"], []
+    ops, wt = [], weights(feat, order)
     for i, r in enumerate(chosen, start=1):
         force = _check_formula(r["force_t"], env)
-        stage_g = weight + slug_g if r["code"] == "blank" else weight
-        ops.append({"n": i, "code": r["code"], "name": r["name"], "force_t": force, "stage_weight_g": stage_g,
-                    "scrap_g": slug_g if r["code"] == "pierce" else 0.0, "force_formula": r["force_t"]}
+        ops.append({"n": i, "code": r["code"], "name": r["name"], "force_t": force, "stage_weight_g": wt[i - 1]["out_g"],
+                    "in_weight_g": wt[i - 1]["in_g"], "scrap_g": wt[i - 1]["scrap_g"], "force_formula": r["force_t"]}
                    | {("force_" + k): v for k, v in formula.calc_fields(r["force_t"], env).items()})
     if mode == "progressive":
         total = sum(o["force_t"] for o in ops)

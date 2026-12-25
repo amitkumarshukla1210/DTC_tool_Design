@@ -77,10 +77,10 @@ def test_plan_build_milestones_timeline_and_payments():
 def test_open_corrections_exports_and_recalculate():
     p = setup_project("LV4")
     pid = costed(p)
-    for st, c in (("concept_tool", ""), ("simulation", ""), ("corrections_required", "add draft")):
-        client.post(f"/api/parts/{pid}/status", json={"status": st, "comment": c})
+    from tests.test_register import fail_check
+    fail_check(pid)
     v = client.get(f"/api/projects/{p['id']}/leader").json()
-    assert [c["part_code"] for c in v["corrections"]] == ["LP-1"]
+    assert [(c["part_code"], c["status"]) for c in v["corrections"]] == [("LP-1", "FEA failed")]
     wb = load_workbook(io.BytesIO(client.get(f"/api/projects/{p['id']}/leader.xlsx").content))
     assert "CAPEX plan" in wb.sheetnames and "Payments" in wb.sheetnames and wb["Open corrections"].max_row == 2
     assert client.get(f"/api/projects/{p['id']}/leader.pdf").content[:4] == b"%PDF"

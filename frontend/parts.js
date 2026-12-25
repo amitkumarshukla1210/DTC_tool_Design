@@ -490,7 +490,7 @@ function forgingBlock(p) {
         designed in 3D with the die block sizes of the die cost above; a drawing of every made part, release pack, die stress FEA.
         A first-cut design by the Design rules (Master data, part type forging) for your die designer to check and release.</p>
       <button type="button" class="btn btn-primary small" id="tdRun">Make the die design</button> <span class="status" id="tdStatus"></span>
-      <div id="cvBox"></div><div id="mcBox"></div><div id="tdOut"></div></details>`;
+      <div id="cvBox"></div><div id="mcBox"></div>${releaseBlock(p)}<div id="tdOut"></div></details>`;
   }
   const typed = p.tool_inputs || {};
   const onoff = (name, label) => `<label>${label} <select name="${name}"><option value="">Parameters</option>
@@ -580,7 +580,7 @@ function toolBlock(p) {
       <div class="card" data-tab="input"><b>Cavities and production machine</b> <span class="note">(optional: blank = worked out from the part and Master data)</span><br/>
       ${tr.dies ? "" : '<button type="button" class="btn btn-outline small" id="tdCavities">Cavities…</button>'}
       <button type="button" class="btn btn-outline small" id="tdMachine">Production machine…</button></div>
-      <div id="cvBox"></div><div id="mcBox"></div><div id="tdOut"></div></details>`}`;
+      <div id="cvBox"></div><div id="mcBox"></div>${releaseBlock(p)}<div id="tdOut"></div></details>`}`;
   }
   if (tr?.part_type === "fin") { if (tr?.lines) html += bomEditor(p, tr); return html; }   // stage 60: fin inputs are in the Fin die box
   if (tr?.lines) html += bomEditor(p, tr);
@@ -730,7 +730,7 @@ function renderPart() {
       <a class="link" href="/api/parts/${p.id}/drawing.pdf">PDF</a> · <a class="link" href="/api/parts/${p.id}/drawing.dxf">DXF</a></p>` : ""}
     <div class="table-wrap"><table class="cost-table"><tbody>${geometryRows(cur?.geometry) || '<tr><td class="empty">No 3D file for this revision.</td></tr>'}</tbody></table></div></div>
 
-    <div data-tab="input">${loopBlock(p)}</div>
+    <div data-tab="sim">${p.is_assembly ? "" : simResultBox(p)}</div>
     <div data-tab="gross">${rmBlock(p)}</div>
     <div data-tab="tool">${toolBlock(p)}</div>
     <div id="famOut" data-tab="tool"></div>
@@ -1205,8 +1205,6 @@ ROOT.addEventListener("click", async (e) => {
       $("simOut").innerHTML = `${r.is_example ? '<p class="note"><b>Uses EXAMPLE simulation rules.</b></p>' : ""}
         <h4>${r.corrections.length ? "Corrections required" : "No corrections required"}</h4>
         <ul>${r.corrections.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
-        ${part.loop ? `<button type="button" class="btn btn-outline small" id="simToLoop" data-status="${r.corrections.length ? "corrections_required" : "simulation_ok"}"
-          data-comment="${esc(r.corrections.join(" "))}">Put this result in the Design loop form</button>` : ""}
         <button type="button" class="btn btn-primary small" id="pfOpen">Fix part 3D</button>
         <div id="fixBox"></div>
         <p>Opening ${esc(r.opening_axis.toUpperCase())} · wall ${fmt(r.wall_mm, 2)} mm · low draft ${fmt(m.draft_low_cm2, 1)} cm² · sink risk ${fmt(m.sink_risk_cm2, 1)} cm² ·
@@ -1279,37 +1277,6 @@ ROOT.addEventListener("click", async (e) => {
   if (e.target.id === "mfRefresh") return mouldFixLoad(mouldFixTicked());
   if (e.target.id === "mfApprove") return mouldFixApprove();
   if (e.target.id === "mfFea") return mouldFixFea();
-  if (e.target.id === "simToLoop") {
-    const { status: target, comment } = e.target.dataset;
-    // not yet at Simulation (e.g. still Uploaded / Concept tool): move there first, step by step, then fill the form
-    const path = ["concept_tool", "simulation"];
-    let loop = part.loop;
-    if (!loop.next.includes(target) && path.some((c) => loop.next.includes(c))) {
-      const name = (c) => loop.flow.find((f) => f.code === c)?.name ?? c;
-      const steps = [];
-      for (let next = loop.next; !next.includes(target); ) {
-        const c = path.find((x) => next.includes(x) && !steps.includes(x));
-        if (!c) break;
-        steps.push(c);
-        next = c === "concept_tool" ? ["simulation"] : [target];
-      }
-      if (!confirm(`The result can go in only at the Simulation status. Move this part to ${steps.map(name).join(" → ")} first?`)) return;
-      try {
-        for (const c of steps) await api(`/api/parts/${part.id}/status`, { method: "POST", body: JSON.stringify({ status: c, comment: "Simulation run" }) });
-        await openPart(part.id);
-        search();
-      } catch (err) {
-        return status($("loopStatus"), err.message, "error");
-      }
-      loop = part.loop;
-    }
-    const sel = $("loopForm").elements.status;
-    if (![...sel.options].some((o) => o.value === target)) return status($("loopStatus"), "That status is not an allowed next step from the current status.", "error");
-    sel.value = target;
-    $("loopComment").value = comment || "Simulation OK, no corrections";
-    status($("loopStatus"), "Result filled in: check the comment, then click Change status.");
-    $("loopForm").scrollIntoView({ block: "center" });
-  }
   if (e.target.id === "conceptApply") {
     const inputs = { ...(part.tool_inputs || {}), slides_per_cavity: Number(e.target.dataset.slides), lifters_per_cavity: Number(e.target.dataset.lifters) };
     await api(`/api/parts/${part.id}/tool-cost`, { method: "POST", body: JSON.stringify({ tool_inputs: inputs, reason: "slides / lifters from the mould concept" }) });
@@ -1473,10 +1440,8 @@ function sheetBlock(p) {
       amortisation and break-even of both die types, worked out live (nothing is stored).</p>
       <button type="button" class="btn btn-outline small" data-cmp="1">Compare progressive vs stage dies</button>`}</div>
     ${layoutBlock(p)}
+    ${dieTypeBox(p)}
     <form id="sheetForm" class="card grid2">
-      <label>Die type <select name="mode"><option value="">Follow the part's process</option>
-        <option value="progressive" ${p.sheet_inputs?.mode === "progressive" ? "selected" : ""}>Progressive</option>
-        <option value="multi_stage" ${p.sheet_inputs?.mode === "multi_stage" ? "selected" : ""}>Multi-stage</option></select></label>
       <label>Draw depth (mm) <input type="number" min="0" step="any" name="draw_depth_mm" value="${p.sheet_inputs?.draw_depth_mm ?? ""}" placeholder="from the model" /></label>
       <label>Inside bend radius (mm) <input type="number" min="0" step="any" name="bend_radius_mm" value="${p.sheet_inputs?.bend_radius_mm ?? ""}" placeholder="from the model" /></label>
       <div class="span2"><span class="label-text">Operations in order</span>
@@ -1608,12 +1573,42 @@ function layoutBlock(p) {
       <a class="link" href="/api/parts/${p.id}/sheet-layout/tool-pack.pdf">Tool pack PDF</a></p>`;
 }
 
+// Die type, large and bold right after the strip layout (owner, 25 Dec 2026): the tool design, the stage drawings, the strip and
+// the costs follow it. One is suggested; the other can be chosen any time.
+const DIE_TYPES = { multi_stage: ["Stage type", "One die for each operation. The part is moved from die to die."],
+  progressive: ["Progressive", "One die with all stations. The strip moves one step at every stroke."] };
+function dieTypeBox(p) {
+  const s = p.sheet, chosen = p.sheet_inputs?.mode;
+  return `<div class="card die-type" id="dieType"><h3>Die type</h3>
+    <div class="die-type-row">${Object.entries(DIE_TYPES).map(([k, [name, text]]) => `<button type="button" class="die-type-btn${s.mode === k ? " on" : ""}" data-die-type="${k}" aria-pressed="${s.mode === k}">
+      <b>${name}</b><span>${text}</span>${s.recommended === k ? "<em>Suggested for this part</em>" : ""}</button>`).join("")}</div>
+    <p class="note">${chosen ? "You chose this die type." : "Not chosen yet: the die type of the part's process is used."} The tool design, the stage drawings, the strip and the costs follow it. You can change it any time.</p>
+    ${window.PartTabs && document.getElementById("ppTabs") ? '<p><button type="button" class="btn btn-primary" data-open-stages="1">Stage drawings</button></p>' : ""}
+    <p class="status" id="dieTypeStatus"></p></div>`;
+}
+ROOT.addEventListener("click", async (e) => {
+  if (e.target.closest("[data-open-stages]")) return void document.querySelector('[data-ptab="stages"]')?.click();
+  const b = e.target.closest("[data-die-type]");
+  if (!b || !part) return;
+  const mode = b.dataset.dieType;
+  if (part.sheet_inputs?.mode === mode) return;
+  document.querySelectorAll("[data-die-type]").forEach((x) => { x.disabled = true; });
+  status($("dieTypeStatus"), `Working out the ${DIE_TYPES[mode][0]} dies…`);
+  try {
+    await api(`/api/parts/${part.id}`, { method: "PUT", body: JSON.stringify({ sheet_inputs: { ...(part.sheet_inputs || {}), mode } }) });
+    await openPart(part.id);
+  } catch (err) {
+    document.querySelectorAll("[data-die-type]").forEach((x) => { x.disabled = false; });
+    status($("dieTypeStatus"), err.message, "error");
+  }
+});
+
 ROOT.addEventListener("submit", async (e) => {
   if (e.target.id !== "sheetForm") return;
   e.preventDefault();
   const f = new FormData(e.target);
   const inputs = {};
-  if (f.get("mode")) inputs.mode = f.get("mode");
+  if (part.sheet_inputs?.mode) inputs.mode = part.sheet_inputs.mode;                // chosen with the Die type buttons
   for (const k of ["draw_depth_mm", "bend_radius_mm"]) if (f.get(k) !== "") inputs[k] = Number(f.get(k));
   // your sequence: the edited one, else the one saved before (unless Reset to suggested was clicked)
   const ops = sheetOps ?? (sheetOpsReset ? null : part.sheet_inputs?.operations);
@@ -1952,13 +1947,13 @@ ROOT.addEventListener("click", async (e) => {
   }
 });
 
-// design loop: where the simulation result is, by part type (stage 25)
+// where the simulation result is, by part type (stage 25)
 function simResultBox(p) {
   const pt = p.tool?.live?.part_type || (p.sheet ? "sheet_metal" : "");
   if (["plastic", "die_casting", "eps", "blow", "foundry"].includes(pt)) {
     return `<div class="card sim-result"><b>Simulation result</b> · wall, draft, sink, undercut maps, cycle time, clamp force and machine.
       <button type="button" class="btn btn-outline small" id="loopSimRun">Run simulation &amp; show result</button>
-      <span class="note">It opens <i>Simulation 1</i>; from there <b>Put this result in the Design loop form</b>.</span></div>`;
+      <span class="note">It opens <i>Simulation 1</i>.</span></div>`;
   }
   const s = p.sheet;
   if (!s) return "";
@@ -1979,8 +1974,6 @@ function simResultBox(p) {
     </ul>
     <div class="crack-check"><b>Crack check per feature</b> · strain at every bend, draw wall, box corner, flange and hole edge against the material limit
       <button type="button" class="btn btn-outline small" id="crackRun">Check</button> <span class="status" id="crackStatus"></span><div id="crackOut"></div></div>
-    ${p.loop ? `<button type="button" class="btn btn-outline small" id="simToLoop" data-status="${issues.length ? "corrections_required" : "simulation_ok"}"
-      data-comment="${esc(comment)}">Put this result in the Design loop form</button>` : ""}
     <p class="note downloads"><b>Simulation report</b>: <a class="link" href="/api/parts/${p.id}/forming-simulation.pdf">⬇ PDF</a> ·
       <a class="link" href="/api/parts/${p.id}/forming-simulation.video" title="Takes about 15 s to make">▶ Video (MP4)</a>
       · <button type="button" class="btn btn-primary small" id="pfOpen">Fix part 3D</button></p>
@@ -2061,7 +2054,7 @@ async function partFixApprove() {
     // the part is drawn again: the message goes where the page has a status line (part page: none outside the forms)
     const msg = `Revision ${r.approval.to_rev} made from the corrected 3D (approved by ${r.approval.by}, ${r.approval.at}). `
       + "Simulation 1 and the later steps run again by themselves: see the Revisions tab.";
-    const el = $("loopStatus") || $("status") || $("fixBox");
+    const el = $("status") || $("fixBox");
     if (el?.id === "fixBox") el.innerHTML = `<p class="status ok">${esc(msg)}</p>`; else if (el) status(el, msg, "ok");
   } catch (err) {
     const el = $("pfStatus") || $("status");
@@ -2525,32 +2518,44 @@ async function feaLoad(again) {
   if ($("feBox") !== box || part?.id !== pid) return;      // another part was opened meanwhile
   const pr = r.programs, lj = r.last_job;
   // stage 77l: a check running now (also one an output pack started) or the reason the last one stopped
-  const jobLine = !lj ? "" : lj.status === "failed"
+  // the lines still to be checked, and the decision of each failed line (owner, 25 Dec 2026)
+  const all = r.tools.flatMap((t) => t.parts), running = !!lj && ["queued", "running"].includes(lj.status);
+  const isOpen = (p) => !p.run || p.out_of_date || (p.run.failed && p.decision?.decision !== "risk");
+  const isBad = (p) => p.run && !p.out_of_date && (p.run.failed || !p.run.ok);
+  const open = all.filter(isOpen).length, bad = all.filter(isBad), some = open > 0 && open < all.length;
+  const stoppedLine = lj?.status === "stopped" && open ? `<p class="status" data-fea-stopped>${esc(lj.text || "Stopped")}. ${all.length - open} of ${all.length} lines are checked and kept; <b>Start again</b> checks the other ${open}.</p>` : "";
+  const runText = stoppedLine ? `Start again · ${open} of ${all.length} lines` : some ? `Run strength check · ${open} of ${all.length} lines` : open ? "Run strength check" : "Run strength check again · all lines";
+  const jobLine = !lj || lj.status === "stopped" ? stoppedLine : lj.status === "failed"
     ? `<p class="status error" data-fea-stopped>The last strength check stopped${lj.source && lj.source !== "job" ? ` (${esc(lj.source)})` : ""}: ${esc(lj.error || "no reason given")}</p>`
-    : `<p class="status">Strength check running: ${esc(lj.pct)} %${lj.text ? ` · ${esc(lj.text)}` : ""}. The table fills in when it is done.</p>`;
+    : `<p class="status">Strength check running: ${esc(lj.pct)} %${lj.text ? ` · ${esc(lj.text)}` : ""}. Each line is stored as soon as it is finished.
+      ${lj.id ? `<button type="button" class="btn btn-outline small" data-job-stop="${esc(lj.id)}">Stop</button>` : ""}</p>`;
   box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
     <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load: press tools - the press force on the part's outline; moulds - the melt load (Simulation 2 clamp × <code>fea_melt_load_factor</code>) on the outline and the rest of the machine force over the B plate's parting face; limits, steel data,
       mesh size and the parts checked are in Mould &amp; die database → Design rules (<code>fea_*</code>)${r.tools.some((t) => t.is_example) ? ' <span class="badge example">EXAMPLE</span>' : ""}.</p>
-    ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun">Run strength check · tool design ${tdNo(r.design_rev)}</button></p><div id="feJob"></div>`
+    ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun" ${running ? "disabled" : ""}>${runText} · tool design ${tdNo(r.design_rev)}</button>
+        ${some && !running ? '<button type="button" class="btn btn-outline small" id="feRunAll">Check all lines again</button>' : ""}</p><div id="feJob"></div>`
       : `<p><span class="badge missing">Not available</span> <span class="note">${esc(pr.message)}</span></p>`}
+    ${bad.length && !running ? feaDecideBar(r, bad) : ""}
     ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ the allowed stress of each part's steel (Tool materials; ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa when its steel has none)</p>
-      <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Picture</th></tr></thead><tbody>
-      ${t.parts.map((p) => { const x = p.run; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
+      <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Decision</th><th>Picture</th></tr></thead><tbody>
+      ${t.parts.map((p) => { const x = p.run, decide = `<td>${feaDecision(p, isBad(p), running)}</td>`; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
         ${x && x.failed ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support || "")}</td>
           <td colspan="2"><span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span></td>
-          <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td><td></td>`
+          <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td>${decide}<td></td>`
         : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}</td>
           <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the loaded face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}${x.limit_stress_mpa ? `<br/><span class="note" data-fea-steel>limit ${fmt(x.limit_stress_mpa, 0)} MPa${x.steel ? ` · steel ${esc(x.steel)}` : ""}</span>` : ""}</td>
-          <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design ${tdNo(x.design_rev)}: run the check again</span>` : ""}<br/><span class="note">tool design ${tdNo(x.design_rev)} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
+          <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design ${tdNo(x.checked_on ?? x.design_rev)}: run the check again</span>` : ""}<br/><span class="note">${!p.out_of_date && (x.checked_on ?? x.design_rev) !== x.design_rev
+            ? `<span data-fea-kept>result of tool design ${tdNo(x.checked_on)}, this part did not change</span>` : `tool design ${tdNo(x.checked_on ?? x.design_rev)}`} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>${decide}
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
-          : `<td colspan="6"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}
+          : `<td colspan="7"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}
       </tbody></table></div>${t.parts.some((p) => p.run?.mesh_note) ? `<ul class="note" data-fea-mesh>${t.parts.filter((p) => p.run?.mesh_note).map((p) =>
         `<li><b>${esc(p.item)} ${esc(p.name)}</b>: ${esc(p.run.mesh_note)}</li>`).join("")}</ul>` : ""}`).join("")}
-    ${r.fix_offered ? `<div class="card" id="feFix" data-fea-fix><b>Strength check failed - choose the next step</b>
+    ${r.fix_offered && !running ? `<div class="card" id="feFix" data-fea-fix><b>Strength check failed - choose the next step</b>
       <p class="note">A ${r.tools.some((t) => t.parts.some((p) => /^B plate/.test(p.name) && p.run && !p.run.ok)) ? "B plate" : r.tools.some((t) => t.parts.some((p) => /insert/i.test(p.name) && p.run && !p.run.ok)) ? "mould insert" : "bottom shoe"} is over a limit on tool design ${tdNo(r.design_rev)}. The limits stay as they are: the tool design is corrected.</p>
       <p><button type="button" class="btn btn-primary small" id="feFupShow" data-fea-fix-until-pass>Fix until pass…</button>
-        <button type="button" class="btn btn-outline small" id="feFixShow">One correction only → tool design ${tdNo((r.design_rev || 0) + 1)}</button></p>
+        <button type="button" class="btn btn-outline small" id="feFixShow" data-chosen="${r.to_correct || 0}">${r.to_correct ? `Correct the ${r.to_correct} line(s) marked Do correction` : "One correction only"} → tool design ${tdNo((r.design_rev || 0) + 1)}</button></p>
       <div id="feFupOut"></div><div id="feFixOut"></div></div>` : ""}
+    ${!r.fix_offered && r.undecided === 0 && bad.length && !open && bad.every((p) => p.decision?.decision === "risk") ? '<p class="status" data-fea-all-risk>Every failed line goes with risk: Tool BOM, cost and output are open.</p>' : ""}
     <div id="feFupLast"></div>
     ${(r.corrections || []).length ? `<details class="card"><summary><b>Tool design revisions</b> · ${r.corrections.length} correction(s) after the strength check</summary>
       <div class="table-wrap"><table class="cost-table"><thead><tr><th>Tool design</th><th>Die</th><th>Before</th><th>After</th><th>Why</th><th>By</th></tr></thead><tbody>
@@ -2559,16 +2564,81 @@ async function feaLoad(again) {
         <td>${x.after.base ? `mould base ${esc(x.after.base)}, B plate ${fmt(x.after.b_plate_mm, 0)} mm` : x.after.b_plate_mm != null ? `B plate ${fmt(x.after.b_plate_mm, 0)} mm (thicker), ${esc(x.after.pillars)} pillars` : x.after.pillars != null ? `${esc(x.after.pillars)} support pillars Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s), span ${fmt(x.after.span_mm, 0)} mm` : `shoe ${fmt(x.after.shoe_mm, 0)} mm on ${esc(x.after.parallels)} parallels, span ${fmt(x.after.span_mm, 0)} mm`}</td>
         <td class="note">${esc(x.why)}</td><td>${esc(h.by)}${h.note ? `<br/><span class="note">${esc(h.note)}</span>` : ""}</td></tr>`).join("")).join("")}
       </tbody></table></div></details>` : ""}`;
-  $("feFixShow")?.addEventListener("click", () => feaFixShow(pid));
+  $("feFixShow")?.addEventListener("click", () => feaFixShow(pid, Number($("feFixShow").dataset.chosen) > 0));
+  if (bad.length && !running) feaDecideWire(box, pid, bad);
   $("feFupShow")?.addEventListener("click", () => feaFixUntilPass(pid));
   if (typeof feaFixUntilPassLast === "function") feaFixUntilPassLast(pid);     // stage 78c R3: the last Fix until pass
-  if (lj && lj.status !== "failed") setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
-  $("feRun")?.addEventListener("click", () => {
+  if (running) setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
+  const run = (body) => {
     $("feRun").disabled = true;
+    $("feRunAll")?.remove();
     box.querySelector("[data-fea-stopped]")?.remove();     // stage 77o: the old stop note goes once a new check starts
-    runJob(`/api/parts/${part.id}/fea`, $("feJob"), () => { feaLoad(); toolReviewLoad(); });
+    runJob(`/api/parts/${part.id}/fea`, $("feJob"), () => { feaLoad(); toolReviewLoad(); }, body);
+  };
+  $("feRun")?.addEventListener("click", () => run());
+  $("feRunAll")?.addEventListener("click", () => run({ all: true }));
+}
+
+// ---------- decision per failed line of the FEA table: Do correction / Go with risk (owner, 25 Dec 2026) ----------
+function feaDecision(p, bad, running) {
+  const x = p.run, d = p.decision || {};
+  const said = d.decision === "risk" ? `<b>Go with risk</b><br/><span class="note">${esc(d.reason)} · ${esc(d.by)} · ${esc((d.at || "").slice(0, 16).replace("T", " "))}</span>`
+    : d.decision === "correct" ? "<b>Do correction</b>" : "";
+  if (!bad) return p.out_of_date && x && !x.ok ? `${said}<br/><span class="note">to be checked again</span>` : "";
+  if (running) return said || '<span class="note">decide when the check is done</span>';
+  return `<select data-fd="${x.id}" aria-label="Decision for ${esc(p.name)}"><option value="">— choose —</option>
+      <option value="correct" ${d.decision === "correct" ? "selected" : ""} ${p.can_correct ? "" : "disabled"}>Do correction${p.can_correct ? "" : " (not automatic for this part)"}</option>
+      <option value="risk" ${d.decision === "risk" ? "selected" : ""}>Go with risk</option></select>
+    <input data-fd-why="${x.id}" maxlength="500" value="${esc(d.decision === "risk" ? d.reason : "")}" placeholder="reason (empty = the reason above)" aria-label="Reason for ${esc(p.name)}" ${d.decision === "risk" ? "" : "hidden"} />
+    ${d.decision ? `<br/><span class="note" data-fd-saved>saved: ${esc(d.by)} · ${esc((d.at || "").slice(0, 16).replace("T", " "))}</span>` : ""}`;
+}
+
+function feaDecideBar(r, bad) {
+  const n = r.undecided;
+  return `<div class="card" id="fdBar"><b>${bad.length} failed line(s): your decision</b> ${n ? `<span class="badge missing">${n} without a decision</span>` : '<span class="badge status">all decided</span>'}
+    <p class="note">Choose <b>Do correction</b> or <b>Go with risk</b> for each line below. Tool BOM, cost and output stay blocked until every failed line has passed or goes with risk.
+      After a correction only the corrected lines are checked again; the others keep their result and your decision.</p>
+    <label>Reason for the lines that go with risk <input id="fdReason" maxlength="500" placeholder="one reason for all of them" /></label>
+    <p><button type="button" class="btn btn-outline small" id="fdRiskAll">Set the undecided lines to Go with risk</button>
+      <button type="button" class="btn btn-primary small" id="fdSave">Save decisions</button> <span class="status" id="fdStatus"></span></p></div>`;
+}
+
+function feaDecideWire(box, pid, bad) {
+  const why = (id) => box.querySelector(`[data-fd-why="${id}"]`), pick = (id) => box.querySelector(`[data-fd="${id}"]`);
+  const show = (id) => { why(id).hidden = pick(id).value !== "risk"; };
+  bad.forEach((p) => pick(p.run.id).addEventListener("change", () => show(p.run.id)));
+  $("fdRiskAll").addEventListener("click", () => bad.forEach((p) => { const s = pick(p.run.id); if (!s.value) { s.value = "risk"; show(p.run.id); } }));
+  $("fdSave").addEventListener("click", async () => {
+    const save = $("fdSave"), st = $("fdStatus"), one = $("fdReason").value.trim();
+    const lines = bad.map((p) => { const id = p.run.id, decision = pick(id).value; return { run_id: id, decision, reason: decision === "risk" ? why(id).value.trim() || one : "" }; });
+    save.disabled = true;
+    status(st, "Saving…");
+    try {
+      await api(`/api/parts/${pid}/fea/decisions`, { method: "POST", body: JSON.stringify({ lines }) });
+      if (part?.id === pid) feaLoad(true);
+    } catch (err) {
+      save.disabled = false;
+      status(st, err.message, "error");
+    }
   });
 }
+
+// Stop a calculation: the lines already finished stay
+document.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-job-stop]");
+  if (!b || !part) return;
+  const pid = part.id;
+  b.disabled = true;
+  b.textContent = "Stopping…";
+  try {
+    await api(`/api/parts/${pid}/sim-jobs/${b.dataset.jobStop}/stop`, { method: "POST" });
+  } catch (err) {
+    b.insertAdjacentHTML("afterend", ` <span class="status error">${esc(err.message)}</span>`);
+    return;
+  }
+  if (b.closest("#feJob, #feFupLast")) return;                 // its own progress box sees the end
+  setTimeout(() => { if (part?.id === pid) feaLoad(true); }, 1500);
+});
 
 // stage 78a: FEA failed -> the correction of the tool design (parallels under the bottom shoe, a thicker shoe), shown before it
 // is made: before / after and why per die; Apply stores it as the next tool design revision and works the tool cost out again
@@ -2579,12 +2649,12 @@ function tdNo(n) {
   return `<span data-td-no="${Number(n) || 0}">${window.PartTabs?.designNo?.(Number(n) || 0) || `Rev${String(Number(n) || 0).padStart(2, "0")}`}</span>`;
 }
 
-async function feaFixShow(pid) {
+async function feaFixShow(pid, chosen = false) {
   const out = $("feFixOut");
   if (!out) return;
   out.innerHTML = '<p class="status">Working out the correction…</p>';
   let r;
-  try { r = await api(`/api/parts/${pid}/fea/fix`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+  try { r = await api(`/api/parts/${pid}/fea/fix${chosen ? "?chosen=true" : ""}`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
   if (part?.id !== pid || !$("feFixOut")) return;
   // stage 78c: a die whose correction has run out of design rules is listed, not offered again
   const stopped = (r.stopped || []).length ? `<p class="status error">No further correction within the design rules: ${(r.stopped || []).map((x) => `${esc(x.name)}: ${esc(x.why)}`).join("; ")}.</p>
@@ -2627,7 +2697,7 @@ async function feaFixShow(pid) {
     feFixApply.disabled = true;
     feFixStatus.textContent = "Saving the correction and working the tool cost out again…";
     try {
-      const a = await api(`/api/parts/${pid}/fea/fix`, { method: "POST", body: JSON.stringify({ dies, note: $("feFixNote").value }) });
+      const a = await api(`/api/parts/${pid}/fea/fix`, { method: "POST", body: JSON.stringify({ dies, chosen, note: $("feFixNote").value }) });
       if (part?.id !== pid) return;
       feFixStatus.innerHTML = `Tool design ${rev(a.design_rev)} saved${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
       setTimeout(() => { feaLoad(); }, 800);
@@ -2773,8 +2843,8 @@ async function toolReviewLoad() {
   const badge = { ok: "status", issue: "missing", na: "edited", waived: "edited", open: "missing" };
   const label = { ok: "OK", issue: "ISSUE", na: "Not applicable", waived: "Waived", open: "OPEN" };
   box.innerHTML = `<h4>Toolmaker review</h4>
-    <p>${r.can_release ? '<span class="badge status">No blocking point open: the design can be frozen</span>'
-      : `<span class="badge missing">${r.blocking_open} blocking point(s) open</span> <span class="note">the design loop cannot move to the last status (Tool design frozen) until they are ok, not applicable or waived</span>`}</p>
+    <p>${r.can_release ? '<span class="badge status">No blocking point open: the design can be released</span>'
+      : `<span class="badge missing">${r.blocking_open} blocking point(s) open</span> <span class="note">the tool design cannot be released until they are ok, not applicable or waived</span>`}</p>
     <p class="note">Checklist and check formulas: Master data → Mould &amp; die database → Review checklist (EXAMPLE rows until you replace them).</p>
     ${r.tools.map((t) => `<p><b>${esc(t.name)}</b></p><div class="table-wrap" style="max-height:none"><table class="cost-table rv" data-tool="${esc(t.key)}"><thead><tr>
       <th>Point</th><th>Check</th><th>Status</th><th>Blocks</th><th>Comment</th><th>By</th><th>Sign</th></tr></thead><tbody>
@@ -2830,11 +2900,11 @@ async function drawingDataLoad() {
   try { d = await api(`/api/parts/${part.id}/drawing-data`); } catch (err) { box.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
   const dis = d.editable ? "" : "disabled";
   const rel = d.release.released ? `<span class="badge status">Released ${esc(d.release.date)} · approved by ${esc(d.release.by)}</span>`
-    : `<span class="badge missing">NOT RELEASED</span> <span class="note">released when the design loop reaches the last status (now: ${esc(d.release.status)})</span>`;
+    : `<span class="badge missing">NOT RELEASED</span> <span class="note">press Release tool design above</span>`;
   box.innerHTML = `<h4>Drawing data (technical data on every detail drawing)</h4><p>${rel}</p>
     <p class="note">Heat treatment, surface treatment, general tolerance class (ISO 2768 f / m / c / v, tables from Mould &amp; die database → General tolerances),
       roughness Ra and your note points are printed on the detail drawings (PDF and DXF) and in the BOM. Material and hardness come from the tool BOM.
-      ${d.editable ? "" : "<b>Released: step the design loop back to change the data.</b>"}</p>
+      ${d.editable ? "" : "<b>Released: press Open again above to change the data.</b>"}</p>
     <p class="downloads"><a class="link" href="/api/parts/${part.id}/drawing-data.xlsx">⬇ Drawing data sheet (Excel)</a>
       ${d.editable ? ` · <input type="file" id="ddFile" accept=".xlsx" /> <button type="button" class="btn btn-outline small" id="ddUp">Upload changed sheet</button>` : ""}</p>
     ${d.tools.map((t) => `<p><b>Tool ${t.stage}: ${esc(t.name)}</b></p><div class="table-wrap"><table class="cost-table dd" data-tool="${esc(t.key)}"><thead><tr>
@@ -2888,38 +2958,32 @@ async function drawingDataLoad() {
   });
 }
 
-// design loop: status flow, allowed moves, timeline
-function loopBlock(p) {
-  const l = p.loop;
-  if (!l) return "";
-  const name = (c) => l.flow.find((f) => f.code === c)?.name ?? c;
-  return `<h3 class="block-title">Design loop</h3>
-    <p>${l.flow.map((f) => `<span class="badge ${f.code === l.status ? "status" : ""}" title="${fmt(f.days, 1)} days">${esc(f.name)}</span>`).join(" → ")}</p>
-    <div data-tab="sim">${simResultBox(p)}</div>
-    <form id="loopForm" class="card grid2">
-      <label>Move to <select name="status">${l.next.map((c) => `<option value="${esc(c)}">${esc(name(c))}</option>`).join("")}${
-        (l.back || []).filter((c) => !l.next.includes(c)).length ? `<optgroup label="Step back (comment needed)">${(l.back || []).filter((c) => !l.next.includes(c))
-          .map((c) => `<option value="${esc(c)}">↩ Back to ${esc(name(c))}</option>`).join("")}</optgroup>` : ""}</select></label>
-      <label>Comment (what has to change, or why) <input name="comment" id="loopComment" /></label>
-      <div class="span2 dialog-actions"><button type="submit" class="btn btn-primary small">Change status</button></div>
-      <p class="status span2" id="loopStatus"></p></form>
-    <details class="card add-insert"><summary class="btn btn-outline small">What changed, who, when (${l.timeline.length})</summary>
-      <div class="table-wrap"><table class="cost-table"><thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead><tbody>
-      ${l.timeline.slice().reverse().map((e) => `<tr><td>${esc(e.when.slice(0, 16).replace("T", " "))}</td><td>${esc(e.who)}</td><td>${
-        e.action === "status_changed" ? `${esc(name(e.old))} ${e.step_back ? "↩" : "→"} <b>${esc(name(e.new))}</b>${e.step_back ? " (step back)" : ""}${e.comment ? ` · ${esc(e.comment)}` : ""}`
-        : e.action === "revision_added" ? `Revision <b>${esc(e.rev)}</b> ${esc(e.change_note || "")}` : "Created"}</td></tr>`).join("")}</tbody></table></div></details>`;
+// Release of the tool design (owner, 25 Dec 2026: the design loop table is gone, the step revisions replaced it; Release stays)
+function releaseBlock(p) {
+  const r = p.loop?.release;
+  if (!r) return "";
+  return `<div class="card" id="relBox" data-released="${r.released ? 1 : 0}"><b>Release</b>
+    ${r.released ? `<span class="badge status">Released ${esc(r.date)} · approved by ${esc(r.by)}</span>
+      <p class="note">The drawings show this date and name; their drawing data is locked.</p>
+      <label>Why is it opened again? <input id="relWhy" maxlength="300" /></label>
+      <button type="button" class="btn btn-outline small" id="relOpen">Open again</button>`
+    : `<span class="badge missing">NOT RELEASED</span>
+      <p class="note">Release puts today's date and your name on the drawings and locks their drawing data. An open blocking point of the toolmaker review stops it.</p>
+      <button type="button" class="btn btn-primary small" id="relGo">Release tool design</button>`}
+    <span class="status" id="relStatus"></span></div>`;
 }
 
-ROOT.addEventListener("submit", async (e) => {
-  if (e.target.id !== "loopForm") return;
-  e.preventDefault();
-  const f = new FormData(e.target);
+ROOT.addEventListener("click", async (e) => {
+  if (e.target.id !== "relGo" && e.target.id !== "relOpen") return;
+  const b = e.target, release = b.id === "relGo", pid = part.id;
+  b.disabled = true;
+  status($("relStatus"), release ? "Checking the toolmaker review…" : "Opening it again…");
   try {
-    await api(`/api/parts/${part.id}/status`, { method: "POST", body: JSON.stringify({ status: f.get("status"), comment: f.get("comment") }) });
-    await openPart(part.id);
-    search();
+    await api(`/api/parts/${pid}/tool-design/release`, { method: "POST", body: JSON.stringify({ release, reason: $("relWhy")?.value || "" }) });
+    if (part?.id === pid) await openPart(pid);
   } catch (err) {
-    status($("loopStatus"), err.message, "error");
+    b.disabled = false;
+    status($("relStatus"), err.message, "error");
   }
 });
 
@@ -2991,7 +3055,8 @@ function flowBox(p) {
 }
 
 const jobBox = (j) => `<div class="card"><progress max="100" value="${j.pct}" style="width:100%"></progress>
-  <p class="note">${j.status === "failed" ? `<b class="error">Failed:</b> ${esc(j.error)}` : `${esc(j.text)} · ${j.pct} % · ${fmt(j.elapsed_s, 0)} s`}</p></div>`;
+  <p class="note">${j.status === "failed" ? `<b class="error">Failed:</b> ${esc(j.error)}` : `${esc(j.text)} · ${j.pct} % · ${fmt(j.elapsed_s, 0)} s`}
+  ${["fea", "fea_fix"].includes(j.kind) && ["queued", "running"].includes(j.status) ? `<button type="button" class="btn btn-outline small" data-job-stop="${esc(j.id)}" ${j.text === "Stopping" ? "disabled" : ""}>Stop</button>` : ""}</p></div>`;
 
 // start a background job and show its progress until it is done; then onDone(job)
 async function runJob(url, box, onDone, body) {
@@ -3005,7 +3070,7 @@ async function runJob(url, box, onDone, body) {
   const partId = part.id;
   while (true) {
     box.innerHTML = jobBox(j);
-    if (j.status === "done") return onDone(j);
+    if (j.status === "done" || j.status === "stopped") return onDone(j);
     if (j.status === "failed") return;
     await new Promise((r) => setTimeout(r, 2000));
     if (!part || part.id !== partId) return;          // another part was opened: the job goes on, its run is saved

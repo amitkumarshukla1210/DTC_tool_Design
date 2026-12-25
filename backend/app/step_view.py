@@ -222,6 +222,11 @@ def _runs(part_id: int, ids: list) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _decision(x: dict | None) -> str:
+    x = x or {}
+    return {"risk": f"Go with risk: {x.get('reason')} ({x.get('by')}, {str(x.get('at') or '')[:10]})", "correct": "Do correction"}.get(x.get("decision"), "")
+
+
 def _version(table, part_id: int, vid) -> dict:
     if not vid:
         return {}
@@ -259,12 +264,13 @@ def _fill(part_id: int, step: str, r: dict, out: dict) -> None:
             out["note"] = ("The 3D and drawings of this tool design were not kept: it was replaced before the software stored every "
                            "revision. Its result and numbers are below.")
     elif step == "fea":
-        rows = _runs(part_id, src.get("fea_runs"))
-        out["tables"].append(_table("Strength check (FEA)", ("Tool", "Part", "Load kN", "Deflection mm", "Limit mm", "Von Mises MPa", "Limit MPa", "Result"),
+        from . import fea_decisions
+        rows, chosen = _runs(part_id, src.get("fea_runs")), fea_decisions.of(part_id)
+        out["tables"].append(_table("Strength check (FEA)", ("Tool", "Part", "Load kN", "Deflection mm", "Limit mm", "Von Mises MPa", "Limit MPa", "Result", "Decision"),
                                     [(x["tool_key"], x["name"], (x["result"].get("force_n") or 0) / 1000, *(
                                         _num(x["result"].get(k), d) for k, d in (("max_deflection_mm", 4), ("limit_deflection_mm", 4),
                                                                                  ("max_von_mises_mpa", 1), ("limit_stress_mpa", 1))),
-                                      "Could not be checked" if x["result"].get("failed") else "OK" if x["result"].get("ok") else "Over limit")
+                                      "Could not be checked" if x["result"].get("failed") else "OK" if x["result"].get("ok") else "Over limit", _decision(chosen.get(x["id"])))
                                      for x in rows]))
         out["pictures"] += [{"title": f"{x['tool_key']}: {x['name']}", "url": f"{base}/fea/{x['id']}.png"} for x in rows if not x["result"].get("failed")]
     elif step == "sim2" and src.get("sim_run"):

@@ -61,7 +61,7 @@ def flanges(fp: dict) -> list[dict]:
             a0, a1 = max(a0, outline.bounds[1]), min(a1, outline.bounds[3])
         out.append({"i": i, "line": b["line"], "orient": orient, "at": at, "span": (a0, a1), "side": side, "flange": fl,
                     "length_mm": max(length, 0.0), "angle_deg": float(b.get("angle_deg") or 90),
-                    "radius_mm": float(b.get("inner_radius_mm") or 0)})
+                    "radius_mm": float(b.get("inner_radius_mm") or 0), "up": 1 if float(b.get("up") or -1) > 0 else -1})
     return out
 
 
@@ -98,10 +98,27 @@ def bend_groups(fp: dict, fl: list[dict] | None = None) -> list[list[int]]:
     groups = []
     for lv in sorted(set(level.values()), reverse=True):        # the deepest (outer) first
         for orient in ("x", "y"):
-            g = [f["i"] for f in fl if level[f["i"]] == lv and f["orient"] == orient]
-            if g:
-                groups.append(g)
+            # one press stroke wipes one way: flanges that go the other way need their own die (the part is turned over)
+            for up in sorted({f["up"] for f in fl}, reverse=True):
+                g = [f["i"] for f in fl if level[f["i"]] == lv and f["orient"] == orient and f["up"] == up]
+                if g:
+                    groups.append(g)
     return groups
+
+
+def face_down(fp: dict) -> dict:
+    """The flat pattern turned over (seen from its other face): every bend changes its direction. The bending steels of a die
+    push down, so a part whose bends go up is laid in with its other face up - without this the part comes out as its mirror image."""
+    W = fp["width_mm"]
+    m = lambda p: [round(p[0], 3), round(W - p[1], 3)]
+    flip = lambda bs: [dict(b, up=-(b.get("up") or -1), **({"line": [m(p) for p in b["line"]], "far_side": m(b["far_side"])} if b.get("line") else {}))
+                       for b in bs or []]
+    return dict(fp, outline=[m(p) for p in fp["outline"]][::-1], holes=[[m(p) for p in h][::-1] for h in fp.get("holes") or []],
+                bends=flip(fp.get("bends")), **({"prior": flip(fp["prior"])} if fp.get("prior") else {}), over=True)
+
+
+def goes_up(bends: list) -> bool:
+    return bool(bends) and all(b.get("line") and float(b.get("up") or -1) > 0 for b in bends)
 
 
 def carrier_side(fp: dict, w: Polygon | None = None) -> int:
@@ -117,6 +134,9 @@ def carrier_side(fp: dict, w: Polygon | None = None) -> int:
 
 def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict:
     """The stations of a progressive die: {stations: [{no, ops, name}], count, groups, formed, carrier_side}."""
+    from .sheet_tools import after_draw
+    late = after_draw(list(ops)) and "drawn" in fp    # bottom holes of a drawn part: pierced after the draw
+    trim, cam = "trim" in ops, "cam_pierce" in ops
     ops = set(ops)
     fl = flanges(fp) if "bend" in ops else []
     groups = bend_groups(fp, fl) if fl else []
@@ -129,7 +149,7 @@ def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict
     if side == 0 and groups:
         last_bends = [f["i"] for f in fl if f["orient"] == "x" and f["side"] < 0]
         prog = [g2 for g2 in ([i for i in g if i not in last_bends] for g in groups) if g2]
-    st = [{"ops": ["pierce", "pilot_holes"], "name": "Pierce" + (" holes + pilot holes" if fp.get("holes") else " pilot holes")}]
+    st = [{"ops": ["pierce", "pilot_holes"], "name": "Pierce" + (" holes + pilot holes" if fp.get("holes") and not late else " pilot holes")}]
     if formed:
         st.append({"ops": ["notch"], "name": "Notch: scrap cut, part on a tab to the carrier"})
     st += [{"ops": ["idle"], "name": "Idle"} for _ in range(max(int(idle), 0))]
@@ -141,6 +161,10 @@ def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict
     if "draw" in ops:
         for k in range(max(int(draws), 1)):
             st.append({"ops": ["draw"], "name": "Draw" if k == 0 else f"Redraw {k}"})
+        if late:
+            st.append({"ops": ["pierce_drawn"], "name": "Pierce the holes of the drawn bottom"})
+        if cam:
+            st.append({"ops": ["cam_pierce"], "name": "Cam pierce the holes of the drawn wall"})
     for extra in sorted(ops & {"flange"}):
         st.append({"ops": [extra], "name": extra.title()})
     if last_bends:
@@ -148,7 +172,10 @@ def progressive(fp: dict, ops: list[str], idle: int = 0, draws: int = 0) -> dict
                    "name": f"Cut-off and form bend{'s' if len(last_bends) > 1 else ''} {', '.join(str(i + 1) for i in last_bends)}: "
                            "tab cut, then the carrier-side flange wiped (part drops)"})
     else:
-        st.append({"ops": ["cutoff"] if formed else ["blank"], "name": "Cut-off: tab cut, part drops" if formed else "Blank through: part drops"})
+        drawn = formed and "draw" in ops and trim
+        st.append({"ops": ["cutoff", "trim"] if drawn else ["cutoff"] if formed else ["blank"],
+                   "name": "Trim the rim and part off: part drops" if drawn else
+                           "Cut-off: tab cut, part drops" if formed else "Blank through: part drops"})
     for n, s_ in enumerate(st, start=1):
         s_["no"] = n
     return {"stations": st, "count": len(st), "groups": groups, "formed": formed,
@@ -174,4 +201,4 @@ def angle_note(f: dict) -> str:
     return f"bend {f['i'] + 1}: {f['angle_deg']:g}° R{f['radius_mm']:g}, flange {f['length_mm']:.1f} mm"
 
 
-__all__ = ["flanges", "web", "bend_groups", "carrier_side", "progressive", "stage_dies", "tab_width", "angle_note", "math"]
+__all__ = ["face_down", "goes_up", "flanges", "web", "bend_groups", "carrier_side", "progressive", "stage_dies", "tab_width", "angle_note", "math"]

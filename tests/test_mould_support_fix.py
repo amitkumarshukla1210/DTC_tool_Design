@@ -93,7 +93,8 @@ def test_b_plate_fea_fail_then_support_pillars_until_the_check_passes():
     assert sum("support pillar clearance" in h["label"] for h in ep.holes) == len(pil.locs)
     assert any("FEA correction" in n for n in des["notes"])
     tab = client.get(f"/api/parts/{pid}/fea").json()
-    assert tab["design_rev"] == 1 and not tab["fix_offered"] and all(q["out_of_date"] for t in tab["tools"] for q in t["parts"] if q["run"])
+    assert tab["design_rev"] == 1 and not tab["fix_offered"] and all(
+        q["out_of_date"] == q["name"].startswith("B plate") for t in tab["tools"] for q in t["parts"] if q["run"])      # line by line: the inserts did not change
 
     for _ in range(3):
         out = fea.run(pid)
@@ -155,3 +156,22 @@ def test_pillars_in_and_still_over_then_the_rules_allow_no_more_and_say_so(monke
     r = client.post(f"/api/parts/{pid}/fea/fix", json={"note": "again"})
     assert r.status_code == 400 and "No further correction within the design rules" in r.text and "no clear place" not in r.text
     assert mould_support.current(register.part_detail(pid, with_rm=False).get("tool_inputs"))["rev"] == 1   # nothing changed
+
+
+def test_stored_pillars_that_stand_in_a_pin_or_outside_the_mould_are_placed_again():
+    """The same rule as the parallels of a die: the correction follows the mould when its base or its ejector pins change."""
+    pid = add_part(project("MSF"), code="MSF-1")
+    register.compute_tool(pid, "t")
+    box = register.tool_designs(pid)[2][0][1]["ejector_box"]
+    R, d = mould_support.rules("plastic"), 30.0
+    good, span = mould_support.place(box, 1, R, d)
+    pin = box["keep_out"][0]
+    for bad in ([[pin[0], pin[1]], [good[0][0], good[0][1]]], [[box["x1"] + 50, 0.0], [good[0][0], good[0][1]]]):
+        ms = {"rev": 1, "pillars": bad, "d_mm": d, "h_mm": box["h"], "span_mm": 500.0, "rows": 1, "history": []}
+        register.update_part(pid, {"tool_inputs": {"mould_support": ms}})
+        des = register.tool_designs(pid)[2][0][1]
+        assert [tuple(p) for p in des["support_pillars"]] == [tuple(p) for p in good] and any("placed again" in n for n in des["notes"])
+        assert all(mould_support._clear(x, y, d / 2, box["keep_out"], 0) for x, y in des["support_pillars"])
+    register.update_part(pid, {"tool_inputs": {"mould_support": ms | {"pillars": [list(p) for p in good], "span_mm": span}}})
+    des = register.tool_designs(pid)[2][0][1]
+    assert not des.get("support_refit") and not any("placed again" in n for n in des["notes"])

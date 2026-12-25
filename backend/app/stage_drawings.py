@@ -1,0 +1,440 @@
+"""Files of the stage drawings (stage_parts.py): per stage the STEP of what goes in and what comes out, the 2D CAD (DXF), a
+picture and the PDF: drawing with numbered sizes and tolerances, and the inspection sheet with empty boxes for the measured
+values. Progressive: the strip layout station by station (PDF + DXF). all.pdf / all.zip = everything of the part."""
+
+from __future__ import annotations
+
+import io
+import math
+import zipfile
+from datetime import date
+
+import cadquery as cq
+
+from . import stage_parts
+from .stage_parts import COLOR_IN, COLOR_OUT, StageError
+
+KINDS = {"step": "stage_out.step", "input.step": "stage_in.step", "dxf": "drawing.dxf", "pdf": "drawing.pdf", "png": "picture.png"}
+SAMPLES = 5                                        # boxes for measured parts on the inspection sheet
+
+
+def _stage(b: dict, n: int) -> tuple:
+    if not 1 <= n <= len(b["stages"]):
+        raise StageError(f"There is no stage {n}: this part has {len(b['stages'])}.")
+    return b["stages"][n - 1], *b["solids"][n - 1]
+
+
+def picture(b: dict, n: int) -> bytes:
+    """What goes in (left) and what comes out (right), same scale."""
+    from .forging_draw import _png
+    s, a, o = _stage(b, n)
+    ba, bo = a.BoundingBox(), o.BoundingBox()
+    gap = 0.25 * max(ba.xlen, bo.xlen)
+    a = a.translate(cq.Vector(-ba.xmax - gap / 2, -ba.center.y, -ba.zmin))
+    o = o.translate(cq.Vector(-bo.xmin + gap / 2, -bo.center.y, -bo.zmin))
+    return _png([(a, COLOR_IN), (o, COLOR_OUT)], size=(900, 420), az=-62, el=38)
+
+
+def step(b: dict, n: int, which: str = "out") -> bytes:
+    from .tool_design import step_bytes
+    _s, a, o = _stage(b, n)
+    return step_bytes(a if which == "in" else o)
+
+
+# ---------- views with numbered sizes ----------
+
+def _fit(vs, W, H, gap=30):
+    top, front, side = vs
+    sc = min((W - 3 * gap) / (max(front["w"], top["w"]) + side["w"]), (H - 3 * gap) / (front["h"] + top["h"]))
+    nice = [1, 2, 2.5, 3, 4, 5, 7.5, 10, 15, 20, 25, 50, 100]
+    from reportlab.lib.units import mm
+    for k in nice:
+        if mm / k <= sc:
+            return (min(sc, 5 * mm) if k == 1 and sc > 2 * mm else mm / k), k
+    return sc, None
+
+
+def _balloon(d, x, y, no, theme, tx=None, ty=None):
+    from reportlab.graphics.shapes import Circle, Line, String
+    if tx is not None:
+        d.add(Line(x, y, tx, ty, strokeColor=theme["brand"], strokeWidth=0.5))
+        d.add(Circle(tx, ty, 1.2, fillColor=theme["brand"], strokeColor=theme["brand"], strokeWidth=0))
+    d.add(Circle(x, y, 6.5, fillColor=theme["brand"], strokeColor=theme["brand"], strokeWidth=0.4))
+    d.add(String(x, y - 2.6, str(no), fontSize=7.5, textAnchor="middle", fillColor=theme["white"] if "white" in theme else "#ffffff",
+                 fontName="Helvetica-Bold"))
+
+
+def _views(solid, sizes, W, H, theme):
+    """The three views with overall dimensions and a numbered balloon per size of the table."""
+    from reportlab.graphics.shapes import Drawing, PolyLine, String
+
+    from .drawings import _dim, views
+    vs = views(solid)
+    top, front, side = vs
+    gap = 34
+    sc, k = _fit(vs, W, H, gap)
+    H = (front["h"] + top["h"]) * sc + 3 * gap + 6                   # only the height the views need
+    d = Drawing(W, H)
+    places = {"TOP VIEW": (gap + 14, gap + front["h"] * sc + gap + 12), "FRONT VIEW": (gap + 14, gap),
+              "SIDE VIEW": (gap + 14 + max(front["w"], top["w"]) * sc + gap, gap)}
+    for v in vs:
+        px, py = places[v["title"]]
+        for poly in v["polys"]:
+            d.add(PolyLine([q for x, y in poly for q in (px + x * sc, py + y * sc)], strokeColor=theme["ink"], strokeWidth=0.5))
+        d.add(String(px, py - 24 if v["title"] != "TOP VIEW" else py + v["h"] * sc + 22, v["title"], fontSize=7, fillColor=theme["grey"]))
+    bb = solid.BoundingBox()
+    tx, ty = places["TOP VIEW"]
+    fx, fy = places["FRONT VIEW"]
+    nos = {z["at"]: z for z in sizes if isinstance(z["at"], str)}
+    text = lambda z: f"{z['nominal']:g}" + (" (ref)" if z["ref"] else f" ±{z['tol']:g}" if z["tol"] is not None else "")
+    if "L" in nos:
+        y = ty + top["h"] * sc + 9
+        _dim(d, tx, y, tx + top["w"] * sc, y, text(nos["L"]), theme)
+        _balloon(d, tx + top["w"] * sc + 10, y, nos["L"]["no"], theme)
+    if "W" in nos:
+        x = tx - 12
+        _dim(d, x, ty, x, ty + top["h"] * sc, "", theme)
+        d.add(String(tx - 14, ty - 9, text(nos["W"]), fontSize=7, textAnchor="middle", fillColor=theme["brand"]))
+        _balloon(d, x, ty + top["h"] * sc + 10, nos["W"]["no"], theme)
+    if "H" in nos:
+        x = fx - 12
+        _dim(d, x, fy, x, fy + front["h"] * sc, "", theme)
+        d.add(String(fx - 14, fy - 9, text(nos["H"]), fontSize=7, textAnchor="middle", fillColor=theme["brand"]))
+        _balloon(d, x - 14, fy + front["h"] * sc / 2, nos["H"]["no"], theme)
+    for at, frac in (("L2", 0.35), ("W2", 0.35)):
+        if at in nos:
+            z = nos[at]
+            if at == "L2":
+                y = ty + top["h"] * sc * frac
+                a = tx + (top["w"] - z["nominal"]) / 2 * sc
+                _dim(d, a, y, a + z["nominal"] * sc, y, "", theme)
+                _balloon(d, a + z["nominal"] * sc * 0.25, y, z["no"], theme)
+            else:
+                x = tx + top["w"] * sc * frac
+                a = ty + (top["h"] - z["nominal"]) / 2 * sc
+                _dim(d, x, a, x, a + z["nominal"] * sc, "", theme)
+                _balloon(d, x, a + z["nominal"] * sc * 0.75, z["no"], theme)
+    # balloons with a leader: sizes at the same point stand side by side
+    seen, right, right_side = {}, {}, {}
+    for z in sizes:
+        if z["at"] is None or isinstance(z["at"], str):
+            continue
+        if z["view"] == "side":                                        # a hole in the left / right wall: its numbers right of the side view
+            sx, sy = places["SIDE VIEW"]
+            x, y = sx + (z["at"][0] - bb.ymin) * sc, sy + (z["at"][1] - bb.zmin) * sc
+            key = ("side", round(x), round(y))
+            i = seen[key] = seen.get(key, -1) + 1
+            right_side.setdefault(key, len(right_side))
+            bx, by = sx + side["w"] * sc + 16 + 15 * i, sy + side["h"] * sc * 0.12 + 17 * right_side[key]
+            _balloon(d, bx, by, z["no"], theme, x, y) if i == 0 else _balloon(d, bx, by, z["no"], theme)
+            continue
+        px, py = (tx, ty) if z["view"] == "top" else (fx, fy)
+        v = top if z["view"] == "top" else front
+        x = px + (z["at"][0] - bb.xmin) * sc
+        y = py + (z["at"][1] - (bb.ymin if z["view"] == "top" else bb.zmin)) * sc
+        key = (round(x), round(y))
+        i = seen[key] = seen.get(key, -1) + 1
+        if z["view"] == "top" and not (0.02 < (x - px) / max(v["w"] * sc, 1) < 0.98 and 0.02 < (y - py) / max(v["h"] * sc, 1) < 0.98):
+            up, bx = 16, min(max(x + 14 + 15 * i, px + 6), px + v["w"] * sc + 14 + 15 * i)
+        elif z["view"] == "top":                                       # a size inside the part: its numbers stand beside the view
+            right.setdefault(key, len(right))
+            up, bx = 0, px + v["w"] * sc + 16 + 15 * i
+            _y = py + v["h"] * sc * 0.12 + 17 * right[key]
+            _balloon(d, bx, _y, z["no"], theme, x, y) if i == 0 else _balloon(d, bx, _y, z["no"], theme)
+            continue
+        else:
+            up, bx = 14 + front["h"] * sc - (y - py), min(max(x + 14 + 15 * i, px + 6), px + max(v["w"] * sc, 120) + 14 + 15 * i)
+        _balloon(d, bx, y + up, z["no"], theme, x, y) if i == 0 else _balloon(d, bx, y + up, z["no"], theme)
+    return d, (f"1:{k:g}" if k else "to fit")
+
+
+def _table(sizes, theme, st, width, measured: bool):
+    """The numbered sizes; measured = inspection sheet with empty boxes."""
+    from reportlab.lib import colors
+    from reportlab.platypus import Paragraph, Table, TableStyle
+    head = ["No.", "Size to check", "Qty", "Nominal", "Tolerance", "Smallest", "Largest"] + (
+        [f"Part {i}" for i in range(1, SAMPLES + 1)] + ["OK", "Not OK"] if measured else [])
+    rows = [head]
+    for z in sizes:
+        ref = z["ref"] or z["tol"] is None
+        u = z["unit"]
+        num = lambda v: "" if v is None else f"{v:.2f}{'°' if u == '°' else ''}"
+        rows.append([str(z["no"]), Paragraph(z["label"], st["c"]), str(z["qty"]), num(z["nominal"]), "reference" if ref else f"±{z['tol']:g}{'°' if u == '°' else ''}",
+                     num(z["min"]), num(z["max"])] + (["–" if ref else ""] * (SAMPLES + 2) if measured else []))
+    w = [0.05, 0.27, 0.05, 0.08, 0.08, 0.08, 0.08] + [0.045] * SAMPLES + [0.04, 0.045] if measured else [0.08, 0.40, 0.08, 0.12, 0.12, 0.10, 0.10]
+    t = Table(rows, colWidths=[width * x / sum(w) for x in w], repeatRows=1, rowHeights=None)
+    t.setStyle(TableStyle([("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7.5), ("FONT", (0, 1), (-1, -1), "Helvetica", 7.5), ("GRID", (0, 0), (-1, -1), 0.4, theme["border"]),
+                           ("BACKGROUND", (0, 0), (-1, 0), theme["alt"]), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ALIGN", (2, 0), (-1, -1), "CENTER"),
+                           ("TOPPADDING", (0, 1), (-1, -1), 4 if measured else 2), ("BOTTOMPADDING", (0, 1), (-1, -1), 4 if measured else 2),
+                           ("TEXTCOLOR", (0, 0), (-1, -1), colors.HexColor("#111827"))]))
+    return t
+
+
+def _fields(d, b, s):
+    return [("Part code", d["part_code"]), ("Part name", d["name"]), ("Material", f"{b['material'] or '—'}, t {b['thickness_mm']:g} mm"),
+            ("Goes in", f"{s['input']['name']} {s['input']['size']}, {s['input']['weight_g']:,.1f} g"),
+            ("Comes out", f"{s['output']['name']} {s['output']['size']}, {s['output']['weight_g']:,.1f} g"),
+            ("Scrap", f"{s['scrap_g']:,.1f} g ({s['scrap']})"), ("Die type", "Progressive" if b["mode"] == "progressive" else "Stage type"),
+            ("Date", date.today().isoformat())]
+
+
+def _stage_story(d, rev, b, n):
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image, KeepInFrame, PageBreak, Paragraph, Spacer, Table, TableStyle
+
+    from . import drawing_style
+    from .drawings import _meta_of, _styles
+    theme, _ss, st = _styles()
+    s, _a, o = _stage(b, n)
+    W = 396 * mm
+    head = lambda k: drawing_style.pdf_header(st, k, f"{d['part_code']} · {d['name']} · rev {rev.get('rev', '')} · {s['title']}")
+    dw, dh = 250 * mm, 178 * mm
+    view, scale = _views(o, s["sizes"], dw, dh, theme)
+    pic = Image(io.BytesIO(picture(b, n)), width=138 * mm, height=138 * 420 / 900 * mm)
+    side = [pic, Paragraph(f"<b>In:</b> {s['input']['name']}, {s['input']['size']}, {s['input']['weight_g']:,.1f} g &nbsp; → &nbsp; "
+                           f"<b>Out:</b> {s['output']['name']}, {s['output']['size']}, {s['output']['weight_g']:,.1f} g", st["c"]),
+            Paragraph(f"<b>Scrap:</b> {s['scrap_g']:,.1f} g ({s['scrap']})", st["c"]), Spacer(1, 2 * mm)]
+    table = _table(s["sizes"], theme, st, 138 * mm, False)
+    side += [KeepInFrame(138 * mm, 92 * mm, [table], mode="shrink")]
+    if s["note"]:
+        side += [Spacer(1, 2 * mm), Paragraph(s["note"], st["n"])]
+    body = Table([[view, side]], colWidths=[dw + 4 * mm, 142 * mm])
+    body.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
+    tol = f"{b['tol_class']} (same as the final part)"
+    block = lambda sheet: drawing_style.pdf_title_block(W, _fields(d, b, s), "sheet_metal", scale, sheet, f"{d['part_code']}-ST{n:02d}", rev.get("rev", ""), [],
+                                                         *_meta_of(d), general_tolerance=tol)
+    ok = Table([["Checked by", "", "Date", "", "Lot / batch", "", "Press / die no.", "", "Result: OK / Not OK", ""]],
+               colWidths=[W * x for x in (0.07, 0.13, 0.05, 0.1, 0.08, 0.13, 0.1, 0.13, 0.13, 0.08)], rowHeights=[9 * mm])
+    ok.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, theme["border"]), ("FONT", (0, 0), (-1, -1), "Helvetica", 7.5), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
+                           + [("BACKGROUND", (i, 0), (i, 0), theme["alt"]) for i in (0, 2, 4, 6, 8)]))
+    return [head("STAGE DRAWING" if b["mode"] != "progressive" else "STATION DRAWING"), Spacer(1, 2 * mm), body, Spacer(1, 2 * mm), block("1 / 2"), PageBreak(),
+            head("INSPECTION SHEET"), Spacer(1, 3 * mm), _table(s["sizes"], theme, st, W, True), Spacer(1, 2 * mm),
+            Paragraph("Measure the part at this stage and write each value in its box. Sizes marked reference are not checked. " + s["note"], st["c"]), Spacer(1, 3 * mm),
+            ok, Spacer(1, 3 * mm), block("2 / 2")]
+
+
+def _summary_story(d, rev, b):
+    """First page of all.pdf: every stage with what goes in, what comes out and the scrap."""
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Image, Paragraph, Spacer, Table, TableStyle
+
+    from . import drawing_style
+    from .drawings import _meta_of, _styles
+    theme, _ss, st = _styles()
+    rows = [["Stage", "Goes in", "g", "Comes out", "g", "Scrap g", "Scrap is", "Picture"]]
+    n = len(b["stages"])
+    ph = min(30.0, 185.0 / n)
+    for s in b["stages"]:
+        rows.append([Paragraph(f"<b>{s['title']}</b>", st["c"]), Paragraph(f"{s['input']['name']}<br/>{s['input']['size']}", st["c"]), f"{s['input']['weight_g']:,.1f}",
+                     Paragraph(f"{s['output']['name']}<br/>{s['output']['size']}", st["c"]), f"{s['output']['weight_g']:,.1f}", f"{s['scrap_g']:,.1f}",
+                     Paragraph(s["scrap"], st["c"]), Image(io.BytesIO(picture(b, s["no"])), width=ph * 900 / 420 * mm, height=ph * mm)])
+    t_ = b["total"]
+    rows.append(["Total", "", f"{t_['in_g']:,.1f}", "", f"{t_['out_g']:,.1f}", f"{t_['scrap_g']:,.1f}", "in = out + scrap", ""])
+    w = [78, 72, 18, 72, 18, 18, 48, 72]
+    t = Table(rows, colWidths=[x * mm for x in w])
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, theme["border"]), ("BACKGROUND", (0, 0), (-1, 0), theme["alt"]), ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 8),
+                           ("FONT", (0, 1), (-1, -1), "Helvetica", 8), ("FONT", (0, -1), (-1, -1), "Helvetica-Bold", 8), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                           ("TOPPADDING", (0, 0), (-1, -1), 1), ("BOTTOMPADDING", (0, 0), (-1, -1), 1)]))
+    f = [("Part code", d["part_code"]), ("Part name", d["name"]), ("Material", f"{b['material'] or '—'}, t {b['thickness_mm']:g} mm"),
+         ("Die type", "Progressive" if b["mode"] == "progressive" else "Stage type"), ("Order", b["sequence_source"] or "—"), ("Date", date.today().isoformat())]
+    return [drawing_style.pdf_header(st, "STAGES OF THE PART", f"{d['part_code']} · {d['name']} · rev {rev.get('rev', '')}"), Spacer(1, 3 * mm), t, Spacer(1, 3 * mm),
+            *[Paragraph(x, st["n"]) for x in b["notes"]],
+            drawing_style.pdf_title_block(396 * mm, f, "sheet_metal", "–", "1", f"{d['part_code']}-ST00", rev.get("rev", ""), [], *_meta_of(d),
+                                          general_tolerance=f"{b['tol_class']} (same as the final part)")]
+
+
+# ---------- strip layout station by station (progressive) ----------
+
+def _strip_geometry(b: dict) -> dict:
+    """Lines of the strip in mm: {views: [(station, polylines)], bands: [...], w, h}."""
+    from .drawings import edge_polylines, project
+    s = b["strip"]
+    pitch, width = s["pitch_mm"], s["width_mm"]
+    low = s["carrier_mm"] if s["carrier_side"] < 0 else 0.0
+    out = []
+    n = len(b["stages"])
+    carrier = (0.0, s["carrier_mm"]) if s["carrier_side"] < 0 else (width - s["carrier_mm"], width)
+    for k, (row, (_a, o)) in enumerate(zip(b["stages"], b["solids"])):
+        cell = abs(o.BoundingBox().xlen - pitch) < 0.01 and abs(o.BoundingBox().ylen - width) < 0.01
+        if not cell and s["turned"]:
+            o = o.rotate(cq.Vector(), cq.Vector(0, 0, 1), -90)
+        polys, (w, h) = project(edge_polylines(o), 0, 1)
+        if cell:
+            dx, dy = 0.0, 0.0
+        else:
+            dx = pitch / 2 - w / 2
+            dy = low + s["edge_mm"] + (width - s["carrier_mm"] - 2 * s["edge_mm"]) / 2 - h / 2
+        lines = [[(k * pitch + dx + x, dy + y) for x, y in p] for p in polys]
+        if not cell and k < n - 1 and s["carrier_mm"]:                    # the carrier that takes the part along, and its tab
+            y0, y1 = carrier
+            lines.append([(k * pitch, y0), ((k + 1) * pitch, y0), ((k + 1) * pitch, y1), (k * pitch, y1), (k * pitch, y0)])
+            r, px = s["pilot_mm"] / 2, k * pitch + pitch / 2
+            lines.append([(px + r * math.cos(a / 24 * math.pi * 2), (y0 + y1) / 2 + r * math.sin(a / 24 * math.pi * 2)) for a in range(25)])
+            ya, yb = (y1, dy) if s["carrier_side"] < 0 else (dy + h, y0)
+            lines += [[(px - 2, ya), (px - 2, yb)], [(px + 2, ya), (px + 2, yb)]]
+        out.append((row, lines))
+    return {"cells": out, "w": n * pitch, "h": width, "pitch": pitch}
+
+
+def _strip_story(d, rev, b):
+    from reportlab.graphics.shapes import Drawing, Line, PolyLine, String
+    from reportlab.lib.units import mm
+    from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
+
+    from . import drawing_style
+    from .drawings import _dim, _meta_of, _styles
+    theme, _ss, st = _styles()
+    g = _strip_geometry(b)
+    s = b["strip"]
+    W, H = 392 * mm, 128 * mm
+    sc = min((W - 60) / g["w"], (H - 60) / g["h"])
+    dr = Drawing(W, g["h"] * sc + 62)
+    ox, oy = (W - g["w"] * sc) / 2, 28
+    for k, (row, lines) in enumerate(g["cells"]):
+        for p in lines:
+            dr.add(PolyLine([q for x, y in p for q in (ox + x * sc, oy + y * sc)], strokeColor=theme["ink"], strokeWidth=0.5))
+        x = ox + k * g["pitch"] * sc
+        dr.add(Line(x, oy - 6, x, oy + g["h"] * sc + 6, strokeColor=theme["grey"], strokeWidth=0.4, strokeDashArray=[4, 2]))
+        _balloon(dr, x + g["pitch"] * sc / 2, oy + g["h"] * sc + 16, row["no"], theme)
+    x = ox + g["w"] * sc
+    dr.add(Line(x, oy - 6, x, oy + g["h"] * sc + 6, strokeColor=theme["grey"], strokeWidth=0.4, strokeDashArray=[4, 2]))
+    _dim(dr, ox, oy - 14, ox + g["pitch"] * sc, oy - 14, f"pitch {g['pitch']:.1f}", theme, side=-1)
+    _dim(dr, ox - 12, oy, ox - 12, oy + g["h"] * sc, "", theme)
+    dr.add(String(ox - 14, oy - 10, f"{g['h']:.1f}", fontSize=7, textAnchor="middle", fillColor=theme["brand"]))
+    dr.add(String(ox + g["w"] * sc, oy - 18, "feed →", fontSize=9, textAnchor="end", fillColor=theme["ink"]))
+    rows = [["Station", "What is done", "Comes out", "g", "Scrap g", "Scrap is"]]
+    for q in b["stages"]:
+        rows.append([str(q["no"]), Paragraph(q["title"].split(": ", 1)[-1], st["c"]), Paragraph(f"{q['output']['name']}, {q['output']['size']}", st["c"]),
+                     f"{q['output']['weight_g']:,.1f}", f"{q['scrap_g']:,.1f}", Paragraph(q["scrap"], st["c"])])
+    t = Table(rows, colWidths=[x * mm for x in (16, 120, 110, 24, 24, 102)])
+    t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, theme["border"]), ("BACKGROUND", (0, 0), (-1, 0), theme["alt"]), ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 8),
+                           ("FONT", (0, 1), (-1, -1), "Helvetica", 8), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("TOPPADDING", (0, 0), (-1, -1), 2), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    f = [("Part code", d["part_code"]), ("Part name", d["name"]), ("Material", f"{b['material'] or '—'}, t {b['thickness_mm']:g} mm"),
+         ("Strip", f"{s['width_mm']:.1f} mm wide, pitch {s['pitch_mm']:.1f} mm, {s['stations']} stations"),
+         ("Carrier / edge / bridge", f"{s['carrier_mm']:g} / {s['edge_mm']:g} / {s['bridge_mm']:g} mm"), ("Date", date.today().isoformat())]
+    k = mm / sc
+    return [drawing_style.pdf_header(st, "STRIP LAYOUT, STATION BY STATION", f"{d['part_code']} · {d['name']} · rev {rev.get('rev', '')}"), Spacer(1, 3 * mm), dr, Spacer(1, 2 * mm),
+            t, Spacer(1, 3 * mm), drawing_style.pdf_title_block(396 * mm, f, "sheet_metal", f"about 1:{k:.1f}", "1", f"{d['part_code']}-STRIP", rev.get("rev", ""), [], *_meta_of(d),
+                                                               general_tolerance=f"{b['tol_class']} (same as the final part)")]
+
+
+def _pdf(title: str, stories: list) -> bytes:
+    from reportlab.platypus import PageBreak
+
+    from .drawings import _doc
+    buf, flat = io.BytesIO(), []
+    for i, s in enumerate(stories):
+        flat += ([PageBreak()] if i else []) + s
+    _doc(buf, title).build(flat)
+    return buf.getvalue()
+
+
+def stage_pdf(d, rev, b, n) -> bytes:
+    return _pdf(f"Design to Cost — Stage {n} {d['part_code']}", [_stage_story(d, rev, b, n)])
+
+
+def strip_pdf(d, rev, b) -> bytes:
+    if not b["strip"]:
+        raise StageError("The strip layout station by station is for a progressive die: choose Progressive as the die type.")
+    return _pdf(f"Design to Cost — Strip layout {d['part_code']}", [_strip_story(d, rev, b)])
+
+
+def all_pdf(d, rev, b) -> bytes:
+    return _pdf(f"Design to Cost — Stage drawings {d['part_code']}", [_summary_story(d, rev, b)] + ([_strip_story(d, rev, b)] if b["strip"] else [])
+                + [_stage_story(d, rev, b, s["no"]) for s in b["stages"]])
+
+
+# ---------- DXF ----------
+
+def stage_dxf(d, rev, b, n) -> bytes:
+    import ezdxf
+
+    from .drawings import _dxf_bytes, _dxf_frame, views
+    s, _a, o = _stage(b, n)
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    for name, col in (("VIEWS", 7), ("SIZES", 5), ("TEXT", 5)):
+        doc.layers.add(name, color=col)
+    bb = o.BoundingBox()
+    x, tall = 0.0, 0.0
+    h = max(2.5, max(bb.xlen, bb.ylen) / 90)
+    for v in views(o):
+        for poly in v["polys"]:
+            msp.add_lwpolyline([(x + a, q) for a, q in poly], dxfattribs={"layer": "VIEWS"})
+        msp.add_text(v["title"], dxfattribs={"layer": "TEXT", "height": h}).set_placement((x, -4 * h))
+        msp.add_aligned_dim(p1=(x, 0), p2=(x + v["w"], 0), distance=-1.8 * h, dxfattribs={"layer": "SIZES"}, override={"dimtxt": h, "dimasz": h * 0.8}).render()
+        msp.add_aligned_dim(p1=(x, 0), p2=(x, v["h"]), distance=1.8 * h, dxfattribs={"layer": "SIZES"}, override={"dimtxt": h, "dimasz": h * 0.8}).render()
+        x += v["w"] + 14 * h
+        tall = max(tall, v["h"])
+    y = tall + (len(s["sizes"]) + 4) * 1.8 * h
+    msp.add_text(f"{s['title']} - sizes to check, tolerance {b['tol_class']} (same as the final part)", dxfattribs={"layer": "TEXT", "height": h * 1.2}).set_placement((0, y))
+    for z in s["sizes"]:
+        y -= 1.8 * h
+        tol = "reference" if z["tol"] is None else f"+/-{z['tol']:g}  ({z['min']:g} to {z['max']:g})"
+        unit = "deg" if z["unit"] == "°" else "mm"
+        label = z["label"].replace("Ø", "%%c")
+        msp.add_text(f"{z['no']}. {label}{f'  x{z["qty"]}' if z['qty'] > 1 else ''}: {z['nominal']:g} {unit}  {tol}", dxfattribs={"layer": "TEXT", "height": h}).set_placement((0, y))
+    _dxf_frame(doc, msp, s["title"], d, rev.get("rev", ""), [("Material", b["material"] or "-"), ("In / out / scrap g", f"{s['input']['weight_g']:g} / {s['output']['weight_g']:g} / {s['scrap_g']:g}")],
+               "sheet_metal")
+    return _dxf_bytes(doc)
+
+
+def strip_dxf(d, rev, b) -> bytes:
+    import ezdxf
+
+    from .drawings import _dxf_bytes, _dxf_frame
+    if not b["strip"]:
+        raise StageError("The strip layout station by station is for a progressive die: choose Progressive as the die type.")
+    g = _strip_geometry(b)
+    doc = ezdxf.new("R2010")
+    msp = doc.modelspace()
+    for name, col in (("STRIP", 7), ("STATIONS", 8), ("TEXT", 5)):
+        doc.layers.add(name, color=col)
+    h = max(3.0, g["w"] / 200)
+    for k, (row, lines) in enumerate(g["cells"]):
+        for p in lines:
+            msp.add_lwpolyline(p, dxfattribs={"layer": "STRIP"})
+        x = k * g["pitch"]
+        msp.add_line((x, -2 * h), (x, g["h"] + 2 * h), dxfattribs={"layer": "STATIONS"})
+        words, lines_ = row["title"].split(), [""]
+        for w_ in words:
+            if len(lines_[-1]) + len(w_) > max(8, g["pitch"] / h / 0.9):
+                lines_.append("")
+            lines_[-1] += w_ + " "
+        for i, tx in enumerate(lines_):
+            msp.add_text(tx.strip(), dxfattribs={"layer": "TEXT", "height": h}).set_placement((x + h, g["h"] + (2 + 1.6 * (len(lines_) - i)) * h))
+    msp.add_line((g["w"], -2 * h), (g["w"], g["h"] + 2 * h), dxfattribs={"layer": "STATIONS"})
+    _dxf_frame(doc, msp, "Strip layout", d, rev.get("rev", ""), [("Strip", f"{g['h']:.1f} wide, pitch {g['pitch']:.1f}, {len(g['cells'])} stations")], "sheet_metal")
+    return _dxf_bytes(doc)
+
+
+def file(part_id: int, n: int | None, kind: str) -> tuple[bytes, str]:
+    """(content, file name) of one stage file (n = None: strip.pdf, strip.dxf, all.pdf, all.zip)."""
+    d, rev, b = stage_parts.for_part(part_id)
+    code = d["part_code"]
+    if n is None:
+        makes = {"strip.pdf": lambda: strip_pdf(d, rev, b), "strip.dxf": lambda: strip_dxf(d, rev, b), "all.pdf": lambda: all_pdf(d, rev, b), "all.zip": lambda: _zip(d, rev, b)}
+        if kind not in makes:
+            raise StageError(f"There is no stage drawing file '{kind}'.")
+        return makes[kind](), f"{code}_{'strip_by_station' if kind.startswith('strip') else 'stage_drawings'}.{kind.split('.')[-1]}"
+    makes = {"step": lambda: step(b, n), "input.step": lambda: step(b, n, "in"), "dxf": lambda: stage_dxf(d, rev, b, n), "pdf": lambda: stage_pdf(d, rev, b, n),
+             "png": lambda: picture(b, n)}
+    if kind not in makes:
+        raise StageError(f"There is no stage drawing file '{kind}'.")
+    _stage(b, n)
+    return makes[kind](), f"{code}_stage{n:02d}_{KINDS[kind]}"
+
+
+def _zip(d, rev, b) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(f"{d['part_code']}_stage_drawings.pdf", all_pdf(d, rev, b))
+        if b["strip"]:
+            z.writestr(f"{d['part_code']}_strip_by_station.dxf", strip_dxf(d, rev, b))
+        for s in b["stages"]:
+            n = s["no"]
+            f = f"Stage {n:02d}/"
+            z.writestr(f + "goes_in.step", step(b, n, "in"))
+            z.writestr(f + "comes_out.step", step(b, n))
+            z.writestr(f + "drawing.dxf", stage_dxf(d, rev, b, n))
+    return buf.getvalue()

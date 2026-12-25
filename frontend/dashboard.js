@@ -202,7 +202,7 @@ function render() {
   $("tiles").innerHTML =
     tile("Parts", fmt(d.parts_total), `${d.variants.length} variant${d.variants.length === 1 ? "" : "s"}`) +
     tile("File missing", fmt(d.file_missing), "parts without a 3D file", d.file_missing > 0) +
-    tile("Open corrections", fmt(d.open_corrections), "from the design loop", d.open_corrections > 0) +
+    tile("Open corrections", fmt(d.open_corrections), "parts with a failed check (Simulation 1, 2, FEA)", d.open_corrections > 0) +
     tile("Parts with open risks", fmt(d.open_risks?.parts || 0), "failed check, Go with risk accepted", (d.open_risks?.parts || 0) > 0) +
     tile("CAPEX budget", inr(d.capex.budget_inr), "tools, moulds & machines") +
     tile("Tool & mould CAPEX" + (d.capex.tool_is_example ? " •" : ""), inr(d.capex.tool_cost_inr),

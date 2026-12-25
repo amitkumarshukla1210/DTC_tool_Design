@@ -233,5 +233,5 @@ def check_release(part_id: int) -> None:
     if r["can_release"]:
         return
     open_rows = [f"{t['name']}: {x['item']}" for t in r["tools"] for x in t["rows"] if x["blocks_release"]]
-    raise RegisterError("The tool design cannot be frozen yet. Open points in the toolmaker review (Tool design → Review): "
+    raise RegisterError("The tool design cannot be released yet. Open points in the toolmaker review (Tool design → Review): "
                         + "; ".join(open_rows[:5]) + (f" … and {len(open_rows) - 5} more" if len(open_rows) > 5 else "") + ".")

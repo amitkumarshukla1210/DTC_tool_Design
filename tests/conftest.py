@@ -55,7 +55,8 @@ def master_data_copy(tmp_path, monkeypatch, request):
     # Root cause of a test that failed only after two others (test_step_revisions): every test has a new empty project
     # database, so part ids start again at 1, but the background re-run kept its memory per part id - the new part 1 was
     # "run 10 minutes ago" (COOLDOWN_S) and was not run again. Each test starts with that memory empty.
-    from backend.app import fix_until_pass, step_runner
+    from backend.app import fix_until_pass, sim_jobs, step_runner
+    sim_jobs._JOBS.clear()          # the same for the background jobs (a job stopped by the user is not started again by itself)
     step_runner._RUNS.clear()
     step_runner._SEEN.clear()
     fix_until_pass._LAST.clear()

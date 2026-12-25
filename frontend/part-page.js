@@ -5,11 +5,11 @@ window.PartTabs = (function () {
   // owner's layout, 25 Dec 2026: the process flow on the left from top to bottom (the open step dark), the revisions of the open
   // step above its content (an earlier one = Obsolete, read only); below a line the files, revisions and history
   const SUB = {
-    input: "Input data", analysis: "Design analysis", sim: "Simulation 1", strip: "Strip layout", design: "Tool design", sim2: "Simulation 2",
+    input: "Input data", analysis: "Design analysis", sim: "Simulation 1", strip: "Strip layout", stages: "Stage drawings", design: "Tool design", sim2: "Simulation 2",
     fea: "FEA analysis", tool: "Tool / mould cost", bom: "Tool BOM", gross: "Gross weight", costing: "Part costing", pack: "Output pack",
     joints: "Joints", line: "Line balancing", fixture: "Fixtures", files: "Files", revisions: "Revisions", history: "History",
   };
-  const FLOW = ["input", "analysis", "sim", "strip", "design", "sim2", "fea", "tool", "bom", "gross", "costing", "pack"];
+  const FLOW = ["input", "analysis", "sim", "strip", "stages", "design", "sim2", "fea", "bom", "tool", "gross", "costing", "pack"];
   const MORE = ["joints", "line", "fixture", "files", "revisions", "history"];
   const STEP = { analysis: "design_analysis", sim: "sim1", strip: "strip_layout", design: "tool_design", sim2: "sim2", fea: "fea",
     tool: "tool_cost", bom: "tool_bom", gross: "gross_weight", costing: "part_cost" };
@@ -68,11 +68,12 @@ window.PartTabs = (function () {
   const has = (pane) => [...pane.children].some((c) => !c.classList.contains("pp-wait") && (c.textContent.trim() || c.querySelector("img,table,form,button")));
   function tabs() {
     const ps = panes();
+    noSim2(ps);
     const ok = (k) => ["input", "bom", "files", "history"].includes(k) || (k === "revisions" && !part?.is_assembly) || has(ps[k]) || (k === "fea" && ps.fea.children.length);
     const shown = TABS.filter(([k]) => ok(k)).map(([k]) => k);
     if (!shown.includes(active)) active = "input";
     const btn = (k) => {
-      const now = current(k);
+      const now = k === "sim2" && notNeeded() ? { name: "Not needed" } : current(k);
       return `<button type="button" role="tab" class="pp-step${k === active ? " on" : ""}" aria-selected="${k === active}" aria-controls="pane-${k}" data-ptab="${k}">
         <span>${esc(SUB[k])}</span>${now ? `<small>${esc(now.name)}${now.word ? ` · ${esc(now.word)}` : ""}</small>` : ""}</button>`;
     };
@@ -81,6 +82,17 @@ window.PartTabs = (function () {
     bar();
     Object.entries(ps).forEach(([k, el]) => { el.hidden = k !== active || !!old || (k === "input" && !!rev); });
     window.PartExtra?.show(active, part);
+  }
+
+  // Simulation 2 is shown for every part (owner, 25 Dec 2026: "there is no simulation 2 in this"): where no mould is filled, with the reason
+  const notNeeded = () => steps && part && steps.part_id === part.id && (steps.steps || []).find((x) => x.step === "sim2")?.state === "N/A";
+  function noSim2(ps) {
+    const had = ps.sim2.querySelector("[data-sim2-na]");
+    if (!notNeeded()) return void had?.remove();
+    if (had || has(ps.sim2)) return;
+    ps.sim2.insertAdjacentHTML("afterbegin", `<div class="card" data-sim2-na><h3 class="block-title" style="margin-top:0">Simulation 2 · Not needed for this part</h3>
+      <p>Simulation 2 checks how the material fills a mould. This part is not made in a mould that is filled, so there is nothing to calculate here.</p>
+      <p class="note">${part.sheet ? "The forming and crack check of a press part is in Simulation 1." : "The checks of this part are in Simulation 1 and FEA analysis, as far as its process has them."}</p></div>`);
   }
 
   // ---------- the revisions of the open step ----------

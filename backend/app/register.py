@@ -655,8 +655,44 @@ def set_status(part_id: int, status: str, comment: str = "") -> dict:
     return update_part(part_id, {"status": status, "status_comment": comment}, refresh=False)
 
 
+def release_tool_design(part_id: int, reason: str = "") -> dict:
+    """Release: the last status in one step (owner, 25 Dec 2026: the step revisions replaced the design loop). The toolmaker review can
+    still stop it; the drawings are then marked released with date and name, their data is locked, the design skills are kept."""
+    from . import drawing_data, tool_review
+    if drawing_data.release(part_id)["released"]:
+        raise RegisterError("The tool design is released already.")
+    if not (_latest_tool_cost_id(part_id)):
+        raise RegisterError("There is no tool design to release yet: make the tool design first.")
+    return update_part(part_id, {"status": tool_review.final_status(), "status_comment": str(reason or "").strip() or "Tool design released"},
+                       refresh=False, direct=True)
+
+
+def reopen_tool_design(part_id: int, reason: str) -> dict:
+    """Open a released tool design again, with a written reason: back to the status the part had before the release."""
+    from . import drawing_data, tool_review
+    if not drawing_data.release(part_id)["released"]:
+        raise RegisterError("The tool design is not released.")
+    reason = str(reason or "").strip()
+    if len(reason) < 5:
+        raise RegisterError("Write why the released tool design is opened again (at least a few words).")
+    final = tool_review.final_status()
+    with db.engine().connect() as conn:
+        rows = conn.execute(select(db.history.c.detail).where((db.history.c.entity == "part") & (db.history.c.entity_id == part_id) & (
+            db.history.c.action == "status_changed")).order_by(db.history.c.id.desc())).scalars().all()
+    before = next((r.get("old") for r in rows if (r or {}).get("new") == final), None)
+    codes = [s["code"] for s in register_setup.statuses()]
+    back = before if before in codes and before != final else (codes[-2] if len(codes) > 1 else final)
+    return update_part(part_id, {"status": back, "status_comment": reason}, refresh=False, direct=True)
+
+
+def _latest_tool_cost_id(part_id: int):
+    with db.engine().connect() as conn:
+        return conn.execute(select(func.max(db.tool_costs.c.id)).where(db.tool_costs.c.part_id == part_id)).scalar()
+
+
 def design_loop(part_id: int) -> dict:
     """Status flow of the part: current status, allowed next ones, and the timeline of status changes and revisions."""
+    from . import drawing_data
     d = part_detail(part_id, with_rm=False)
     sts = register_setup.statuses()
     st = {s["code"]: s for s in sts}
@@ -676,7 +712,7 @@ def design_loop(part_id: int) -> dict:
             "flow": [{"code": s["code"], "name": s["name"], "comment_required": bool(s.get("comment_required")),
                       "days": round(days.get(s["code"], 0), 2)} for s in sts],
             "next": register_setup.next_codes(cur) or [s["code"] for s in sts if s["code"] != d["status"]],
-            "back": _back_codes(d["status"]),
+            "back": _back_codes(d["status"]), "release": drawing_data.release(part_id),
             "timeline": timeline}
 
 
@@ -693,7 +729,7 @@ def _check_review_gate(part_id: int, new: str) -> None:
         design_skills.freeze(part_id)
 
 
-def update_part(part_id: int, data: dict, refresh: bool = True) -> dict:
+def update_part(part_id: int, data: dict, refresh: bool = True, direct: bool = False) -> dict:
     vals = _part_values(data)
     if vals.get("status"):
         _check_review_gate(part_id, vals["status"])
@@ -717,7 +753,7 @@ def update_part(part_id: int, data: dict, refresh: bool = True) -> dict:
         if "process" in changes:
             from . import scope
             scope.check_process(vals["process"])
-        if "status" in changes:
+        if "status" in changes and not direct:        # direct: Release / Open again (checked there; never from the data of a page)
             _check_status_change(old["status"], vals["status"], data.get("status_comment", ""))
         if changes:
             conn.execute(db.parts.update().where(db.parts.c.id == part_id).values(**vals))
@@ -727,7 +763,7 @@ def update_part(part_id: int, data: dict, refresh: bool = True) -> dict:
                                                            "comment": str(data.get("status_comment") or "").strip(),
                                                            "step_back": _is_step_back(old["status"], vals["status"])})
     if refresh and {"material", "process", "sourcing", "country", "costing_month", "rm_inputs", "tool_country",
-                    "tool_inputs", "annual_volume", "programme_life_years", "tool_life_shots", "fin_inputs"} & set(changes):
+                    "tool_inputs", "sheet_inputs", "annual_volume", "programme_life_years", "tool_life_shots", "fin_inputs"} & set(changes):
         refresh_costs([part_id], "part details changed")
     return part_detail(part_id)
 
@@ -1364,7 +1400,7 @@ def _rm_feed(part_id: int, d: dict, rev: dict, g: dict, t, family: str, part: di
                 t.add_input(f"in:{k}", label, v["value"], v.get("unit", "mm"), v.get("source"))
             part[k] = f"in:{k}"
             out["taken"].add(k)
-        progressive = d["process"] == "sheet_metal_progressive"
+        progressive = _progressive(d)
         try:
             st = feed_weight.strip(t, "in:thickness_mm", "in:blank_length_mm", "in:blank_width_mm", progressive)
         except feed_weight.FeedError as exc:
@@ -1685,7 +1721,8 @@ def _developed_blank(rev: dict, g: dict, thickness: float, shape=None) -> dict:
     from .geometry import blank_estimate, developed_blank, load_step
     # v2: main bend direction (stage 25 fix); v3: pressed ribs and formed holes filled flat first (stage 77b: they are
     # formed, not bent); older cached blanks are worked out again (the same blank for a part without ribs)
-    key = f"v3:{thickness:g}"
+    # v4: the open side of a tray is not a hole, and a drawn part has a drawn blank (equal area + trim allowance)
+    key = f"v4:{thickness:g}"
     cached = (g.get("dev_blank") or {}).get(key)
     if cached:
         return cached
@@ -1936,13 +1973,20 @@ def _sheet_context_live(part_id: int):
     return d, rev, shape, blank, res
 
 
+def _progressive(d: dict) -> bool:
+    """The strip carries the part (progressive die): the die type chosen on the part wins over its process, so the material per
+    part (RM cost) belongs to the same tool as the dies (before, a chosen die type changed the dies but not the strip)."""
+    mode = (d.get("sheet_inputs") or {}).get("mode")
+    return mode == "progressive" if mode else d["process"] == "sheet_metal_progressive"
+
+
 def _strip_rows(part_id: int, d: dict, blank: dict, t: float, part_volume_mm3: float) -> list[dict]:
     """Stage 74: the material per part for a stage tool (no carrier) and a progressive die (with carrier), from the chosen blank
     with the Strip rules - the same way the RM cost works out its gross weight. used = the row of the part's process (RM cost);
     rm_yield_pct = the material yield of the latest stored RM cost, which shows typed RM inputs if they differ."""
     from . import feed_weight
     net = part_volume_mm3 / t if t else 0.0
-    prog = d["process"] == "sheet_metal_progressive"
+    prog = _progressive(d)
     with db.engine().connect() as conn:
         row = conn.execute(select(db.rm_costs.c.version, db.rm_costs.c.trace).where(db.rm_costs.c.part_id == part_id)
                            .order_by(db.rm_costs.c.version.desc()).limit(1)).first()
@@ -1971,7 +2015,7 @@ def _layout(part_id: int):
     from . import sheet_layout
     d, rev, shape, blank, res = _sheet_context(part_id)
     t = res["features"]["t"]
-    fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, t)
+    fp = sheet_layout.for_sequence(sheet_layout.flat_pattern(shape, rev["geometry"], blank, t), [o["code"] for o in res["operations"]])
     sl = sheet_layout.strip_layout(fp, t, len(res["operations"]), float(rev["geometry"].get("volume_mm3") or 0) / t or None,
                                    [o["code"] for o in res["operations"]], res["mode"])
     return d, rev, fp, sl, res
@@ -1985,7 +2029,8 @@ def sheet_layout_result(part_id: int) -> dict:
 def _sheet_layout_live(part_id: int) -> dict:
     d, rev, fp, sl, res = _layout(part_id)
     return {"part_id": part_id, "rev": rev["rev"], "flat_pattern": fp, "strip": sl, "mode": res["mode"],
-            "strip_rows": res.get("strip_rows") or []}
+            "strip_rows": res.get("strip_rows") or [],
+            "operations": [o["code"] for o in res["operations"]], "recommended": res["recommended"]}
 
 
 def sheet_layout_file(part_id: int, kind: str) -> tuple[bytes, str]:
@@ -3843,6 +3888,22 @@ def _rm_rollup(bom: list[dict]) -> dict:
             "rm_is_example": any(b["child_part_id"] in example and rm.get(b["child_part_id"]) is not None for b in lines)}
 
 
+def failed_checks(conn, cond) -> dict:
+    """{part id: [names of the checks]} that failed at their latest revision (Simulation 1, Simulation 2, FEA) and do not go ahead with an
+    accepted risk: the open corrections (owner, 25 Dec 2026; before: the parts at the design-loop status 'Corrections required')."""
+    from .step_revs import CHECKS
+    sr, ra = db.step_revisions, db.risk_acceptances
+    top = select(sr.c.part_id, sr.c.step, func.max(sr.c.rev).label("rev")).group_by(sr.c.part_id, sr.c.step).subquery()
+    ok = select(ra.c.id).where((ra.c.part_id == sr.c.part_id) & (ra.c.step == sr.c.step) & ra.c.closed_at.is_(None)).exists()
+    out: dict = {}
+    for pid, step in conn.execute(
+            select(sr.c.part_id, sr.c.step).select_from(
+                sr.join(top, (sr.c.part_id == top.c.part_id) & (sr.c.step == top.c.step) & (sr.c.rev == top.c.rev))
+                .join(db.parts, db.parts.c.id == sr.c.part_id)).where(cond & (sr.c.result == "Fail") & sr.c.step.in_(CHECKS) & ~ok)):
+        out.setdefault(pid, []).append(_step_label(step))
+    return out
+
+
 def _step_label(step: str) -> str:
     from . import step_revs
     return step_revs.LABEL.get(step, step)
@@ -3878,13 +3939,14 @@ def dashboard(project_id: int) -> dict:
                    ra.c.accepted_by, ra.c.accepted_at)
             .select_from(ra.join(db.parts, db.parts.c.id == ra.c.part_id))
             .where(mine(ra.c.closed_at.is_(None))).order_by(ra.c.accepted_at.desc())).mappings()]
+        failed = failed_checks(conn, mine())
     variants = []
     for v in project["variants"]:
         bom = [b for b in variant_bom(v["id"]) if sv["visible"] is None or b["child_part_id"] in sv["visible"]]
         variants.append(v | {"bom_lines": len(bom), "unique_parts": len({b["child_part_id"] for b in bom}),
                              "bom_cost_inr": None} | _rm_rollup(bom))
     procs, srcs = register_setup.processes(), register_setup.sourcing()
-    corrections = sum(by_status.get(s["code"], 0) for s in statuses if s.get("is_open_correction"))
+    corrections = len(failed)
     costed_tools = [r for r in tool_rows if r["tool_capex_inr"] is not None]
     tools_missing = sum(1 for r in tool_rows if r["tool_capex_inr"] is None
                         and procs.get(r["process"], {}).get("part_type") in TOOLED
@@ -4002,7 +4064,7 @@ def _file_stamp(path) -> tuple:
 RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_cost_calculated", "piece_cost_calculated",
                        "supplier_added", "supplier_changed", "supplier_removed", "tool_review",
                        "step_revision", "risk_accepted", "fix_chosen",
-                       "fea_fix_approved", "fea_fix_until_pass",          # stage 78b: records of results / choices
+                       "fea_decision", "fea_fix_approved", "fea_fix_until_pass",          # stage 78b: records of results / choices
                        "mould_fix_approved",                              # stage 80: the record; the fixes are in tool_inputs
                        "blank_concept_approved")                          # stage 80 R5: the record; the concept is in sheet_inputs
 
@@ -4247,6 +4309,8 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
     """The tool designs, each checked against what the part needs (stage 78d design self-checks)."""
     from . import design_check
     d, rev, designs = _tool_designs_make(part_id, key)
+    from . import die_motion
+    die_motion.apply(designs)                      # does the part come out? the die opened step by step on the 3D design
     designs = design_check.apply(part_id, rev, designs)
     if key in (None, "mould", "pattern"):          # stage 78b: the shot (parts + feed system) measured for the gross weight
         from . import shot
@@ -4257,22 +4321,27 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
 def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
     """(part, revision, [(stage no, design)]) - every die stage of a sheet-metal part or the mould of a moulded part,
     designed in 3D from the current revision and the stored (else live) tool cost."""
-    from . import die_cost, die_support, mould_design, tool_design
+    from . import clamping, die_cost, die_support, mould_design, tool_design
     d = part_detail(part_id, with_rm=False)
     tr = tool_trace(part_id)
     if tr.get("dies"):
         from . import sheet_layout
         d, rev, shape, blank, res = _sheet_context(part_id)
-        fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])
+        fp = sheet_layout.for_sequence(sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"]),
+                                       [o["code"] for o in res["operations"]])
         sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]),
                                        float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None,
                                        [o["code"] for o in res["operations"]], res["mode"])
         plan = {p["key"]: p for p in die_cost.plan(res, {"strip": sl})}
         fp_prog = sheet_layout.turned(fp) if sl["best"]["feed"] == "along the blank width" else fp   # progressive: as the strip feeds
         out = []
+        press = tool_design.press_shape(shape) if fp.get("drawn") else shape      # long side of the part along the die
+        from . import station_plan
+        formed_bends = []                   # bends made by the dies before this one
         open_part = None                    # the drawing die found no punch region: the trim die need not look again
         for k, die in enumerate(tr["dies"], start=1):
             if key and die["key"] != key:
+                formed_bends += plan.get(die["key"], {}).get("bends") or []
                 continue
             info = die | {f: plan.get(die["key"], {}).get(f) for f in ("progressive", "stations", "pitch", "strip_w", "bends")}
             lines = [x for x in tr["lines"] if x.get("die_key") == die["key"]]
@@ -4280,14 +4349,20 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
             if info.get("progressive"):
                 fp, fp_die = fp_prog, fp
             elif info.get("bends") is not None and fp.get("bends"):      # stage 75: this bending die forms one bend group
-                fp, fp_die = fp | {"bends": [fp["bends"][i] for i in info["bends"] if i < len(fp["bends"])]}, fp
+                own = [i for i in info["bends"] if i < len(fp["bends"])]
+                fp, fp_die = fp | {"bends": [fp["bends"][i] for i in own], "prior": [fp["bends"][i] for i in formed_bends if i < len(fp["bends"])]}, fp
+                formed_bends += own
+            if set(die["ops"]) & {"bend"} and station_plan.goes_up(fp.get("bends") or []) and not fp.get("drawn"):
+                fp = station_plan.face_down(fp)                      # the steels push down: the part lies with its other face up
             try:
                 drawn = bool(fp.get("drawn"))
                 if "draw" in die["ops"]:
                     try:
-                        des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines)
-                        if info.get("progressive") and "cam_pierce" in die["ops"]:     # stage 78d: the cam station
-                            des = tool_design.add_cams(des, shape, res["features"]["t"], lines, ("Draw punch",), rename=False)
+                        if info.get("progressive") and drawn and res["features"].get("drawn"):
+                            des = tool_design.drawn_progressive_design(d, press, res["features"]["t"], info, lines, fp, fp_die,
+                                                                       sl["best"]["values"], [o["code"] for o in res["operations"]])
+                        else:
+                            des = tool_design.draw_die_design(d, press, res["features"]["t"], info, lines)
                         if des.pop("open_corners", False):        # formed in an open-corner die: no trim post either
                             open_part = tool_design.DesignError("The part is open at its corners (no closed punch region).")
                     except tool_design.DesignError as exc:
@@ -4309,7 +4384,7 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
                     try:
                         if open_part is not None:
                             raise open_part
-                        des = tool_design.draw_die_design(d, shape, res["features"]["t"], info, lines, trim=True)
+                        des = tool_design.draw_die_design(d, press, res["features"]["t"], info, lines, trim=True)
                     except tool_design.DesignError as exc:
                         try:                        # open part: trimmed flat, as a cutting die from the flat pattern
                             des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
@@ -4317,9 +4392,17 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
                             raise exc from None
                         des["notes"] = [f"Trim die: {exc} The part is open, so the trim die is designed as a cutting die "
                                         "from the flat pattern."] + list(des.get("notes") or [])
+                elif die["ops"] == ["pierce"] and fp.get("holes_after_draw"):       # pierced on the drawn, trimmed part
+                    try:
+                        des = tool_design.drawn_pierce_design(d, press, res["features"]["t"], info, lines, sl["best"]["values"])
+                    except tool_design.DesignError as exc:
+                        flat = fp | {"holes": fp["holes_after_draw"]}
+                        des = tool_design.die_design(d, flat, res["features"]["t"], info, lines, sl["best"]["values"])
+                        des["notes"] = [f"Piercing die after the draw: {exc} Designed on the flat pattern: the die designer adds the "
+                                        "nest for the drawn shape."] + list(des.get("notes") or [])
                 elif die["ops"] == ["cam_pierce"]:            # stage 78d: holes in the drawn wall, after the draw
-                    des = tool_design.cam_pierce_die_design(d, shape, res["features"]["t"], info, lines)
-                elif die["ops"] == ["bend"] and tool_design.u_shape(fp):
+                    des = tool_design.cam_pierce_die_design(d, press, res["features"]["t"], info, lines)
+                elif die["ops"] == ["bend"] and tool_design.u_shape(fp) and not fp.get("prior"):      # flanges bent before stand in a U die's way
                     des = tool_design.u_die_design(d, fp, res["features"]["t"], info, lines)
                 else:
                     des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
@@ -4338,7 +4421,12 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
         if key and not out:
             raise RegisterError(f"There is no die '{key}' in this tool cost.")
         from . import drawing_data
-        return d, rev, drawing_data.attach(part_id, out)
+        from . import die_fixing
+        for _, des in out:                         # screws and stop bolts first: the clamp slots and the drawings go round / show them
+            die_fixing.hold(des)
+        sups, cons = (die_support.current(d.get("sheet_inputs"))[k] for k in ("dies", "concepts"))
+        out = [(k, des if cons.get(des["key"]) else die_support.refit(des, sups.get(des["key"]))) for k, des in out]
+        return d, rev, drawing_data.attach(part_id, clamping.add(out, "sheet_metal"))
     part_type = (register_setup.processes().get(d["process"]) or {}).get("part_type")
     if part_type == "forging":                 # stage 71b: finisher, blocker, fuller, trim & pierce dies
         from . import forging_die
@@ -4352,7 +4440,7 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
             if not out:
                 raise RegisterError(f"There is no die '{key}' in this forging die set.")
         from . import drawing_data
-        return d, rev, drawing_data.attach(part_id, out)
+        return d, rev, drawing_data.attach(part_id, clamping.add(out, part_type))
     if part_type not in ("plastic", "die_casting", "eps", "blow", "foundry"):
         raise RegisterError(f"A detailed tool design is made for sheet-metal dies and for moulds (plastic, die casting, EPS, "
                             f"blow moulding); this part's process is {d['process']}.")
@@ -4378,7 +4466,7 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
     if part_type in mould_fix.TYPES:
         des = mould_fix.apply_design(des, mould_fix.current(d.get("tool_inputs")), des.get("ops"), part_type)
     from . import drawing_data
-    return d, rev, drawing_data.attach(part_id, [(1, des)])
+    return d, rev, drawing_data.attach(part_id, clamping.add([(1, des)], part_type))
 
 
 def _internals(des: dict) -> dict:
@@ -4599,7 +4687,7 @@ def crack_check_result(part_id: int) -> dict:
 def _crack_check_live(part_id: int) -> dict:
     from . import crack_check, sheet_layout
     d, rev, shape, blank, res = _sheet_context(part_id)
-    fp = sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"])
+    fp = sheet_layout.for_sequence(sheet_layout.flat_pattern(shape, rev["geometry"], blank, res["features"]["t"]), [o["code"] for o in res["operations"]])
     return crack_check.run(fp, res, shape) | {"part_id": part_id, "rev": rev["rev"]}
 
 

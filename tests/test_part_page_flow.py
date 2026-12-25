@@ -1,6 +1,7 @@
 """Owner's layout, 25 Dec 2026: the process steps on the left from top to bottom (the open one dark), the revisions of the open
 step above it. A step made again keeps its earlier revision as Obsolete: view and download only, for ever. Going on with the
 risk keeps the revision current. The output pack holds the final revision only. No result is calculated differently."""
+import copy
 import io
 import os
 import shutil
@@ -18,6 +19,7 @@ from sqlalchemy import select
 
 from backend.app import fea, output_pack, projects_db as db, register, step_revs, step_view
 from backend.app.main import app
+from tests.xl import load_workbook
 from tests.test_fea_all_dies import _sheet_part
 from tests.test_fix_until_pass import _fake
 from tests.test_restart_pages_show_kept import _free_port
@@ -207,10 +209,21 @@ def test_the_output_pack_holds_the_final_revision_only(monkeypatch):
     assert p.status_code == 200, p.text
     p = output_pack.wait(pid, p.json()["id"], 600)
     item = next(x for x in p["items"] if x["label"] == "FEA results")
-    assert item["status"] == "n/a" and "earlier (Obsolete)" in item["reason"], item
+    # line by line (25 Dec 2026): a die part the correction did not change keeps its result, the corrected shoes have none yet
+    left = [x for t in client.get(f"/api/parts/{pid}/fea").json()["tools"] for x in t["parts"]]
+    assert {x["out_of_date"] for x in left} == {True, False} and item["status"] == "done", item
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/parts/{pid}/output-packs/{p['id']}/pack.zip").content))
     assert any(n.lower().endswith((".step", ".stp")) for n in z.namelist())
-    assert not any("OBSOLETE" in n or "FEA_results" in n for n in z.namelist())
+    assert not any("OBSOLETE" in n for n in z.namelist())
+    book = load_workbook(io.BytesIO(z.read(next(n for n in z.namelist() if "FEA_results" in n))))
+    cells = [[str(c) for c in r] for r in book.active.iter_rows(values_only=True)]
+    assert sum("not checked on the final tool design yet" in r for r in cells) == sum(x["out_of_date"] for x in left)
+    # nothing of the final design checked at all (every part changed): left out, with the reason
+    old = copy.deepcopy(client.get(f"/api/parts/{pid}/fea").json())
+    for t in old["tools"]:
+        for x in t["parts"]:
+            x["out_of_date"] = True
+    assert not any(x["run"] for t in output_pack._final_fea(old)[0]["tools"] for x in t["parts"])
 
 
 def test_the_page_as_the_owner_drew_it(monkeypatch):

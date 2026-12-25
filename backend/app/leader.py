@@ -323,9 +323,10 @@ def view(project_id: int) -> dict:
     budget = project["capex_budget_inr"]
     capex |= {"budget_inr": budget, "left_inr": budget - capex["total_inr"] if budget and capex["total_inr"] is not None else None,
               "over_budget": bool(budget and capex["total_inr"] and capex["total_inr"] > budget)}
-    open_codes = {s["code"]: s["name"] for s in register_setup.statuses() if s.get("is_open_correction")}
-    corrections = [{"part_id": p["id"], "part_code": p["part_code"], "name": p["name"], "status": open_codes[p["status"]]}
-                   for p in parts.values() if p["status"] in open_codes]
+    with db.engine().connect() as conn:
+        failed = register.failed_checks(conn, db.parts.c.project_id == project_id)
+    corrections = [{"part_id": p["id"], "part_code": p["part_code"], "name": p["name"], "status": ", ".join(failed[p["id"]]) + " failed"}
+                   for p in parts.values() if p["id"] in failed]
     return {"project": project, "variants": variants, "capex": capex, "machines": machines, "plan": pl, "corrections": corrections,
             "scope": {"limited": sv["limited"], "hidden_parts": sv["hidden"], "note": sv["note"]},
             "parts_without_piece_cost": sum(1 for p in parts.values() if not p["is_assembly"] and p["piece_cost_inr"] is None
@@ -389,7 +390,7 @@ def to_excel(project_id: int) -> bytes:
           for i in v["plan"]["items"] for m in i["milestones"]]),
         ("Cash-out by month", ["Month", "Amount (INR)"], [list(x) for x in v["plan"]["by_month"]]),
         ("By supplier and country", ["Group", "Name", "Amount (INR)"], [["Supplier", k, a] for k, a in v["plan"]["by_supplier"]] + [["Country", k, a] for k, a in v["plan"]["by_country"]]),
-        ("Open corrections", ["Part", "Name", "Status"], [[c["part_code"], c["name"], c["status"]] for c in v["corrections"]]),
+        ("Open corrections", ["Part", "Name", "Failed check"], [[c["part_code"], c["name"], c["status"]] for c in v["corrections"]]),
     ]
     for i, (name, head, rows) in enumerate(sheets):
         ws = wb.active if i == 0 else wb.create_sheet()
@@ -443,6 +444,6 @@ def to_pdf(project_id: int) -> bytes:
               Paragraph("Cash-out timeline by month", h2),
               _table([["Month", "Amount (INR)"]] + [[m, f(a)] for m, a in v["plan"]["by_month"]], theme, [50 * mm, 50 * mm]),
               Paragraph(f"Open corrections: {len(v['corrections'])}", h2),
-              _table([["Part", "Name", "Status"]] + [[c["part_code"], c["name"], c["status"]] for c in v["corrections"]], theme) if v["corrections"] else Spacer(1, 1)]
+              _table([["Part", "Name", "Failed check"]] + [[c["part_code"], c["name"], c["status"]] for c in v["corrections"]], theme) if v["corrections"] else Spacer(1, 1)]
     doc.build(story)
     return buf.getvalue()

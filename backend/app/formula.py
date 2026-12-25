@@ -112,6 +112,7 @@ VARIABLE_HELP = {
     "op_trim": "Sheet-metal dies: trimming operations in the die",
     "op_cam_pierce": "Sheet-metal dies: cam piercing (holes in a drawn wall, after the draw) in the die",
     "cam_hole_count": "Holes in a drawn wall, pierced after the draw by a cam",
+    "pierce_drawn": "1 when the holes of the drawn bottom are pierced after the draw, else 0",
     "cam_hole_perimeter": "Total perimeter of the cam-pierced holes (mm)",
     # heat-exchanger fin dies (stage 57); stations, die_l, die_w and die_h above are the fin die's for part type fin
     "die_rows": "Fin dies: rows across the strip",
@@ -225,7 +226,7 @@ SAMPLE = {name: 1.0 for name in VARIABLE_HELP} | {
     "base_stack_h": 350, "base_weight_kg": 300, "hot_runner": 1, "density": 7.85,
     "part_volume_cm3": 40, "part_surface_cm2": 400, "part_box_cm3": 180,
     "annual_volume": 100000, "programme_years": 5, "programme_shots": 125000, "t": 2, "blank_l": 120, "blank_w": 60,
-    "blank_perimeter": 360, "hole_count": 2, "hole_perimeter": 60, "bend_len": 60, "die_bends": 1, "die_bend_len": 60, "flange_len": 20, "par_count": 2, "par_len_mm": 600, "shoe_extra_mm": 20, "pil_count": 4, "pil_d_mm": 40, "pil_h_mm": 100, "bplate_extra_mm": 10, "mf_vents": 1, "mf_overflows": 1, "mf_vacuum": 1, "mf_coolers": 1, "mf_squeeze": 1, "mf_gates": 1, "mf_risers": 1, "mf_chills": 1, "mf_preform": 1, "mf_base_cool": 1, "mf_pins": 1, "mf_preheat": 1, "pl_steps": 1, "us_cores": 1, "us_turns": 4, "us_rack": 1, "us_servo": 0, "us_hyd": 0, "bc_return": 1, "ribs": 2, "rib_len": 400, "rib_area": 2000, "rib_h": 3, "cam_hole_count": 1, "cam_hole_perimeter": 25, "die_l": 200, "die_w": 140,
+    "blank_perimeter": 360, "hole_count": 2, "hole_perimeter": 60, "bend_len": 60, "die_bends": 1, "die_bend_len": 60, "flange_len": 20, "par_count": 2, "par_len_mm": 600, "shoe_extra_mm": 20, "pil_count": 4, "pil_d_mm": 40, "pil_h_mm": 100, "bplate_extra_mm": 10, "mf_vents": 1, "mf_overflows": 1, "mf_vacuum": 1, "mf_coolers": 1, "mf_squeeze": 1, "mf_gates": 1, "mf_risers": 1, "mf_chills": 1, "mf_preform": 1, "mf_base_cool": 1, "mf_pins": 1, "mf_preheat": 1, "pl_steps": 1, "us_cores": 1, "us_turns": 4, "us_rack": 1, "us_servo": 0, "us_hyd": 0, "bc_return": 1, "ribs": 2, "rib_len": 400, "rib_area": 2000, "rib_h": 3, "cam_hole_count": 1, "cam_hole_perimeter": 25, "pierce_drawn": 1, "die_l": 200, "die_w": 140,
     "die_h": 25, "work_l": 120, "work_w": 60, "cut_len": 420, "punches": 3, "die_force_t": 40, "pitch": 125, "strip_w": 70,
     "die_rows": 66, "progressions": 4, "holes_per_stroke": 264, "row_pitch": 12.7, "hole_pitch": 16, "hole_d": 5.2, "foil_t": 0.095,
     "foil_w": 848, "feed": 64, "draw_steps": 3, "oil_stations": 6, "oil_nozzles": 36, "air_stations": 2, "air_nozzles": 18, "pipe_m": 6.4,

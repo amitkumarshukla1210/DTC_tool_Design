@@ -25,7 +25,7 @@ def _fn(src: str, head: str) -> str:
 
 def _run(script: str) -> dict:
     src = (ROOT / "frontend" / "parts.js").read_text(encoding="utf-8")
-    code = "const window = {};\n" + _fn(src, "function tdNo(") + _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + """
+    code = "const window = {};\n" + _fn(src, "function tdNo(") + _fn(src, "function feaWaitHtml(") + _fn(src, "async function feaLoad(") + _fn(src, "function feaDecision(") + _fn(src, "function feaDecideBar(") + "function feaDecideWire() {}\n" + """
 const boxes = {};
 const box = { innerHTML: "", querySelector(sel) { return sel === "[data-fea-wait]" && this.innerHTML.includes("data-fea-wait") ? {} : null; } };
 const retry = { handlers: [], addEventListener(ev, f) { this.handlers.push(f); } };

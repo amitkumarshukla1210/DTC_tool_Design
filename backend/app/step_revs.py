@@ -29,7 +29,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from . import projects_db as db
 
@@ -122,6 +122,8 @@ def _strip_layout(part_id, pt, ctx):
     fp = got.get("flat_pattern") or {}
     probs = (got.get("strip") or {}).get("problems") or []
     num = {"blank_l_mm": fp.get("length_mm"), "blank_w_mm": fp.get("width_mm"), "mode": got.get("mode")}
+    if fp.get("holes_after_draw"):              # the order changed what the blank is (no holes): said in the revision
+        num["order"] = ", ".join(got.get("operations") or [])
     sig = _h([ctx["rev_id"], num])
     if probs:
         return _r("Watch", "; ".join(probs), sig, num)
@@ -291,21 +293,26 @@ def _fea(part_id, pt, ctx):
     bad = [(tn, p) for tn, p in cur if p["run"].get("failed") or not p["run"].get("ok")]
     worst = max((p["run"].get("max_deflection_mm") or 0 for _, p in cur), default=0)
     loads = sorted({str(p["run"].get("load_source") or "") for _, p in cur})
-    drev = s["design_rev"] if not stale else max(int(p["run"].get("design_rev") or 0) for _, p in cur)
+    drev = s["design_rev"] if not stale else max(int(p["run"].get("checked_on", p["run"].get("design_rev")) or 0) for _, p in cur)
     num = {"design_rev": drev, "checked": len(cur), "of": len(parts), "over": len(bad), "max_defl_mm": worst}
     sig = _h([ctx["rev"], drev, loads])
     src = {"fea_runs": [p["run"]["id"] for _, p in cur]}
     pre = "made on an older tool design / load: " if stale else ""
-    if not stale and len(cur) < len(parts) and _fea_running(part_id, s):
-        # one check gives one revision: read while it runs, every finished die made a Fail revision of its own (owner's part, 25 Dec 2026: Rev.06)
-        return _r("Not run", f"FEA running: {len(cur)} of {len(parts)} parts checked" + (f", {len(bad)} over the limit so far" if bad else ""))
+    from . import fea_decisions
+    failed = fea_decisions.lines(s["tools"])
+    # lines that failed at their last check and do not go with risk: they block the outputs also while the FEA is to be run again
+    more = {"open_lines": [f"{x['tool']} / {x['name']}" for x in failed if x["decision"] != "risk"]}
+    if not stale and len(cur) < len(parts):
+        # one check gives one revision, when all its lines are there: read while it ran, every finished die made a Fail revision of its own
+        # (owner's part, 25 Dec 2026: Rev.06); the same after a Stop, or when only the corrected lines are still to be checked
+        return _r("Not run", ("FEA running" if _fea_running(part_id, s) else "FEA to be run") + f": {len(cur)} of {len(parts)} parts checked"
+                  + (f", {len(bad)} over the limit so far" if bad else "")) | more
     if bad:
         why = ", ".join(f"{tn} / {p['name']} ({_fea_why(p['run'])})" for tn, p in bad[:4])
-        return _r("Fail", f"{pre}tool design Rev{drev:02d}: over the limit: {why}", sig, num, src, stale=stale)
+        return _r("Fail", f"{pre}tool design Rev{drev:02d}: over the limit: {why}", sig, num, src, stale=stale) | more | (
+            {} if stale else {"lines": failed})
     if stale:
         return _r("Pass", f"{pre}{len(cur)} parts within the limits on tool design Rev{drev:02d}", sig, num, src, stale=True)
-    if len(cur) < len(parts):
-        return _r("Not run", f"FEA run on {len(cur)} of {len(parts)} parts of tool design Rev{s['design_rev']:02d}")
     return _r("Pass", f"{len(cur)} parts within the limits on tool design Rev{s['design_rev']:02d}", sig, num, src)
 
 
@@ -492,6 +499,9 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
                 if k == "tool_cost" and last is not None and "tool_bom" in obs and obs["tool_bom"]["result"] != "N/A" and _derived_stale(k, last, cur):
                     obs["tool_bom"] = _r("Not run", "the tool cost is of an earlier tool design: run it again")     # the BOM is that cost's BOM
             _close_risks(conn, part_id, rows, who)
+            if (obs.get("fea") or {}).get("lines") and rows.get("fea"):
+                from . import fea_decisions
+                fea_decisions.sync_risk(conn, part_id, obs["fea"]["lines"], rows["fea"][-1])
         _keep(part_id, obs, rows)
     _GATE_MEMO.pop(part_id, None)
     if user not in ("auto re-run", "output pack"):
@@ -642,7 +652,7 @@ def _states(obs: dict, rows: dict, keys) -> list[dict]:
         if risk and state == "Fail":
             state = "Risk"
         out.append({"step": k, "label": LABEL[k], "state": state, "now": now, "check": k in CHECKS,
-                    "latest": _public(last), "revisions": [_public(h) for h in reversed(hist)], "risk": risk})
+                    "open_lines": (o or {}).get("open_lines") or [], "latest": _public(last), "revisions": [_public(h) for h in reversed(hist)], "risk": risk})
     return out
 
 
@@ -680,7 +690,12 @@ def _gate_from(steps: list[dict]) -> dict:
         if not s["check"]:
             continue
         last = s["latest"] or {}
-        if s["state"] == "Fail":
+        if s.get("open_lines"):                          # FEA: every failed line needs a pass or a Go with risk (owner, 25 Dec 2026)
+            n = len(s["open_lines"])
+            blocked.append({"step": s["step"], "label": s["label"], "rev": last.get("rev"), "lines": s["open_lines"],
+                            "detail": f"{n} failed line{'' if n == 1 else 's'} without a pass or a Go with risk: {', '.join(s['open_lines'][:4])}"
+                                      + (f" and {n - 4} more" if n > 4 else "")})
+        elif s["state"] == "Fail":
             blocked.append({"step": s["step"], "label": s["label"], "rev": last.get("rev"), "detail": last.get("detail") or s["now"]})
         elif s["state"] == "Risk":
             r = s["risk"]
@@ -691,8 +706,11 @@ def _gate_from(steps: list[dict]) -> dict:
     warn = [f"RISK ACCEPTED: {x['label']} Rev{x['rev']:02d} Fail ({x['detail'][:160]}) - accepted by {x['by']} on {x['at'][:10]}: "
             f"{x['reason']}" for x in risky]
     warn += [f"Made without check: {x['label']} {x['state'].lower()}" for x in not_run]
-    msg = ("Blocked: " + "; ".join(f"{x['label']} Rev{x['rev']:02d} Fail ({x['detail'][:200]})" for x in blocked)
-           + ". Choose Fix (back into the loop) or Go with risk (with a reason) on the part's Revisions tab.") if blocked else ""
+    where = [t for on, t in ((any(not x.get("lines") for x in blocked), "Choose Fix (back into the loop) or Go with risk (with a reason) on the "
+                              "part's Revisions tab."), (any(x.get("lines") for x in blocked), "On the FEA page choose Do correction or Go with "
+                              "risk for each failed line; a corrected line must pass its new check.")) if on]
+    msg = ("Blocked: " + "; ".join(x["label"] + (f" Rev{x['rev']:02d}" if x["rev"] is not None else "") + f" Fail ({x['detail'][:200]})"
+                                   for x in blocked) + ". " + " ".join(where)) if blocked else ""
     return {"blocked": blocked, "risks": risky, "not_run": not_run, "warnings": warn, "message": msg}
 
 
@@ -708,6 +726,7 @@ def gate(part_id: int) -> dict:
     with db.engine().connect() as conn:
         nr = list(conn.execute(select(db.risk_acceptances.c.id, db.risk_acceptances.c.closed_at)
                                .where(db.risk_acceptances.c.part_id == part_id)))
+        nr.append(conn.execute(select(func.max(db.fea_decisions.c.id)).where(db.fea_decisions.c.part_id == part_id)).scalar())
     key = (saved_files.state_hash(saved_files.part_state(part_id)), str(nr))
     hit = _GATE_MEMO.get(part_id)
     if hit and hit[0] == key and time.time() - hit[1] < GATE_MEMO_S:
@@ -752,6 +771,16 @@ def go_with_risk(part_id: int, step: str, reason: str, user: dict | None) -> dic
         raise StepError(f"{LABEL[step]} is {s['state']}, not Fail: there is no risk to accept.")
     last = s["latest"]
     who = (user or {}).get("username") or (user or {}).get("name") or register.user()
+    if step == "fea":                                # the same choice for every line that has none yet (FEA page: line by line)
+        from . import fea, fea_decisions
+        rows = [x for x in fea_decisions.lines(fea.summary(part_id)["tools"]) if not x["out_of_date"] and x["decision"] != "risk"]
+        fea_decisions.save(part_id, [{"run_id": x["run_id"], "decision": "risk", "reason": reason} for x in rows], who)
+        st = refresh(part_id)
+        risk = next(x for x in st["steps"] if x["step"] == step)["risk"] or {}
+        with db.engine().begin() as conn:
+            register._log(conn, "part", part_id, "risk_accepted", {"step": step, "rev": last["rev"], "reason": reason[:300],
+                                                                   "detail": (last["detail"] or "")[:300]})
+        return {"risk_id": risk.get("id")} | st
     with db.engine().begin() as conn:
         rid = conn.execute(db.risk_acceptances.insert().values(
             part_id=part_id, step=step, step_rev_id=last["id"], step_rev=last["rev"], part_rev=last["part_rev"], reason=reason[:1000],

@@ -162,8 +162,7 @@ def pdf_title_block(width: float, rows: list[tuple[str, str]], part_type: str = 
     rel_rows = []
     if release is not None:
         approved = release["by"] if release["released"] else s["approved"]
-        red = "" if release["released"] else "<font color='#374151'><b>NOT RELEASED</b></font> · "
-        rel_rows = [[P("Released", bold), P(release["date"] if release["released"] else f"{red}design loop: {release['status']}")]]
+        rel_rows = [[P("Released", bold), P(release["date"] if release["released"] else "<font color='#374151'><b>NOT RELEASED</b></font>")]]
     right = Table([[P("General tolerance", bold), P(general_tolerance or tol["general_tolerance"])],
                    [P("Projection", bold), _projection_symbol(6 * mm, first)],
                    [P("Scale", bold), P(scale or "as shown")], [P("Sheet", bold), P(sheet)],
@@ -266,7 +265,7 @@ def dxf_frame(doc, msp, w: float, h: float, title: str, rows: list[tuple[str, st
     rel = []
     if release is not None:
         approved = release["by"] if release["released"] else s["approved"]
-        rel = [("Released", release["date"] if release["released"] else f"NOT RELEASED (design loop: {release['status']})")]
+        rel = [("Released", release["date"] if release["released"] else "NOT RELEASED")]
     fields = [("Title", title), ("Drawing no.", drawing_no), ("Rev", rev or "-")] + list(rows) + [
         ("General tolerance", general_tolerance or tol["general_tolerance"]), ("Projection", s["projection"]), ("Scale", scale), ("Sheet", sheet),
         ("Drawn", f"{s['drawn']} {date.today().isoformat()}"), ("Checked", s["checked"]), ("Approved", approved)] + rel

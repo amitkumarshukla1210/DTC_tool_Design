@@ -45,7 +45,7 @@ NOT_SAVED = (re.compile(r"^fea/\d+\.png$"), re.compile(r"^sim-runs/"), re.compil
              re.compile(r"^steps/"),                    # an earlier revision of a step: kept with the revision itself
              re.compile(r"^files/"))                    # already saved runs and uploads, and the saved files themselves
 OWN_TABLES_SKIPPED = {"saved_files", "output_packs", "output_pack_auto",   # the files made, not their inputs
-                      "step_revisions", "risk_acceptances", "step_snapshots"}                 # stage 78b: records of results, not inputs
+                      "step_revisions", "risk_acceptances", "step_snapshots", "fea_decisions"}                 # stage 78b: records of results, not inputs
 CACHE_BUSTERS = ("t", "_", "fresh")                     # query parameters a page adds only to get a fresh picture / file
 NOT_AUTO = ("software", "master")                       # groups that alone do not make a file again (stage 74c)
 GROUP_LABELS = {"part": "part data", "project": "project", "inserts": "insert parts", "master": "master data / rates",
@@ -256,7 +256,7 @@ LABELS = [(r"^tool-design\.pdf", "Tool design: drawing set (PDF)"), (r"^tool-des
           (r"^country-comparison/export", "Country comparison"), (r"^drawing\.", "Part drawing"),
           (r"^tool-drawing\.", "Tool concept drawing"), (r"^po-pack", "PO pack"), (r"^forming-simulation", "Forming simulation"),
           (r"^simulation/", "Simulation report / video"), (r"^correction", "3D correction"), (r"^production-data", "Production data"),
-          (r"^process-parameters", "Process parameters"), (r"^drawing-data", "Drawing data"), (r"^sheet-layout", "Blank / strip layout")]
+          (r"^process-parameters", "Process parameters"), (r"^drawing-data", "Drawing data"), (r"^sheet-layout", "Blank / strip layout"), (r"^stage-drawings", "Stage drawings")]
 
 
 def label(key: str) -> str:

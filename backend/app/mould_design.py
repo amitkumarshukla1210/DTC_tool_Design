@@ -18,6 +18,8 @@ design for the mould designer to check: gates, runners, slides, lifters and vent
 
 from __future__ import annotations
 
+import math
+
 import cadquery as cq
 
 from .tool_design import Comp, DesignError, Plate, Rules, _line, _mat, _pillar_d, _round_up
@@ -538,6 +540,12 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
                          f"{mould_systems.value(systems, 'eject_stroke', 0):.0f} mm pushes the part off the core.")
             tsp = round(need, 1)
     pocket_l, pocket_w = val("v:pocket_l", il), val("v:pocket_w", iw)
+    if tc and ha > ta + tc / 2:
+        # the cavity insert must be covered: the A plate grows until half of the clamp plate is left behind the insert
+        up = _round_up(ha - tc / 2, 5)
+        notes.append(f"A plate raised from {ta:g} to {up:g} mm: the cavity insert is {ha:.0f} mm high and stood out of the mould base "
+                     f"({b.get('size_code', '')}). Shut height grows by {up - ta:g} mm; the price of the base stays the catalogue one: ask the maker for the higher plate.")
+        ta = up
     da = min(ha, ta)
     dbk = min(hb, tb)
     if ha > ta + 0.5:
@@ -575,6 +583,11 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
         B.hole(x + L / 2, y + W / 2, pd, "fit", f"Ø{pd:g} {rules.text('fit_bush')} guide pillar seat")
     # ejector system
     epd = rules("ejector_pin_d_mm")
+    if tej and part_type in ("plastic", "die_casting"):
+        from .mould_seats import STD_PIN, size_for
+        epd0, epd = epd, size_for(epd, bb.zmax - (z_bc + tc + tej / 2), rules("ejector_pin_slender", 80), STD_PIN)
+        if epd > epd0:
+            notes.append(f"Ejector pins Ø{epd:g} instead of Ø{epd0:g}: at this length a thinner pin buckles (Design rules ejector_pin_slender).")
     pitch = rules("ejector_pitch_mm")
     pins = []
     max_pins = rules("ejector_max_pins", 48)
@@ -608,8 +621,14 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     if sprue:
         TC.hole(L / 2, W / 2, sprue_d, "fit", f"Ø{sprue_d:g} sprue bush seat")
         A.hole(L / 2, W / 2, sprue_d * 0.75, "thru", f"Ø{sprue_d * 0.75:g} sprue bush body")
+    # clamp plate screws in the corners, moved along the edge until they are clear of the guide bush seat
+    px, py = L / 2 - pe, W / 2 - pe
+    need = bush_od / 2 + 0.8 * sd + 1.5
+    dy = abs(py - (W / 2 - se))
+    sx = se if math.hypot(px - (L / 2 - se), dy) >= need else L / 2 - (px - math.sqrt(max(need ** 2 - dy ** 2, 0)))
+    corner = ((sx, se), (L - sx, se), (sx, W - se), (L - sx, W - se))
     if tc:
-        for (x, y) in ((se, se), (L - se, se), (se, W - se), (L - se, W - se)):
+        for (x, y) in corner:
             TC.hole(x, y, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
             A.hole(x, y, sd * 0.85, "tap", f"M{sd:g} tapped", depth=2 * sd)
         comps_plates.append(TC.comp("Top clamp plate", [(-L / 2, -W / 2, z_tc)], material=base_mat, make=base_make, color="shoe",
@@ -698,7 +717,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     if sprue:
         _sprue_parts(comps, lines, sprue_d, ring_d, ta, tc, ha, z_tc)
     if tc:
-        _clamp_screws(comps, sd, se, tc, L, W, z_tc)
+        _clamp_screws(comps, sd, corner, tc, L, W, z_tc)
     # process features: gates / runners / hot runner / shot sleeve / overflows, slides, lifters, EPS chambers, blow inserts
     from . import mould_features
     ctx = {"part_type": part_type, "rules": rules, "lines": lines, "val": val, "comps": comps, "notes": notes, "part": s, "bb": bb,
@@ -708,6 +727,8 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
            "systems": systems, "cooling": cooling, "pocket_l": pocket_l, "side_holes": sp.get("side_holes") or [],
            "split": sp}
     mould_features.apply(ctx)
+    from . import mould_seats                    # every part that goes through a plate has its hole, every insert its screws
+    mould_seats.apply(comps, sd, pl, notes, rules("screw_slender", 25))
     # the moulded part (reference)
     comps.append(Comp("Moulded part (reference)", s, [(x, y, 0.0) for x, y in cells], kind="ref", size=(bb.xlen, bb.ylen, bb.zlen),
                       color="ref", drawing="none"))
@@ -766,12 +787,12 @@ def _sprue_parts(comps, lines, sprue_d, ring_d, ta, tc, ha, z_tc):
                       size=(ring_d, ring_d, 10), color="std", drawing="none"))
 
 
-def _clamp_screws(comps, sd, se, tc, L, W, z_tc):
+def _clamp_screws(comps, sd, corner, tc, L, W, z_tc):
     def screw(d, Ls):
         return cq.Workplane("XY").circle(d / 2).extrude(Ls).union(cq.Workplane("XY").workplane(offset=Ls).circle(0.75 * d).extrude(d)).val()
     Ls = _round_up(tc - (sd + 1) + 1.5 * sd, 5)
     comps.append(Comp(f"Socket head cap screw M{sd:g} × {Ls:g}", screw(sd, Ls).rotate((0, 0, 0), (1, 0, 0), 180),
-                      [(x - L / 2, y - W / 2, z_tc + tc - (sd + 1)) for x, y in ((se, se), (L - se, se), (se, W - se), (L - se, W - se))],
+                      [(x - L / 2, y - W / 2, z_tc + tc - (sd + 1)) for x, y in corner],
                       kind="std", std=f"ISO 4762 M{sd:g} × {Ls:g} - 12.9", size=(1.5 * sd, 1.5 * sd, Ls + sd), color="screw", drawing="none"))
 
 
@@ -916,6 +937,8 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
                           size=(L, W, h), drawing="solid", notes=[f"Wall {fw:g} mm; pin lugs at the ends"]))
     comps.append(Comp(f"Flask pin Ø{pd:g}", cq.Solid.makeCylinder(pd / 2, hc + hd + tp), [(x, y, pl - tp / 2 - hd) for x, y in pins], kind="std",
                       std=f"Flask pin Ø{pd:g} {rules.text('fit_pillar')}", size=(pd, pd, hc + hd + tp), color="std", drawing="none"))
+    from . import mould_seats
+    mould_seats.seats(comps)                    # the pins go through the flasks and the match plate
     comps.append(Comp("Casting (reference)", s, [(cx, cy, 0.0) for cx, cy in cells], kind="ref", size=(bb.xlen, bb.ylen, bb.zlen),
                       color="ref", drawing="none"))
     order = [c for c in comps if c.kind == "made"] + [c for c in comps if c.kind == "std"] + [c for c in comps if c.kind == "ref"]

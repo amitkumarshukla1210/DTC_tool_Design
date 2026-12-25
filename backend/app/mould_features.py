@@ -808,12 +808,12 @@ def _eps(ctx):
                           std=f"EPS fill injector (fill gun) Ø{idd:g}", size=(idd, idd, h), color="std", drawing="none"))
     # stage 46: pneumatic ejectors from the core-side chamber to the part (count and stroke: Mould systems)
     nej = mould_systems.value(ctx.get("systems"), "eps_ejectors", None)
+    elocs = []
     if nej:
         per = max(1, int(round(nej)))
         ed = R("ejector_pin_d_mm", 20)
         cols_ = max(1, int(math.ceil(math.sqrt(per))))
         rows_ = max(1, math.ceil(per / cols_))
-        elocs = []
         for cx, cy in cells:
             for k in range(per):
                 x = ((k % cols_) + 0.5) / cols_ - 0.5
@@ -840,9 +840,14 @@ def _eps(ctx):
                 x = bb.xmin + (i + 0.5) * bb.xlen / nx
                 y = bb.ymin + (j + 0.5) * bb.ylen / ny
                 zs = _hits(s, x, y)
+                # the whole vent lies on one flat face, not half under a core pin or over an edge
+                rim = [_hits(s, x + dx * vd / 2, y + dy * vd / 2) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+                flat = lambda f: all(q and abs(f(q) - f(zs)) < 0.5 for q in rim)
                 if zs:
-                    vlocs.append((cx + x, cy + y, max(zs)))
-                    vlocs.append((cx + x, cy + y, min(zs) - 6))
+                    if flat(max) and all(math.dist((cx + x, cy + y), q[:2]) > (vd + idd) / 2 + 3 for q in locs):
+                        vlocs.append((cx + x, cy + y, max(zs)))
+                    if flat(min) and all(math.dist((cx + x, cy + y), q[:2]) > (vd + R("ejector_pin_d_mm", 20)) / 2 + 3 for q in elocs):
+                        vlocs.append((cx + x, cy + y, min(zs) - 6))          # a vent never cuts into an ejector or a fill gun
     vl = _line(ctx["lines"], "Steam vent")
     if vlocs:
         comps.append(Comp(f"Steam vent Ø{vd:g}", cq.Solid.makeCylinder(vd / 2, 6), vlocs, kind="std", make=vl.get("make") or "",
@@ -864,8 +869,19 @@ def _blow(ctx):
     neck_low = a0 <= a1
     nl, bl = R("neck_insert_mm", 30), R("base_insert_mm", 25)
     zl, zh = pl - ctx["hb"], pl + ctx["ha"]
-    made = []
+    # the inside of the bottle is air: the neck is opened with its own bore, then the steel the part encloses is taken out
+    ax, tip0 = (1 if neck_low else -1), (bb.xmin if neck_low else bb.xmax) if along_x else (bb.ymin if neck_low else bb.ymax)
+    at = lambda u: cq.Vector(u, 0, pl) if along_x else cq.Vector(0, u, pl)
+    rn = min(s.distance(cq.Vertex.makeVertex(*at(tip0 + ax * u).toTuple())) for u in (1, nl / 2, nl))
     for cx, cy in cells:
+        if rn > 0.5:
+            cut(comps, ("Cavity insert", "Core insert"),
+                cq.Solid.makeCylinder(rn + 0.02, nl + 2, at(tip0 - ax), cq.Vector(ax, 0, 0) if along_x else cq.Vector(0, ax, 0)).translate(cq.Vector(cx, cy, 0)))
+    for c in comps:
+        if c.kind == "made" and c.name.startswith(("Cavity insert", "Core insert")) and len(c.shape.Solids()) > 1:
+            c.shape = max(c.shape.Solids(), key=lambda x: x.Volume())
+    made = []
+    for k, (cx, cy) in enumerate(cells, start=1):
         lo = (bb.xmin if along_x else bb.ymin)
         hi = (bb.xmax if along_x else bb.ymax)
         for name, at_lo, length in (("Neck insert", neck_low, nl), ("Base (push-up) insert", not neck_low, bl)):
@@ -877,19 +893,31 @@ def _blow(ctx):
                 y0 = (cy - ctx["iw"] / 2) if at_lo else (cy + hi - length)
                 y1 = (cy + lo + length) if at_lo else (cy + ctx["iw"] / 2)
                 box = _box(cx - ctx["il"] / 2, y0, zl, cx + ctx["il"] / 2, y1, zh)
+            # one half in each mould half (it opens at the parting plane), with the cooling channels of the block it is cut from
+            for half in ("Cavity insert", "Core insert"):
+                parts = [x for c in comps if c.kind == "made" and c.name.startswith(half) for q in c.locs
+                         for x in c.shape.translate(cq.Vector(*q)).intersect(box).Solids()]
+                if parts:
+                    made.append((f"{name} ({'cavity' if half.startswith('Cav') else 'core'} half)" + (f" {k}" if len(cells) > 1 else ""), max(parts, key=lambda x: x.Volume())))
             cut(comps, ("Cavity insert", "Core insert"), box, f"{name} seat")
-            ins = box.cut(s.translate(cq.Vector(cx, cy, 0)))
-            made.append((name, ins))
-    for k, (name, ins) in enumerate(made, start=1):
+    for name, ins in made:
         b = ins.BoundingBox()
-        comps.append(Comp(f"{name} {k}" if len(cells) > 1 else name, ins.translate(cq.Vector(-b.xmin, -b.ymin, -b.zmin)),
+        comps.append(Comp(name, ins.translate(cq.Vector(-b.xmin, -b.ymin, -b.zmin)),
                           [(b.xmin, b.ymin, b.zmin)], material=ctx["core_mat"], color="hard", size=(b.xlen, b.ylen, b.zlen),
-                          drawing="solid", notes=["Split in two halves at the parting plane by the designer", "Cooled; vents at the parting line"]))
+                          drawing="solid", notes=["Cooled; vents at the parting line"]))
+    # the blow nozzle reaches the neck from outside the mould, through a channel in both plates
     bp = R("blow_pin_d_mm", 20)
-    end = (bb.xmin - 60 if neck_low else bb.xmax + 60) if along_x else (bb.ymin - 60 if neck_low else bb.ymax + 60)
-    comps.append(Comp(f"Blow pin / stretch rod Ø{bp:g}", cq.Solid.makeCylinder(bp / 2, 60 + 5, cq.Vector(0, 0, 0),
-                                                                             cq.Vector(1 if neck_low else -1, 0, 0) if along_x else
-                                                                             cq.Vector(0, 1 if neck_low else -1, 0)),
-                      [((end if along_x else 0) + cells[0][0], (0 if along_x else end) + cells[0][1], pl)], kind="std",
-                      std="Blow nozzle with stretch rod", size=(bp, bp, 65), color="std", drawing="none"))
+    k, edge = (0, ctx["L"] / 2) if along_x else (1, ctx["W"] / 2)
+    side = -1 if neck_low else 1
+    neck = (bb.xmin if neck_low else bb.xmax) if along_x else (bb.ymin if neck_low else bb.ymax)
+    front = [c[k] for c in cells if abs(c[k] * side - max(x[k] * side for x in cells)) < 0.1][0]
+    locs = [c for c in cells if abs(c[k] - front) < 0.1]                       # the cavities on the edge the nozzle comes from
+    out = side * (edge + 30)
+    tip = front + neck - side * 5
+    d_ = cq.Vector(-side, 0, 0) if along_x else cq.Vector(0, -side, 0)
+    comps.append(Comp(f"Blow pin / stretch rod Ø{bp:g}", cq.Solid.makeCylinder(bp / 2, abs(out - tip), cq.Vector(0, 0, 0), d_),
+                      [((out, c[1], pl) if along_x else (c[0], out, pl)) for c in locs], kind="std",
+                      std="Blow nozzle with stretch rod", size=(bp, bp, abs(out - tip)), color="std", drawing="none"))
+    if len(locs) < len(cells):
+        ctx["notes"].append("Designer review needed: the necks of the inner cavities are not at the edge of the mould: turn the cavities or use one row.")
     ctx["notes"].append(f"Blow mould: neck insert ({nl:g} mm) and base push-up insert ({bl:g} mm) per cavity, blow nozzle / stretch rod at the neck.")

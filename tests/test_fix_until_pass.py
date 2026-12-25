@@ -150,7 +150,7 @@ def test_nothing_to_fix_when_the_fea_passes(monkeypatch):
     _fake(monkeypatch, "B plate", 0)
     fea.run(pid)
     r = client.post(f"/api/parts/{pid}/fea/fix-until-pass", json={})
-    assert r.status_code == 400 and "nothing to fix" in r.text
+    assert r.status_code == 400 and "nothing to fix" in r.text.lower()
 
 
 def test_sheet_die_shoe_thicker_beyond_its_max_until_the_fea_passes(monkeypatch):
@@ -226,8 +226,13 @@ def test_dashboard_lists_parts_with_open_risks_until_the_check_passes(monkeypatc
     assert row["part_id"] == pid and row["step"] == "fea" and row["step_label"] == "FEA" and row["reason"].startswith("trial tool")
     js = (__import__("pathlib").Path(__file__).resolve().parents[1] / "frontend/dashboard.js").read_text()
     assert "Parts with open risks" in js and "tab=revisions" in js
+    # 25 Dec 2026: a line at Go with risk is corrected only after the user sets it to Do correction
+    r = client.post(f"/api/parts/{pid}/fea/fix-until-pass", json={"ceiling_pct": 50})
+    assert r.status_code == 400 and "goes with risk" in r.json()["detail"]
+    row = next(p for t in client.get(f"/api/parts/{pid}/fea").json()["tools"] for p in t["parts"] if p["name"].startswith("B plate"))
+    assert client.post(f"/api/parts/{pid}/fea/decisions", json={"lines": [{"run_id": row["run"]["id"], "decision": "correct"}]}).status_code == 200
     assert _run(pid, ceiling_pct=50)["last"]["result"] == "Pass"
-    client.get(f"/api/parts/{pid}/steps")                       # the Revisions tab: the risk closes on the FEA Pass
+    client.get(f"/api/parts/{pid}/steps")                       # the Revisions tab: the risk is closed
     assert client.get(f"/api/projects/{proj}/dashboard").json()["open_risks"]["parts"] == 0
 
 

@@ -193,6 +193,19 @@ def fea_support(des: dict, rails_w: float):
     return ("pillars", float(rails_w), tuple((round(x + box["L"] / 2, 2), round(y + box["W"] / 2, 2), r) for x, y in pts))
 
 
+def refit(box: dict, sup: dict, part_type: str) -> dict | None:
+    """New places for stored pillars that do not fit the mould any more: the base or the ejector pins changed after the correction (a new
+    part revision, cavities, rules), so a pillar stands in a pin, outside the ejector box or leaves a wider span. None = they fit."""
+    R, d = rules(part_type), float(sup["d_mm"])
+    pts, r = [tuple(p) for p in sup["pillars"]], d / 2
+    ys = sorted({round(y, 2) for _, y in pts})
+    inside = all(box["x0"] <= x - r and x + r <= box["x1"] and box["y0"] <= y - r and y + r <= box["y1"] for x, y in pts)
+    if inside and all(_clear(x, y, r, box["keep_out"], 0.0) for x, y in pts) and _span(box, ys) <= max(float(sup.get("span_mm") or 0), 1) + 5:
+        return None
+    new, span = place(box, max(1, int(sup.get("rows") or len(ys))), R, d)
+    return {"pillars": [list(p) for p in new], "span_mm": round(span, 1), "h_mm": box["h"]}
+
+
 def apply_design(des: dict, sup: dict | None) -> dict:
     """The mould design with its stored correction: support pillars on the bottom clamp plate, under the support plate,
     through clearance holes in the ejector plates; notes and item numbers follow."""
@@ -203,6 +216,12 @@ def apply_design(des: dict, sup: dict | None) -> dict:
     if not sup or not sup.get("pillars") or not box:
         return des | {"design_rev": int((sup or {}).get("rev") or 0)}
     d, h, rev = float(sup["d_mm"]), float(box["h"]), int(sup.get("rev") or 0)
+    moved = refit(box, sup, des.get("part_type") or "plastic")
+    if moved and not moved["pillars"]:
+        return des | {"design_rev": rev, "notes": list(des.get("notes") or []) + [
+            "Designer review needed: the support pillars of the FEA correction find no clear place between the ejector pins any more."]}
+    if moved:
+        sup = sup | moved
     pts = [tuple(p) for p in sup["pillars"]]
     comps = list(des["components"])
     for c in comps:
@@ -227,10 +246,13 @@ def apply_design(des: dict, sup: dict | None) -> dict:
     notes = list(des.get("notes") or []) + [
         f"FEA correction (tool design Rev{rev:02d}): {len(pts)} support pillars Ø{d:g} in {sup.get('rows', 0)} row(s) under the B plate "
         f"(largest span {sup.get('span_mm', 0):.0f} mm), through the ejector plates; shut height unchanged."]
+    if moved:
+        notes.append("The mould base or the ejector pins changed after the FEA correction: the support pillars were placed again. Run the strength check again.")
+        des = des | {"support_refit": moved}
     return des | {"components": order, "notes": notes, "support_pillars": pts, "support_pillar_d": d, "design_rev": rev}
 
 
-def propose(part_id: int) -> dict:
+def propose(part_id: int, only: set | None = None) -> dict:
     """What the correction would change for a B plate over a limit in the latest check of the current tool design."""
     from . import fea, register
     d, rev, designs = register.tool_designs(part_id)
@@ -239,7 +261,7 @@ def propose(part_id: int) -> dict:
     # run is compared with that revision, not with the pillars' own count (else every run looked old: no correction offered)
     from . import mould_fix
     cur_rev = mould_fix.design_rev(d.get("tool_inputs"))
-    runs = fea.latest(part_id, rev["rev"])
+    runs = fea.to_correct(fea.runs_now(part_id, rev["rev"], designs, cur_rev), part_id, only)
     out, stopped = [], []
     for _, des in designs:
         pt = des.get("part_type") or ""
@@ -250,6 +272,8 @@ def propose(part_id: int) -> dict:
         if not c or not run or run.get("failed") or run.get("ok") or int(run.get("design_rev") or 0) != cur_rev:
             continue
         R, lim, box = rules(pt), fea.rules(pt), des["ejector_box"]
+        if des.get("support_refit"):                 # the pillars as they stand in this design
+            cur = cur | des["support_refit"] | {"pillars": [tuple(p) for p in des["support_refit"]["pillars"]]}
         if run.get("limit_stress_mpa"):              # stage 78c R3: the allowed stress of the B plate's own steel
             lim = dict(lim, fea_allow_stress_mpa=float(run["limit_stress_mpa"]))
         span0 = cur["span_mm"] or (box["y1"] - box["y0"])
@@ -328,8 +352,8 @@ def propose(part_id: int) -> dict:
                     "support": {"pillars": [list(p) for p in pts], "d_mm": dia, "h_mm": box["h"],
                                 "span_mm": round(span1, 1), "rows": rows},
                     "why": how + ".", "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": lim["fea_allow_stress_mpa"]}})
-    if not out:
-        g_out, g_stop = _grade_steps(part_id, designs, runs, cur | {"rev": cur_rev})
+    if not out or only is not None:             # lines chosen by the user: every one of them in the same revision
+        g_out, g_stop = _grade_steps(part_id, designs, runs, cur | {"rev": cur_rev}, every=only is not None)
         out += g_out
         stopped += g_stop
     from . import mould_fix
@@ -371,7 +395,7 @@ def stronger_steel(code: str, stress: float, target: float) -> tuple[dict | None
     return now, (max(up, key=lambda r: float(r["allow_stress_mpa"])) if up else None)
 
 
-def _grade_steps(part_id: int, designs: list, runs: dict, cur: dict) -> tuple[list, list]:
+def _grade_steps(part_id: int, designs: list, runs: dict, cur: dict, every: bool = False) -> tuple[list, list]:
     from . import fea, register
     try:
         lines = (register.tool_trace(part_id) or {}).get("lines") or []
@@ -413,7 +437,8 @@ def _grade_steps(part_id: int, designs: list, runs: dict, cur: dict) -> tuple[li
                         "support": {k: v for k, v in cur.items() if k not in ("rev", "history")},
                         "why": why + ". A stronger steel does not bend less: stress only.",
                         "limits": {"deflection_mm": lim["fea_max_deflection_mm"], "stress_mpa": allow}})
-            return out, stopped                       # one insert per step
+            if not every:
+                return out, stopped                   # one insert per step
     return out, stopped
 
 
@@ -520,14 +545,15 @@ def _plate_step(part_id: int, des: dict, c, run: dict, R: dict, lim: dict, cur: 
                     f" (the ejector box is the same width). Deflection {d0:.3f} mm, stress {s0:.0f} MPa now."),
             "limits": limits}
 
-def apply(part_id: int, note: str = "") -> dict:
+def apply(part_id: int, note: str = "", only: set | None = None) -> dict:
     from . import register
-    p = propose(part_id)
+    p = propose(part_id, only)
     if not p["dies"] and p.get("stopped"):
         raise SupportError("No further correction within the design rules: "
                            + "; ".join(f"{x['name']}: {x['why']}" for x in p["stopped"]) + ".")
     if not p["dies"]:
-        raise SupportError("Nothing to correct: no B plate over a limit in the latest strength check of the current tool design.")
+        raise SupportError("Nothing to correct: no B plate over a limit in the latest strength check of the current tool design. "
+                           "(A line at Go with risk is not corrected: choose Do correction for it on the FEA page first.)")
     x = p["dies"][0]
     d = register.part_detail(part_id, with_rm=False)
     ti = dict(d.get("tool_inputs") or {})
@@ -535,14 +561,26 @@ def apply(part_id: int, note: str = "") -> dict:
     from . import mould_fix
     new_rev = mould_fix.design_rev(ti) + 1
     ti = _with(ti, x, cur, register.user(), note)
+    rest = p["dies"][1:] if only is not None else []
+    for y in rest:                                         # stronger steels of other lines chosen with it: the same revision
+        ti["bom"] = {k: dict(v) for k, v in (ti.get("bom") or {}).items()}
+        ti["bom"][y["line_key"]] = ti["bom"].get(y["line_key"], {}) | {"grade": y["after"]["steel"]}
+        ti["mould_support"]["history"][-1]["dies"].append({k: y[k] for k in ("key", "name", "run_id", "before", "after", "why")})
     what = {"b_plate": "B plate made thicker", "base": "next bigger mould base",
             "grade": f"stronger steel {x.get('after', {}).get('steel', '')}"}.get(x.get("lever"), "support pillars")
     register.update_part(part_id, {"tool_inputs": ti}, refresh=False)
+    if rest:
+        what += "; " + ", ".join(f"item {y['item']} steel {y['after']['steel']}" for y in rest)
     part_ = ("the B plate" if x.get("line_key") == "__base__" else "an insert") if x.get("lever") == "grade" else "the B plate"
     cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: FEA correction of {part_} ({what})")
+    fit = next((des["support_refit"] for _, des in register.tool_designs(part_id)[2] if des.get("support_refit")), None)
+    if fit:                                                # the new tool cost chose another base: the pillars are stored and costed as they stand
+        ti["mould_support"] = ti["mould_support"] | fit
+        register.update_part(part_id, {"tool_inputs": ti}, refresh=False)
+        cost = register.compute_tool(part_id, f"tool design Rev{new_rev:02d}: support pillars placed again for the new mould base")
     try:
         register.compute_piece(part_id, f"tool design Rev{new_rev:02d}: FEA correction of {part_}")
     except Exception:  # noqa: BLE001 - the part cost follows on its own when it cannot be made now
         pass
-    return {"part_id": part_id, "design_rev": new_rev, "dies": [x], "tool_cost_version": cost.get("version"),
+    return {"part_id": part_id, "design_rev": new_rev, "dies": [x, *rest], "tool_cost_version": cost.get("version"),
             "tool_cost_stored": cost.get("stored")}

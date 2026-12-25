@@ -22,6 +22,16 @@ _JOBS: dict[str, dict] = {}
 # steps had queued it) waited for itself for ever, and every later job with it (stage 78c R3 flow check, since stage 39)
 _LOCK = threading.RLock()
 KEEP_S = 6 * 3600
+_HERE = threading.local()                # the job this thread works on (apart.call asks it whether to stop)
+
+
+class Stopped(Exception):
+    """The user pressed Stop: what was finished before is kept."""
+
+
+def stopping() -> bool:
+    """Has the job this thread works on been asked to stop?"""
+    return bool((getattr(_HERE, "job", None) or {}).get("_stop"))
 
 
 def _public(job: dict) -> dict:
@@ -49,12 +59,18 @@ def start(part_id: int, kind: str, fn, user: str = "") -> dict:
         _JOBS[job["id"]] = job
 
     def progress(pct: float, text: str) -> None:
+        if job.get("_stop"):
+            raise Stopped("Stopped")
         job["pct"] = max(job["pct"], min(99, int(pct)))
         job["text"] = text
 
     def work():
         from . import auth
-        job["status"], job["started"] = "running", time.time()
+        with _LOCK:
+            if job["status"] == "stopped":                  # stopped while it waited for its turn
+                return
+            job["status"], job["started"] = "running", time.time()
+        _HERE.job = job
         token = auth.set_current(job["_user"]) if job.get("_user") else None
         try:
             job["run_id"] = fn(progress)
@@ -62,10 +78,13 @@ def start(part_id: int, kind: str, fn, user: str = "") -> dict:
                 from . import step_revs
                 step_revs.record_quiet(part_id)
             job["status"], job["pct"], job["text"] = "done", 100, "Done"
+        except Stopped:
+            _ended_stopped(job)
         except Exception as exc:  # shown to the user on the page
             job["status"], job["error"] = "failed", str(exc) or exc.__class__.__name__
             job["_trace"] = traceback.format_exc()
         finally:
+            _HERE.job = None
             job["finished"] = time.time()
             if token is not None:
                 auth.reset(token)
@@ -73,6 +92,25 @@ def start(part_id: int, kind: str, fn, user: str = "") -> dict:
     job["_user"] = auth.current()
     _POOL.submit(work)
     return _public(job)
+
+
+def _ended_stopped(job: dict) -> None:
+    job["status"], job["text"], job["finished"] = "stopped", f"Stopped by {job.get('_stop') or 'the user'}", time.time()
+
+
+def stop(job_id: str, part_id: int, user: str = "") -> dict | None:
+    """Stop a waiting or running job. A running one ends within about a second (its own process is ended, apart.call); what it had
+    stored stays. None = not known."""
+    with _LOCK:
+        job = _JOBS.get(job_id)
+        if not job or job["part_id"] != part_id:
+            return None
+        if job["status"] in ("queued", "running"):
+            job["_stop"] = user or "the user"
+            job["text"] = "Stopping"
+            if job["status"] == "queued":
+                _ended_stopped(job)
+        return _public(job)
 
 
 def get(job_id: str, part_id: int | None = None) -> dict | None:
@@ -94,7 +132,7 @@ def wait(job_id: str, timeout: float = 600) -> dict | None:
     end = time.time() + timeout
     while time.time() < end:
         j = _JOBS.get(job_id)
-        if not j or j["status"] in ("done", "failed"):
+        if not j or j["status"] in ("done", "failed", "stopped"):
             return _public(j) if j else None
         time.sleep(0.2)
     return get(job_id)
