@@ -122,7 +122,28 @@ def same_content(part_id: int, step: str, rev: int) -> bool:
     """What the step shows now is what its kept revision `rev` shows (False when that one was not kept)."""
     with db.engine().connect() as conn:
         snap = _get(conn, part_id, step, rev)
-    return bool(snap and snap["data"].get("tables")) and snap["data"]["tables"] == _tables(part_id, step)
+    if not snap or not snap["data"].get("tables"):
+        return False
+    if step == "tool_design":
+        from . import register
+        if not snap["data"].get("digest"):           # kept before the 3D was compared: cannot tell
+            return False
+        _, _, designs = register.tool_designs(part_id)
+        return snap["data"]["digest"] == _digest(designs) and snap["data"]["tables"] == _design_tables(register.tool_design_summary(part_id))
+    return snap["data"]["tables"] == _tables(part_id, step)
+
+
+def _digest(designs: list) -> str:
+    """The 3D of a tool design in short: per part its corner points (count and sums) and its place, so a moved or resized hole counts."""
+    import hashlib
+    import json
+    out = []
+    for k, des in designs:
+        for c in des["components"]:
+            pts = [v.toTuple() for v in c.shape.Vertices()]
+            out.append([k, des["key"], int(des.get("design_rev") or 0), c.no, c.name, len(pts), [[round(x, 2) + 0.0 for x in at] for at in c.locs],
+                        [round(sum(p[i] for p in pts), 1) + 0.0 for i in range(3)], [round(sum(p[i] ** 2 for p in pts), 0) + 0.0 for i in range(3)]])
+    return hashlib.sha1(json.dumps(out, default=str).encode()).hexdigest()
 
 
 def keep(part_id: int, step: str, rev: int, still) -> bool:
@@ -141,7 +162,7 @@ def keep(part_id: int, step: str, rev: int, still) -> bool:
         tables = _design_tables(summary)
         tools = [{"key": t["key"], "stage": t["stage"], "name": t["name"]} for t in summary["tools"]]
         blob = zlib.compress(pickle.dumps((d, prev, designs), protocol=pickle.HIGHEST_PROTOCOL), 6)
-        data = {"tables": tables, "tools": tools, "design_rev": summary["design_rev"]}
+        data = {"tables": tables, "tools": tools, "design_rev": summary["design_rev"], "digest": _digest(designs)}
     else:
         data = {"tables": _tables(part_id, step)}
     if not still():

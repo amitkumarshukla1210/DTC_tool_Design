@@ -2698,6 +2698,16 @@ and the Tool design tab already did. Before, they held Python's GIL inside the a
 Two heavy processes at most run side by side, below the priority of the pages. The part page shows the part's name and picture at once.
 `DTC_PACK_PROCESS=0` works everything out inside the app as before. Test: `tests/test_pages_answer_while_busy.py`.
 
+## Revisions: count, numbers, opening (25 Dec 2026)
+
+- **Perforated parts**: the hole check measured the whole face again for every hole; now once per face (`tool_design._hole_walls`). The crack check is kept
+  (`register.crack_check_result`), so reading the steps works nothing out from the 3D. Test part with 360 holes, steps running again: page 48 s → 4 s.
+- **One check = one revision**: while an FEA runs the FEA step is *Not run* ("2 of 7 parts checked"); before, every finished die made a Fail revision.
+- **A tool design whose content is the same** (parts, sizes, 3D corner points) keeps its revision when only a cost version was stored.
+- A **Tool BOM** made from an out-of-date tool cost is out of date too.
+- **One number on the page**: the tool design is named by its step (*Rev.02*); the number in the drawings' title block follows only where it differs
+  (*Rev.02 (drawing Rev01)*). Revisions recorded before are kept. Tests: `tests/test_revision_counts.py`, `tests/test_part_page_flow.py`.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

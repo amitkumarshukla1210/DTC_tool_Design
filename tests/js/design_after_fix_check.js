@@ -26,7 +26,7 @@ const { chromium } = require("playwright");
   await page.click("#feFixShow");
   await page.waitForSelector("#feFixApply", { timeout: 60000 });
   await page.click("#feFixApply");
-  await page.waitForFunction(() => /tool design Rev01/.test(document.querySelector("#feRun")?.textContent || ""), null, { timeout: 90000 });
+  await page.waitForFunction(() => /tool design Rev\.?01/.test(document.querySelector("#feRun")?.textContent || ""), null, { timeout: 90000 });
   console.log("FEA tab: tool design Rev01");
   await tab("design");
   const b = await until((s) => s.parallel && s.pic !== a.pic && s.rev === "1", 25000);

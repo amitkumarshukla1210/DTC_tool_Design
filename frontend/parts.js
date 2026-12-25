@@ -2087,8 +2087,8 @@ async function mouldFixLoad(ids) {
   const c = r.cost || {};
   const fc = r.fea_check || { status: "not run" };
   const sign = (v) => (v >= 0 ? "+" : "−") + "₹" + fmt(Math.abs(v), 0);
-  box.innerHTML = `<form id="mfForm" class="card"><h4>Fix mould design · tool design Rev${String(r.design_rev).padStart(2, "0")} → draft
-      Rev${String(r.next_design_rev).padStart(2, "0")}</h4>
+  box.innerHTML = `<form id="mfForm" class="card"><h4>Fix mould design · tool design ${tdNo(r.design_rev)} → draft
+      ${tdNo(r.next_design_rev)}</h4>
     <p class="note">From Simulation 2 run #${esc(r.run.id)}${r.run.current ? "" : " (made on an older design: run Simulation 2 again to be sure)"}.
       Sizes: Mould &amp; die database → Design rules (fix_…), prices: BOM elements (<b>EXAMPLE</b> until you replace them). Untick what you do
       not want and press <i>Work out again</i>. One approval makes the next tool design revision; Simulation 2 and the later steps then run
@@ -2107,7 +2107,7 @@ async function mouldFixLoad(ids) {
         <br/><span class="note">${esc(c.basis || "")}</span></p>
       <label>Note <input name="note" size="40" placeholder="optional" /></label>
       <p class="dialog-actions"><button type="button" class="btn btn-primary small" id="mfApprove" ${fc.needed ? "disabled" : ""}>Approve: make tool design
-        Rev${String(r.next_design_rev).padStart(2, "0")}</button></p>
+        ${tdNo(r.next_design_rev)}</button></p>
       <p class="note">Your name and the date are kept with the approval for ever.</p>` : ""}
     <p class="status" id="mfStatus"></p>
     ${r.left.length ? `<h4>Still there after an earlier fix (${r.left.length})</h4><ul>${r.left.map((x) =>
@@ -2116,7 +2116,7 @@ async function mouldFixLoad(ids) {
       `<li><b>${esc(x.what)}</b>: ${esc(x.why)}${x.part_fix ? partFixButton() : ""}</li>`).join("")}</ul>` : ""}
     <div id="mfPartFix"></div>
     ${hist.length ? `<details><summary>Approved mould fixes (${hist.length})</summary><ul>${hist.map((h) =>
-      `<li>${esc(h.at)} · ${esc(h.by)} · Rev${String(h.from_design_rev).padStart(2, "0")} → <b>Rev${String(h.design_rev).padStart(2, "0")}</b> ·
+      `<li>${esc(h.at)} · ${esc(h.by)} · ${tdNo(h.from_design_rev)} → <b>${tdNo(h.design_rev)}</b> ·
         ${h.fixes.map((x) => esc(x.fix) + " (" + esc(x.label) + ")").join(", ")}</li>`).join("")}</ul></details>` : ""}
     </form>`;
 }
@@ -2152,7 +2152,7 @@ async function mouldFixApprove() {
   try {
     const r = await api(`/api/parts/${part.id}/mould-fix`, { method: "POST", body: JSON.stringify({ ids: mouldFixTicked(), note: f.note.value }) });
     const a = r.approval;
-    $("mfBox").innerHTML = `<p class="status ok">Tool design Rev${String(a.design_rev).padStart(2, "0")} made with ${a.fixes.length} fix(es)
+    $("mfBox").innerHTML = `<p class="status ok">Tool design ${tdNo(a.design_rev)} made with ${a.fixes.length} fix(es)
       (approved by ${esc(a.by)}, ${esc(a.at)}). Simulation 2 and the later steps run again by themselves: see the Revisions tab.</p>`;
   } catch (err) {
     status($("mfStatus"), err.message, "error");
@@ -2348,7 +2348,7 @@ async function toolDesignLoad(mode) {
     status($("tdStatus"), "");
     const kept = r.kept ? `<p class="note" data-td-kept>Kept tool design, made ${esc(r.kept.at)}${r.kept.older_software ? " with the earlier software version" : ""}.
       It is used until the part's data changes; press <b>Make the tool design</b> for a fresh one.</p>` : "";
-    const revNo = (n) => `Rev${String(n || 0).padStart(2, "0")}`;
+    const revNo = tdNo;
     const changed = (r.changes || []).map((h) => `<li><b>${revNo(h.rev)}</b>${h.by ? ` · ${esc(h.by)}` : ""}${h.what.length ? ` · ${h.what.map(esc).join("; ")}` : ""}</li>`).join("");
     const revLine = `<p data-td-rev="${r.design_rev || 0}"><b>Tool design ${revNo(r.design_rev)}</b>${changed ? " · corrections in this design:" : ""}</p>${changed ? `<ul class="note" data-td-changes>${changed}</ul>` : ""}`;
     tdBoxes(revLine + kept + r.tools.map((t) => {
@@ -2531,7 +2531,7 @@ async function feaLoad(again) {
   box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
     <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load: press tools - the press force on the part's outline; moulds - the melt load (Simulation 2 clamp × <code>fea_melt_load_factor</code>) on the outline and the rest of the machine force over the B plate's parting face; limits, steel data,
       mesh size and the parts checked are in Mould &amp; die database → Design rules (<code>fea_*</code>)${r.tools.some((t) => t.is_example) ? ' <span class="badge example">EXAMPLE</span>' : ""}.</p>
-    ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun">Run strength check (rev ${esc(r.rev)}) · tool design Rev${String(r.design_rev || 0).padStart(2, "0")}</button></p><div id="feJob"></div>`
+    ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun">Run strength check · tool design ${tdNo(r.design_rev)}</button></p><div id="feJob"></div>`
       : `<p><span class="badge missing">Not available</span> <span class="note">${esc(pr.message)}</span></p>`}
     ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ the allowed stress of each part's steel (Tool materials; ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa when its steel has none)</p>
       <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Picture</th></tr></thead><tbody>
@@ -2539,21 +2539,22 @@ async function feaLoad(again) {
         ${x && x.failed ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support || "")}</td>
           <td colspan="2"><span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span></td>
           <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td><td></td>`
-        : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}${x.mesh_note ? `<br/><span class="note">${esc(x.mesh_note)}</span>` : ""}</td>
-          <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the moulding face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}${x.limit_stress_mpa ? `<br/><span class="note" data-fea-steel>limit ${fmt(x.limit_stress_mpa, 0)} MPa${x.steel ? ` · steel ${esc(x.steel)}` : ""}</span>` : ""}</td>
-          <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design Rev${String(x.design_rev || 0).padStart(2, "0")}: run the check again</span>` : ""}<br/><span class="note">tool design Rev${String(x.design_rev || 0).padStart(2, "0")} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
+        : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}</td>
+          <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the loaded face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}${x.limit_stress_mpa ? `<br/><span class="note" data-fea-steel>limit ${fmt(x.limit_stress_mpa, 0)} MPa${x.steel ? ` · steel ${esc(x.steel)}` : ""}</span>` : ""}</td>
+          <td>${x.ok ? '<span class="badge status">OK</span>' : '<span class="badge missing">OVER LIMIT</span>'}${p.out_of_date ? ` <span class="badge edited" data-fea-old>OUT OF DATE</span><br/><span class="note">checked on tool design ${tdNo(x.design_rev)}: run the check again</span>` : ""}<br/><span class="note">tool design ${tdNo(x.design_rev)} · ${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}${x.seconds ? ` · ${fmt(x.seconds, 0)} s` : ""}</span></td>
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
           : `<td colspan="6"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}
-      </tbody></table></div>`).join("")}
+      </tbody></table></div>${t.parts.some((p) => p.run?.mesh_note) ? `<ul class="note" data-fea-mesh>${t.parts.filter((p) => p.run?.mesh_note).map((p) =>
+        `<li><b>${esc(p.item)} ${esc(p.name)}</b>: ${esc(p.run.mesh_note)}</li>`).join("")}</ul>` : ""}`).join("")}
     ${r.fix_offered ? `<div class="card" id="feFix" data-fea-fix><b>Strength check failed - choose the next step</b>
-      <p class="note">A ${r.tools.some((t) => t.parts.some((p) => /^B plate/.test(p.name) && p.run && !p.run.ok)) ? "B plate" : r.tools.some((t) => t.parts.some((p) => /insert/i.test(p.name) && p.run && !p.run.ok)) ? "mould insert" : "bottom shoe"} is over a limit on tool design Rev${String(r.design_rev || 0).padStart(2, "0")}. The limits stay as they are: the tool design is corrected.</p>
+      <p class="note">A ${r.tools.some((t) => t.parts.some((p) => /^B plate/.test(p.name) && p.run && !p.run.ok)) ? "B plate" : r.tools.some((t) => t.parts.some((p) => /insert/i.test(p.name) && p.run && !p.run.ok)) ? "mould insert" : "bottom shoe"} is over a limit on tool design ${tdNo(r.design_rev)}. The limits stay as they are: the tool design is corrected.</p>
       <p><button type="button" class="btn btn-primary small" id="feFupShow" data-fea-fix-until-pass>Fix until pass…</button>
-        <button type="button" class="btn btn-outline small" id="feFixShow">One correction only → Rev${String((r.design_rev || 0) + 1).padStart(2, "0")}</button></p>
+        <button type="button" class="btn btn-outline small" id="feFixShow">One correction only → tool design ${tdNo((r.design_rev || 0) + 1)}</button></p>
       <div id="feFupOut"></div><div id="feFixOut"></div></div>` : ""}
     <div id="feFupLast"></div>
     ${(r.corrections || []).length ? `<details class="card"><summary><b>Tool design revisions</b> · ${r.corrections.length} correction(s) after the strength check</summary>
-      <div class="table-wrap"><table class="cost-table"><thead><tr><th>Rev</th><th>Die</th><th>Before</th><th>After</th><th>Why</th><th>By</th></tr></thead><tbody>
-      ${r.corrections.map((h) => h.dies.map((x) => `<tr><td>Rev${String(h.rev).padStart(2, "0")}</td><td>${esc(x.name)}</td>
+      <div class="table-wrap"><table class="cost-table"><thead><tr><th>Tool design</th><th>Die</th><th>Before</th><th>After</th><th>Why</th><th>By</th></tr></thead><tbody>
+      ${r.corrections.map((h) => h.dies.map((x) => `<tr><td>${tdNo(h.rev)}</td><td>${esc(x.name)}</td>
         <td>${x.before.shoe_mm != null ? `shoe ${fmt(x.before.shoe_mm, 0)} mm, ` : ""}${esc(x.before.support || "")}: ${fmt(x.before.deflection_mm, 3)} mm, ${fmt(x.before.stress_mpa, 0)} MPa</td>
         <td>${x.after.base ? `mould base ${esc(x.after.base)}, B plate ${fmt(x.after.b_plate_mm, 0)} mm` : x.after.b_plate_mm != null ? `B plate ${fmt(x.after.b_plate_mm, 0)} mm (thicker), ${esc(x.after.pillars)} pillars` : x.after.pillars != null ? `${esc(x.after.pillars)} support pillars Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s), span ${fmt(x.after.span_mm, 0)} mm` : `shoe ${fmt(x.after.shoe_mm, 0)} mm on ${esc(x.after.parallels)} parallels, span ${fmt(x.after.span_mm, 0)} mm`}</td>
         <td class="note">${esc(x.why)}</td><td>${esc(h.by)}${h.note ? `<br/><span class="note">${esc(h.note)}</span>` : ""}</td></tr>`).join("")).join("")}
@@ -2571,6 +2572,13 @@ async function feaLoad(again) {
 
 // stage 78a: FEA failed -> the correction of the tool design (parallels under the bottom shoe, a thicker shoe), shown before it
 // is made: before / after and why per die; Apply stores it as the next tool design revision and works the tool cost out again
+// The drawings of a tool design count its corrections (Rev01, Rev02 in the title block); the Tool design step counts every change of
+// the design (Rev.02 …). Owner, 25 Dec 2026: "in Rev06 why it is saying Rev02". The page says the step's number everywhere, and the
+// drawing's number behind it only where the two differ. The part page fills the numbers in when it has read the steps.
+function tdNo(n) {
+  return `<span data-td-no="${Number(n) || 0}">${window.PartTabs?.designNo?.(Number(n) || 0) || `Rev${String(Number(n) || 0).padStart(2, "0")}`}</span>`;
+}
+
 async function feaFixShow(pid) {
   const out = $("feFixOut");
   if (!out) return;
@@ -2588,7 +2596,7 @@ async function feaFixShow(pid) {
     $("bcShow")?.addEventListener("click", () => blankConceptsShow(pid));
     return;
   }
-  const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
+  const rev = tdNo;
   const mould = r.kind === "mould";      // stage 78c: support pillars under the B plate of a mould
   out.innerHTML = `<p>Tool design <b>${rev(r.design_rev)} → ${rev(r.next_rev)}</b>${r.rules_are_examples ? ' <span class="badge example">EXAMPLE rules</span>' : ""}
       <span class="note">(Mould &amp; die database → Design rules <code>${mould ? "mould_support_*" : "shoe_*"}</code>)</span></p>
@@ -2621,7 +2629,7 @@ async function feaFixShow(pid) {
     try {
       const a = await api(`/api/parts/${pid}/fea/fix`, { method: "POST", body: JSON.stringify({ dies, note: $("feFixNote").value }) });
       if (part?.id !== pid) return;
-      feFixStatus.textContent = `Tool design ${rev(a.design_rev)} saved${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
+      feFixStatus.innerHTML = `Tool design ${rev(a.design_rev)} saved${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
       setTimeout(() => { feaLoad(); }, 800);
     } catch (err) {
       feFixApply.disabled = false;
@@ -2639,7 +2647,7 @@ async function blankConceptsShow(pid, again) {
   let r;
   try { r = await api(`/api/parts/${pid}/fea/blank-concepts`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
   if (part?.id !== pid || !$("bcOut")) return;
-  const rev = (n) => `Rev${String(n).padStart(2, "0")}`;
+  const rev = tdNo;
   const sign = (v) => (v >= 0 ? "+" : "−") + "₹" + fmt(Math.abs(v), 0);
   const badge = (s) => s ? `<span class="badge ${s === "Pass" ? "status" : s === "Fail" ? "missing" : "edited"}">${esc(s)}</span>` : "";
   const needPreview = r.dies.some((d) => d.concepts.some((c) => c.kind === "blank_return" && c.offered && !c.fea));
@@ -2689,7 +2697,7 @@ async function blankConceptsShow(pid, again) {
     try {
       const a = await api(`/api/parts/${pid}/fea/blank-concepts`, { method: "POST", body: JSON.stringify({ die, concept, note: $("bcNote").value }) });
       if (part?.id !== pid) return;
-      bcStatus.textContent = `Tool design ${rev(a.design_rev)} saved (${a.record.title}, approved by ${a.record.by} ${a.record.at})${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
+      bcStatus.innerHTML = `Tool design ${rev(a.design_rev)} saved (${esc(a.record.title)}, approved by ${esc(a.record.by)} ${esc(a.record.at)})${a.tool_cost_version ? `, tool cost version ${a.tool_cost_version}` : ""}. Now run the strength check again.`;
       setTimeout(() => { feaLoad(); }, 1500);
     } catch (err) { bcApprove.disabled = false; bcStatus.textContent = err.message; }
   });
@@ -2702,7 +2710,7 @@ const FUP_RESULT = { Pass: "status", "Cost ceiling": "edited", "No fix left": "m
 
 function feaFupSteps(l) {
   if (!l) return "";
-  const rev = (n) => `Rev${String(n || 0).padStart(2, "0")}`;
+  const rev = tdNo;
   return `<p><b>Fix until pass</b> · approved by ${esc(l.approval.by)} on ${esc(l.approval.at)}, ceiling +${fmt(l.approval.ceiling_pct, 0)}% of ₹${fmt(l.approval.tool_cost_inr, 0)}
       ${l.result ? ` · <span class="badge ${FUP_RESULT[l.result] || "edited"}">${esc(l.result)}</span>` : ' · <span class="badge edited">RUNNING</span>'}</p>
     ${l.message ? `<p class="note">${esc(l.message)}</p>` : ""}

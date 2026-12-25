@@ -185,7 +185,7 @@ async function toolReviewLoad() {} async function machineCheck() {}
 global.fetch = async () => ({});
 const realTimeout = setTimeout;
 global.setTimeout = (f, ms) => realTimeout(f, ms > 1000 ? 5 : ms);         // the 3 s poll, fast
-""" + _block(PARTS, "function feaWaitHtml(") + td + """
+""" + _block(PARTS, "function tdNo(") + _block(PARTS, "function feaWaitHtml(") + td + """
 const DESIGN = { rev: "Rev.01", kept: { at: "2026-12-13 13:21", older_software: true },
   tools: [{ key: "die1", stage: 1, name: "Progressive die", die_set: "4-pillar", shut_height: 220, rules_are_examples: false,
             notes: [], components: [] }] };

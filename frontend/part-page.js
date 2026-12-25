@@ -117,6 +117,19 @@ window.PartTabs = (function () {
     if (again) out.push({ rev: null, name: no(v.length ? v[v.length - 1].rev + 1 : 0), current: true, run: true, word: running ? "Running" : v.length ? "Run again" : "Not run yet" });
     return out;
   }
+  // drawing number n of the tool design -> the number of the Tool design step (the next one when it is still to be made)
+  function designNo(n) {
+    const v = steps && part && steps.part_id === part.id ? (steps.steps || []).find((x) => x.step === "tool_design")?.revisions || [] : [];     // newest first
+    if (!v.length) return "";
+    const draw = (x) => Number(x.numbers?.design_rev || 0), hit = v.find((x) => draw(x) === n);
+    if (!hit && n <= draw(v[0])) return "";
+    const r = hit ? hit.rev : v[0].rev + (n - draw(v[0]));
+    return no(r) + (r === n ? "" : ` (drawing Rev${String(n).padStart(2, "0")})`);
+  }
+  const designNos = () => document.querySelectorAll("#ppPanes [data-td-no]").forEach((el) => {
+    const t = designNo(Number(el.dataset.tdNo));
+    if (t && el.textContent !== t) el.textContent = t;
+  });
   const current = (k) => revsOf(k).find((r) => r.current);
 
   function bar() {
@@ -155,6 +168,7 @@ window.PartTabs = (function () {
     if (!part || st.part_id !== part.id) return;
     steps = st;
     tabs();
+    designNos();
     const b = (st.steps || []).find((x) => x.step === "tool_bom")?.latest?.id ?? null;
     if (bomRev?.part === part.id && bomRev.id !== b && !dirty) window.PartExtra?.again("bom", part, active === "bom");
     bomRev = { part: part.id, id: b };
@@ -175,8 +189,13 @@ window.PartTabs = (function () {
       return;
     }
     let v;
+    const t0 = Date.now(), tick = setInterval(() => {
+      if (old !== mine) return clearInterval(tick);
+      box.querySelector(".note").textContent = `Opening the revision… ${Math.round((Date.now() - t0) / 1000)} s. The software is busy with another calculation; the revision opens by itself.`;
+    }, 5000);
     try { v = await window.DTC.api(`/api/parts/${part.id}/steps/${STEP[k]}/${r}`); }
     catch (err) { if (old === mine) box.innerHTML = `<div class="card pp-old"><p class="status error">${esc(err.message)}</p></div>`; return; }
+    finally { clearInterval(tick); }
     if (old !== mine) return;
     const facts = [["Result", [v.result, v.detail].filter(Boolean).join(": ")], ["What changed", v.change], ["Made from", v.made_from.join(", ")], ["Part revision", v.part_rev],
       ["Risk", v.risk], ...v.numbers].filter((f) => f[1]);
@@ -345,5 +364,5 @@ window.PartTabs = (function () {
     if ($("ppPanes")) Object.values(panes()).forEach((p) => { p.innerHTML = ""; });
   }
 
-  return { layout, header, first, open, toActive, clear, steps: setSteps };
+  return { layout, header, first, designNo, open, toActive, clear, steps: setSteps };
 })();
