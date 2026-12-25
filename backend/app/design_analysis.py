@@ -1,6 +1,6 @@
 """Design analysis of a part (stage 77): what the 3D model holds and which rules the tool / mould design will use.
 
-One page before the tool design (part page → Tool & mould parts → Design analysis):
+One page before the tool design (part page → Design analysis):
 
     part        size, volume, weight, surface, projected area and press / opening direction (stored geometry)
     features    per part type, measured on the 3D model or taken from the analyses the tool already makes:

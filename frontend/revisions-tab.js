@@ -26,6 +26,9 @@ window.RevTab = (function () {
   }
 
   function draw(st) {
+    window.PartTabs?.steps?.(st);                              // part page: the revisions of every step, the steps on the left
+    const pack = $("revPackBanner");
+    if (pack) pack.innerHTML = banner(st.gate);
     const box = $("revBox");
     if (!box) return;
     const run = st.runner || {};
@@ -76,7 +79,8 @@ window.RevTab = (function () {
     if (!p || !$("revBox")) return;
     pid = p.id;
     try {
-      draw(await api(`/api/parts/${pid}/steps`));
+      const st = await api(`/api/parts/${p.id}/steps`);
+      if (st.part_id === pid) draw(st);
     } catch (err) {
       $("revBox").innerHTML = `<p class="note">Revisions could not be read: ${esc(err.message)}</p>`;
     }
@@ -93,7 +97,7 @@ window.RevTab = (function () {
       try {
         const r = await api(`/api/parts/${pid}/steps/${fix.dataset.revfix}/fix`, { method: "POST", body: JSON.stringify({}) });
         msg(r.how);
-        document.querySelector(`[data-ptab="${r.tab}"]`)?.click();
+        window.PartTabs?.open(fix.dataset.revfix === "sim2" ? "sim2" : r.tab);
       } catch (err) { msg(err.message); }
       return;
     }
@@ -108,14 +112,5 @@ window.RevTab = (function () {
     }
   });
 
-  // the Tool BOM / Output tabs: the red banner while blocked, the warnings otherwise
-  async function bannerInto(el, partId) {
-    if (!el) return;
-    try {
-      const st = await api(`/api/parts/${partId}/steps`);
-      el.innerHTML = banner(st.gate);
-    } catch (err) { el.innerHTML = ""; }
-  }
-
-  return { block, load, banner, bannerInto };
+  return { block, load, banner };
 })();

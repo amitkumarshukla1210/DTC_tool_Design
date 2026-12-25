@@ -92,7 +92,7 @@ def test_menu_order_and_part_page_tabs():
         pos = [s.find(f">{w}<") for w in want if s.find(f">{w}<") >= 0]
         assert pos == sorted(pos), f.name
     js = (FRONT / "part-page.js").read_text()
-    for k in ('"Input data"', '"Tool & mould parts"', '"Tool BOM"', '"Output"', '"History"'):
+    for k in ('"Input data"', '"Tool / mould cost"', '"Tool BOM"', '"Output pack"', '"History"'):
         assert k in js
     assert "part-extra.js" in (FRONT / "part.html").read_text()
 

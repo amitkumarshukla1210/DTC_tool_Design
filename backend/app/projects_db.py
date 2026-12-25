@@ -642,6 +642,20 @@ step_revisions = Table(
     Index("ix_step_revisions_part", "part_id"),
 )
 
+# What a step showed when its revision was made (step_view.py, 25 Dec 2026): its tables, and for the tool design the design itself
+# (file_id). Kept for ever: an earlier revision is opened read only.
+step_snapshots = Table(
+    "step_snapshots", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False),
+    Column("step", String(30), nullable=False),
+    Column("rev", Integer, nullable=False),
+    Column("data", JSON),
+    Column("file_id", ForeignKey("files.id")),
+    Column("created_at", DateTime, default=now),
+    UniqueConstraint("part_id", "step", "rev"),
+)
+
 # Go with risk (stage 78b, owner's decision): a failed check accepted with a reason by a logged-in user; never deleted. Closed by
 # itself when a later revision of that check is not Fail.
 risk_acceptances = Table(

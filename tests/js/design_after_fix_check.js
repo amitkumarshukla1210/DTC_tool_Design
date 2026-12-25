@@ -8,7 +8,7 @@ const { chromium } = require("playwright");
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const fail = (m) => { console.log("FAIL " + m); process.exitCode = 1; };
-  const tab = async (k) => { await page.evaluate((t) => document.querySelector(`button.pp-subtab[data-ptab="${t}"]`).click(), k); };
+  const tab = async (k) => { await page.evaluate((t) => document.querySelector(`button.pp-step[data-ptab="${t}"]`).click(), k); };
   const state = () => page.evaluate(() => {
     const box = document.querySelector("[data-td-tool]"), img = box?.querySelector("img");
     if (!box || !img?.complete || !img.naturalWidth) return null;

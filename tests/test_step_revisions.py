@@ -229,7 +229,7 @@ def test_revisions_tab_is_on_the_part_page():
     assert "/static/revisions-tab.js" in html
     assert client.get("/static/revisions-tab.js").status_code == 200
     js = (ROOT / "frontend/part-page.js").read_text()
-    assert '["revisions", "Revisions", ["revisions"]]' in js
+    assert 'revisions: "Revisions"' in js and '"files", "revisions", "history"]' in js      # below the process steps
 
 
 def test_every_tool_design_revision_is_kept_without_opening_the_revisions_tab(monkeypatch):

@@ -2674,6 +2674,23 @@ support, span, deflection, stress against the limits) and the correction with th
   database → Design rules (sheet_metal, EXAMPLE). Code `die_support.py`; test `tests/test_bottom_shoe_fix.py` (a thin-shoe die fails,
   is corrected from the page API and passes: 0.219 mm / 783 MPa at 15 mm → 0.048 mm / 230 MPa at 35 mm on two parallels).
 
+## Part page as the process flow, with the revisions of every step (25 Dec 2026)
+
+- **Left side, top to bottom** (`part-page.js`, `FLOW`): Input data, Design analysis, Simulation 1, Strip layout, Tool design, Simulation 2, FEA
+  analysis, Tool / mould cost, Tool BOM, Gross weight, Part costing, Output pack. The open step is dark. Below a line: Joints, Line balancing,
+  Fixtures (assemblies), Files, Revisions, History. Steps a process does not have are hidden. `?tab=` links still work; Simulation 2 is `sim2`.
+- **Above the step, its revisions**: `Rev.00 - Obsolete`, `Rev.01 - Pass`. Every step keeps its own numbers. When the tool design changed, the
+  FEA / Simulation 2 made on the old one is Obsolete and the next revision waits as `Run again`. *Go with risk* keeps the revision: `Risk accepted`.
+- **An Obsolete revision is viewed and downloaded only** (`step_view.py`; `GET /api/parts/{id}/steps/{step}/{rev}`, `/report.pdf`,
+  `/steps/tool_design/{rev}/file/{png|html|step|stl|pdf}?die=`). What a step showed is stored when its revision is made (table `step_snapshots`), the
+  tool design with its 3D (CAD storage, so in every backup), for ever. Files of an Obsolete revision say OBSOLETE in their name, PDFs on every page.
+  A tool design replaced before this update has its result and numbers only, and says so.
+- **Only a step that changed gets a new revision**: Simulation 1, Strip layout and Design analysis are compared by content. Before, an FEA correction
+  of the die (stored with the part's sheet inputs) gave Simulation 1 a Rev01 with nothing in it changed.
+- **Output pack = final revision only**: a simulation run or FEA result of an earlier design is left out and the pack says why (before, it went in when
+  the check could not be run again, e.g. FEA programs missing). Nothing is calculated differently.
+- Tests: `tests/test_part_page_flow.py` (browser: `tests/js/part_page_flow_check.js`).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

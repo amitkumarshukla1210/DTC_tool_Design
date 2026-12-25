@@ -446,6 +446,7 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
         rows = _rows(part_id)
         backfill = not any(rows.values())
         cur: dict = {}
+        unchanged = _unchanged(part_id, obs, rows, ctx["rev"])
         with db.engine().begin() as conn:
             for k in OBS_ORDER:
                 hist = rows.get(k) or []
@@ -454,6 +455,9 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
                 if o is not None:
                     made_from = {s: cur[s] for s in ORDER[:ORDER.index(k)] + list(USES.get(k, ())) if s in cur}
                     if o["result"] in ("Pass", "Watch", "Fail"):
+                        if last is not None and last["sig"] != o["sig"] and k in unchanged:      # same content: no new revision
+                            conn.execute(db.step_revisions.update().where(db.step_revisions.c.id == last["id"]).values(sig=o["sig"]))
+                            last["sig"] = o["sig"]
                         if last is None or last["sig"] != o["sig"] or last["result"] != o["result"]:
                             vals = dict(part_id=part_id, step=k, rev=(last["rev"] + 1) if last else 0, part_rev=ctx["rev"],
                                         result=o["result"], sig=o["sig"], made_from=made_from,
@@ -475,6 +479,7 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
                 if last is not None:
                     cur[k] = last["rev"]
             _close_risks(conn, part_id, rows, who)
+        _keep(part_id, obs, rows)
     _GATE_MEMO.pop(part_id, None)
     if user not in ("auto re-run", "output pack"):
         from . import step_runner                    # owner's decision 3: out-of-date steps run again by themselves
@@ -484,6 +489,41 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
             step_runner.start(part_id, ("new revision of " + ", ".join(LABEL[k] for k in new_revs)) if new_revs
                               else "out of date: " + ", ".join(LABEL[k] for k in stale), fresh=bool(new_revs))
     return status(part_id, obs, rows)
+
+
+def _unchanged(part_id: int, obs: dict, rows: dict, part_rev: str) -> set:
+    """Steps about the part itself whose data moved but whose content is the same as in their kept latest revision. Cause (25 Dec
+    2026): an FEA correction of the die is stored with the part's sheet inputs, so Simulation 1 got a Rev01 with nothing in it changed."""
+    from . import step_view
+    out = set()
+    for k in step_view.PART_STEPS:
+        o, last = obs.get(k), (rows.get(k) or [None])[-1]
+        if o and last and o["result"] == last["result"] and o["sig"] != last["sig"] and last["part_rev"] == part_rev:
+            try:
+                if step_view.same_content(part_id, k, last["rev"]):
+                    out.add(k)
+            except Exception:  # noqa: BLE001 - cannot be compared: a new revision, as before
+                pass
+    return out
+
+
+def _keep(part_id: int, obs: dict, rows: dict) -> None:
+    """Store what each step shows with its latest revision, once (step_view.keep): an earlier revision can be opened later."""
+    from . import step_view
+    pt = part_type(part_id)
+    for k in step_view.SNAPSHOT:
+        o, last = obs.get(k), (rows.get(k) or [None])[-1]
+        if not o or not last or o.get("stale") or o["result"] not in ("Pass", "Watch", "Fail") or last["sig"] != o["sig"]:
+            continue
+        def still(k=k, sig=o["sig"]):
+            d, rev = _part(part_id)
+            ctx = {"rev": rev["rev"] if rev else "", "rev_id": rev["id"] if rev else None, "obs": {}, "sheet": d.get("sheet_inputs"), "pt": pt}
+            return OBSERVE[k](part_id, pt, ctx)["sig"] == sig
+        try:
+            step_view.keep(part_id, k, last["rev"], still)
+        except Exception:  # noqa: BLE001 - keeping must not break the page; tried again when the steps are read next
+            import logging
+            logging.getLogger(__name__).exception("step revision %s %s of part %s was not kept", k, last["rev"], part_id)
 
 
 def record_quiet(part_id: int) -> None:

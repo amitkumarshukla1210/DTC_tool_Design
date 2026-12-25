@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from . import timing  # noqa: E402 - speed work: seconds per step (no result changes)
 
+import copy
 import io
 import json
 import os
@@ -645,9 +646,13 @@ def _run(pack_id: int) -> None:
             elif it["kind"] == "fea":
                 r = client.get(base + it["path"])
                 if r.status_code == 200:
-                    content = _fea_excel(r.json(), f"{it['label']} · part {part_id}")
-                    it |= {"status": "done", "file_id": _store(content, "FEA_results.xlsx"), "filename": "FEA_results.xlsx",
-                           "size": len(content)}
+                    res, old = _final_fea(r.json())
+                    if old and not any(x.get("run") for t in res.get("tools", []) for x in t["parts"]):
+                        it |= {"status": "n/a", "reason": "FEA not made on the final tool design: the saved results are on an earlier (Obsolete) one."}
+                    else:
+                        content = _fea_excel(res, f"{it['label']} · part {part_id}")
+                        it |= {"status": "done", "file_id": _store(content, "FEA_results.xlsx"), "filename": "FEA_results.xlsx",
+                               "size": len(content)}
                 else:
                     it |= {"status": "n/a", "reason": _detail_text(r)}
         except Exception as exc:  # noqa: BLE001 - one output failing never stops the pack
@@ -799,17 +804,41 @@ def _do_job(client, base, it, progress, stopped) -> None:
     it |= {"status": "failed", "reason": f"no answer within {JOB_TIMEOUT_S // 60} min"}
 
 
+def _current_rev(part_id: int) -> dict | None:
+    from . import register
+    d = register.part_detail(part_id, with_rm=False)
+    return next((r for r in d["revisions"] if r["id"] == d.get("current_revision_id")), None)
+
+
+def _final_fea(res: dict) -> tuple[dict, int]:
+    """The FEA results without the runs on an earlier tool design (Obsolete), and how many those were."""
+    res, old = copy.deepcopy(res), 0
+    for t in res.get("tools") or []:
+        for x in t.get("parts") or []:
+            if x.get("run") and x.get("out_of_date"):
+                x["run"] = None
+                old += 1
+    return res, old
+
+
 def _do_runs(client, base, it, since) -> None:
     """The saved simulation runs of the part: the newest of each kind (PDF and video)."""
     r = client.get(base + "sim-runs")
     if r.status_code != 200:
         it |= {"status": "n/a", "reason": _detail_text(r)}
         return
-    seen, files = set(), []
+    # owner, 25 Dec 2026: only the final revision's data is in the pack - a run on an earlier tool design / part revision is not
+    steps = client.get(base + "steps")
+    now = {s["step"]: s["state"] for s in steps.json()["steps"]} if steps.status_code == 200 else {}
+    rev = (_current_rev(int(base.rstrip("/").rsplit("/", 1)[1])) or {}).get("rev")
+    seen, files, old = set(), [], 0
     for run in r.json():
         if run["kind"] in seen or run["kind"] == "external":
             continue
         seen.add(run["kind"])
+        if (rev is not None and run["rev"] != rev) or (run["kind"] == "flow" and now.get("sim2") == "Out of date"):
+            old += 1
+            continue
         for what in ("pdf", "video"):
             if not run.get(what):
                 continue
@@ -821,7 +850,8 @@ def _do_runs(client, base, it, since) -> None:
     if files:
         it |= {"status": "done", "files": files}
     else:
-        it |= {"status": "n/a", "reason": "No saved simulation run with a report or video."}
+        it |= {"status": "n/a", "reason": "Not made on the final revision: the saved run is on an earlier (Obsolete) one." if old
+               else "No saved simulation run with a report or video."}
 
 
 def _bytes(file_id: int) -> bytes:

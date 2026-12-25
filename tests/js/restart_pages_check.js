@@ -12,7 +12,7 @@ const { chromium } = require("playwright");
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const fail = (m) => { console.log("FAIL " + m); process.exitCode = 1; };
-  const want = { design: "#pane-design [data-td-tool]", sim1: "#pane-sim #simOut h4", sim2: "#pane-sim [data-sim-latest]" };
+  const want = { design: "#pane-design [data-td-tool]", sim1: "#pane-sim #simOut h4", sim2: "#pane-sim2 [data-sim-latest]" };
   const shownWithin = async (sel) => {
     const t0 = Date.now();
     while (Date.now() - t0 < limit) {
@@ -29,18 +29,17 @@ const { chromium } = require("playwright");
     }
     if (tab === "design" && await page.$("#pane-design #cvForm")) fail(`${how} design: asked the cavities again`);
   };
-  for (const [tab, keys] of [["design", ["design"]], ["sim", ["sim1", "sim2"]]]) {
+  for (const [tab, keys] of [["design", ["design"]], ["sim", ["sim1"]], ["sim2", ["sim2"]]]) {
     await page.goto(`${base}/part?id=${pid}&tab=${tab}`);
     await check("link", tab, keys);
   }
   await page.goto(`${base}/part?id=${pid}`);
   await page.waitForSelector("[data-ptab]", { timeout: limit });
-  for (const [tab, keys] of [["design", ["design"]], ["sim", ["sim1", "sim2"]]]) {
-    await page.click('button.pp-tab:has-text("Tool & mould parts")');        // the group, then its sub tab
-    await page.click(`button.pp-subtab[data-ptab="${tab}"]`);
+  for (const [tab, keys] of [["design", ["design"]], ["sim", ["sim1"]], ["sim2", ["sim2"]]]) {
+    await page.click(`button.pp-step[data-ptab="${tab}"]`);
     await check("click", tab, keys);
   }
-  const latest = await page.textContent("#pane-sim [data-sim-latest]").catch(() => "");
+  const latest = await page.textContent("#pane-sim2 [data-sim-latest]").catch(() => "");
   if (!/Corrections required|No corrections required/.test(latest || "")) fail("latest Simulation 2 run without its result: " + latest);
   if (errors.length) fail("page errors: " + errors.join(" | "));
   await browser.close();

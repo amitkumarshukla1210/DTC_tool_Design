@@ -129,4 +129,4 @@ def test_parts_filters_in_two_rows():
                  "rm_min", "rm_max", "rm_missing", "tool_min", "tool_max", "tool_missing"):
         assert f'name="{name}"' in form, name
     js = open("frontend/part-page.js", encoding="utf-8").read()
-    assert '["analysis", "design",' in js                              # Design analysis comes before Tool design
+    assert '"input", "analysis", "sim", "strip", "design",' in js      # Design analysis comes before Tool design
