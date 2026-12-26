@@ -313,3 +313,8 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .sg-flow img { width: 100%; height: auto; border: 1px solid var(--grey-border); border-radius: 8px; }
 .sg-strip { overflow-x: auto; }
 @media (max-width: 1000px) { .sg-flow { grid-template-columns: 1fr; } }
+.pp-cmp tr.cmp-on td { font-weight: 700; background: #dbe7f5; }
+.pp-cmp-pics { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+.pp-cmp-pics figure { margin: 0; }
+.pp-cmp-pics img { width: 100%; height: auto; border: 1px solid var(--grey-border); border-radius: 8px; }
+.pp-cmp-btn { margin-left: 8px; }

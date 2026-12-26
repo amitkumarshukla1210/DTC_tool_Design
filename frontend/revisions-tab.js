@@ -75,9 +75,21 @@ window.RevTab = (function () {
     if (run.running) timer = setTimeout(() => load({ id: pid }), 5000);
   }
 
+  // One question at a time: every tab click and every finished calculation asks for the steps. Up to ten of them waited side by side
+  // (owner, 26 Dec 2026: "FEA no data, Files no data"): a browser sends six requests at once, so the FEA and Files pages stood in line
+  let asking = null, more = false;
   async function load(p) {
     if (!p || !$("revBox")) return;
     pid = p.id;
+    if (asking === p.id) { more = true; return; }
+    asking = p.id;
+    more = false;
+    await ask(p);
+    if (asking !== p.id) return;
+    asking = null;
+    if (more) load({ id: pid });
+  }
+  async function ask(p) {
     try {
       const st = await api(`/api/parts/${p.id}/steps`);
       if (st.part_id === pid) draw(st);

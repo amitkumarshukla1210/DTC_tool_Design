@@ -337,15 +337,24 @@ def _sheet_faces(shape: cq.Shape, thickness: float) -> list:
     """Flat faces of the sheet itself: each has a parallel twin facing the other way one thickness away.
     (Edge faces, the side faces of an L / U profile and the rim of a tray do not: their twin is a part size away.)
     The metal must lie between the two: two faces that look at each other over a gap of one thickness (the edge at a corner
-    relief and the flange beside it, when the inside radius = the thickness) are not a sheet and gave false bends."""
-    flats = []
+    relief and the flange beside it, when the inside radius = the thickness) are not a sheet and gave false bends.
+    The twin must also lie opposite: the side of a slot and the side of a notch elsewhere can be one thickness apart by chance."""
+    flats, boxes = [], {}
+
+    def opposite(i, j):
+        a, b = (boxes.setdefault(k, flats[k][0].BoundingBox()) for k in (i, j))
+        m = 0.11 * thickness + thickness                       # the boxes touch once the thickness between them is allowed for
+        n = [abs(x) for x in flats[i][1]]
+        return all(max(getattr(a, k + "min"), getattr(b, k + "min")) < min(getattr(a, k + "max"), getattr(b, k + "max")) + (m if n[q] > 0.01 else -1e-6)
+                   for q, k in enumerate("xyz"))
+
     for f in shape.Faces():
         if f.geomType() == "PLANE":
             n, c = f.normalAt(), f.Center()
             flats.append((f, (n.x, n.y, n.z), n.x * c.x + n.y * c.y + n.z * c.z))
     out = []
     for i, (f, n, off) in enumerate(flats):
-        if any(sum(a * b for a, b in zip(n, n2)) < -0.999 and abs(off + off2 - thickness) <= 0.1 * thickness
+        if any(sum(a * b for a, b in zip(n, n2)) < -0.999 and abs(off + off2 - thickness) <= 0.1 * thickness and opposite(i, j)
                for j, (_, n2, off2) in enumerate(flats) if j != i):
             out.append(f)
     return out
@@ -613,7 +622,13 @@ def sheet_features(shape: cq.Shape, thickness: float) -> dict:
         area = cq.Face.makeFromWires(w).Area()
         c = w.Center()
         holes.append((w.Length(), area, (nrm.x, nrm.y, nrm.z), (c.x, c.y, c.z)))
-    holes = sorted(holes, key=lambda h: (round(h[1], 3), round(abs(h[2][0]), 3), round(abs(h[2][1]), 3)))
+    # the two sides of one hole stand next to each other: same size, same direction, same place seen along the hole. Without the place
+    # equal holes were paired by chance: one was listed twice and another not at all
+    def place(h):
+        n, c = h[2], h[3]
+        d = sum(a * b for a, b in zip(n, c))
+        return tuple(round(c[k] - d * n[k] + 0.0137, 1) for k in range(3))
+    holes = sorted(holes, key=lambda h: (round(h[1], 3), round(abs(h[2][0]), 3), round(abs(h[2][1]), 3), place(h)))
     holes = holes[::2] if len(holes) % 2 == 0 else holes   # both sides of a through hole
     cyl = []
     for face in shape.Faces():

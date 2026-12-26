@@ -3044,6 +3044,33 @@ def part_steps(part_id: int):
     return step_revs.status(part_id)
 
 
+def _step_view(part_id: int, make):
+    from . import step_view
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return make(step_view)
+    except step_view.ViewError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/steps/{step}/latest")
+def part_step_latest(part_id: int, step: str):
+    """The newest stored revision of a step, from the database only (at once, also while the present state is worked out)."""
+    return _step_view(part_id, lambda v: v.latest(part_id, step))
+
+
+@app.get("/api/parts/{part_id}/steps/{step}/compare")
+def part_step_compare(part_id: int, step: str, a: int, b: int):
+    """Two revisions of a step side by side: the numbers, and the lines that differ."""
+    return _step_view(part_id, lambda v: v.compare(part_id, step, a, b))
+
+
+@app.get("/api/parts/{part_id}/steps/{step}/{rev}/files")
+def part_step_old_files(part_id: int, step: str, rev: int):
+    """The files kept from the time this revision was the current one (saved files, output packs)."""
+    return _step_view(part_id, lambda v: v.old_files(part_id, step, rev))
+
+
 @app.get("/api/parts/{part_id}/steps/{step}/{rev}")
 def part_step_view(part_id: int, step: str, rev: int):
     """One revision of a step as it was, read only (an Obsolete one is viewed and downloaded, never edited)."""

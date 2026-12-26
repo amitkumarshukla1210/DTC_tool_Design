@@ -1858,9 +1858,9 @@ def close_pierced_holes(shape, t: float):
     from OCP.TopExp import TopExp
     from OCP.TopoDS import TopoDS
     from OCP.TopTools import TopTools_IndexedDataMapOfShapeListOfShape
-    solids = shape.Solids() if hasattr(shape, "Solids") else []
-    if len(solids) != 1:
-        return shape, 0
+    solids = sorted(shape.Solids(), key=lambda x: -x.Volume()) if hasattr(shape, "Solids") else []
+    if not solids or sum(x.Volume() for x in solids[1:]) > 0.05 * solids[0].Volume():
+        return shape, 0                     # small loose bodies in the CAD file do not stop it: the sheet is the large one
     s = solids[0]
     m = TopTools_IndexedDataMapOfShapeListOfShape()
     TopExp.MapShapesAndAncestors_s(s.wrapped, TopAbs_EDGE, TopAbs_FACE, m)
@@ -1889,7 +1889,7 @@ def close_pierced_holes(shape, t: float):
     try:
         r = cq.Shape.cast(rs.Apply(s.wrapped)).fix()
         sol = r.Solids()
-        if len(sol) == 1 and sol[0].isValid() and sol[0].Volume() >= s.Volume() * 0.999:
+        if len(sol) == 1 and (sol[0].isValid() or not s.isValid()) and sol[0].Volume() >= s.Volume() * 0.999:
             return sol[0], n // 2 or n
     except Exception:                       # noqa: BLE001 - keep the part as it is
         pass

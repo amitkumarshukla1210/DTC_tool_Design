@@ -354,6 +354,125 @@ def view(part_id: int, step: str, rev: int) -> dict:
     return out
 
 
+def latest(part_id: int, step: str) -> dict:
+    """The newest stored revision of a step, from the database only: shown while the page still works out the present state."""
+    rows = _revs(part_id, step)
+    if not rows:
+        raise ViewError(f"{_label(step)} has no revision yet.")
+    return view(part_id, step, rows[-1]["rev"])
+
+
+# The saved files (saved_files.file_key) that show a step
+STEP_FILES = {"design_analysis": r"design-analysis", "strip_layout": r"sheet-layout", "stage_drawings": r"stage-drawings",
+              "sim1": r"simulation|forming-simulation|crack-check|forging/fill", "tool_design": r"tool-design|tool-drawing|drawing-data|production-data|po-pack",
+              "tool_bom": r"tool-bom|production-data|po-pack", "tool_cost": r"tool-cost", "gross_weight": r"rm-cost", "part_cost": r"piece-cost|part-costing"}
+PACK_GROUPS = {"tool_design": ("design", "2d", "3d"), "strip_layout": ("strip",), "stage_drawings": ("strip",), "sim1": ("sim",), "sim2": ("sim",), "fea": ("fea",)}
+
+
+def old_files(part_id: int, step: str, rev: int) -> dict:
+    """The files on this computer from the time a revision was the current one: saved files (every file the software made is kept with
+    its date) and the output packs made from exactly this revision. Nothing is made again: what was never made is not there."""
+    import re
+
+    from . import output_pack, saved_files
+    r, later = _find(part_id, step, rev)
+    plain = lambda t: t.replace(tzinfo=None) if t else None                      # noqa: E731 - both are UTC
+    start, end = plain(r["created_at"]), plain(later["created_at"]) if later else None
+    out, s = [], db.saved_files
+    if step in STEP_FILES and start:
+        with db.engine().connect() as conn:
+            rows = conn.execute(select(s.c.id, s.c.file_key, s.c.filename, s.c.size_bytes, s.c.created_at, s.c.rev_no).where(s.c.part_id == part_id)
+                                .order_by(s.c.file_key, s.c.rev_no)).mappings().all()
+        newest: dict = {}
+        for x in rows:
+            at = plain(x["created_at"])
+            if at and at >= start and (end is None or at < end) and re.match(rf"({STEP_FILES[step]})\b", x["file_key"]):
+                newest[x["file_key"]] = x                                          # its last version while this revision was the current one
+        out += [{"label": saved_files.label(k), "filename": x["filename"], "size": x["size_bytes"], "at": x["created_at"].isoformat(timespec="seconds"),
+                 "url": f"/api/parts/{part_id}/saved-files/{x['id']}", "from": "saved file"} for k, x in newest.items()]
+    for p in output_pack.packs(part_id):
+        if ((p.get("steps") or {}).get(step) or {}).get("rev") != rev:
+            continue
+        for n, it in enumerate(p.get("items") or []):
+            if it.get("group") not in PACK_GROUPS.get(step, ()) or it.get("status") != "done":
+                continue
+            files = it.get("files") or ([it] if it.get("file_id") else [])
+            out += [{"label": f.get("label") or it["label"], "filename": f.get("filename") or "", "size": f.get("size") or 0, "at": str(p.get("finished_at") or p["created_at"]),
+                     "url": f"/api/parts/{part_id}/output-packs/{p['id']}/items/{n}" + (f"?k={k}" if len(files) > 1 else ""), "from": f"output pack {p['rev']}"}
+                    for k, f in enumerate(files)]
+        if p.get("zip_file_id"):
+            out.append({"label": f"Output pack {p['rev']}: all in one", "filename": p.get("zip_name") or "pack.zip", "size": p.get("zip_size") or 0,
+                        "at": str(p.get("finished_at") or p["created_at"]), "url": f"/api/parts/{part_id}/output-packs/{p['id']}/pack.zip", "from": f"output pack {p['rev']}"})
+    return {"step": step, "rev": rev, "name": _name(rev), "from": start.isoformat(timespec="seconds") if start else "",
+            "to": end.isoformat(timespec="seconds") if end else "", "files": out}
+
+
+KEY_COLUMNS = (("Tool", "Part"), ("Part",), ("Size", "Unit"), ("Stage",), ("Feature",), ("Rule",), ("Element", "Process"), ("Cost",), ("Item",))
+COUNTERS = {"Item", "No."}                                  # a running number moves when a line is added before it: not a change
+
+
+def _title(t: str) -> str:
+    """The same die in both revisions, also when its place in the sequence changed: 'Tool 2: Piercing' is 'Tool 4: Piercing'."""
+    import re
+    return re.sub(r"\b(Tool|Die|Stage|Station) \d+: ", "", t)
+
+
+def _lines(t: dict) -> dict:
+    """{(what the line is, its n-th time): {column: value}}"""
+    cols = t["columns"]
+    key = next((k for k in KEY_COLUMNS if all(c in cols for c in k)), cols[:1])
+    out, seen = {}, {}
+    names = [c if cols.index(c) == i else f"{c} ({cols[:i].count(c) + 1})" for i, c in enumerate(cols)]
+    for r in t["rows"]:
+        row = dict(zip(names, r))
+        k = " · ".join(_title(str(row[c])) for c in key if row[c])
+        seen[k] = seen.get(k, 0) + 1
+        out[(k, seen[k])] = {c: v for c, v in row.items() if c not in key and c not in COUNTERS}
+    return out
+
+
+def _diff(a, b) -> str:
+    try:
+        x, y = (float(str(v).replace(",", "")) for v in (a, b))
+    except ValueError:
+        return ""
+    d = y - x
+    return f"{d:+,.4f}".rstrip("0").rstrip(".") + (f" ({d / abs(x) * 100:+.1f} %)" if x else "")
+
+
+def compare(part_id: int, step: str, a: int, b: int) -> dict:
+    """Two revisions of a step side by side: result, numbers, and in every table only the lines that differ."""
+    if a == b:
+        raise ViewError("Choose two different revisions.")
+    va, vb = view(part_id, step, a), view(part_id, step, b)
+    na, nb = dict(map(tuple, va["numbers"])), dict(map(tuple, vb["numbers"]))
+    numbers = [[k, na.get(k, ""), nb.get(k, ""), _diff(na.get(k, ""), nb.get(k, "")), na.get(k) != nb.get(k)] for k in list(dict.fromkeys([*na, *nb]))]
+    ta, tb = ({_title(t["title"]): t for t in v["tables"] if t["rows"]} for v in (va, vb))
+    tables = []
+    for k in list(dict.fromkeys([*ta, *tb])):
+        if not (ta and tb):
+            break                                          # one of them kept no tables: said below, not shown as "all lines removed"
+        la, lb = (_lines(t[k]) if k in t else {} for t in (ta, tb))
+        rows, same = [], 0
+        for i in list(dict.fromkeys([*la, *lb])):
+            x, y, what = la.get(i), lb.get(i), i[0] + (f" ({i[1]})" if i[1] > 1 else "")
+            if x is None or y is None:
+                full = ", ".join(f"{c} {v}" for c, v in (y or x).items() if v not in ("", None))
+                rows.append([what, "New line" if x is None else "Line removed", "" if x is None else full, "" if y is None else full, ""])
+                continue
+            ch = [(c, x.get(c, ""), y.get(c, "")) for c in dict.fromkeys([*x, *y]) if x.get(c, "") != y.get(c, "")]
+            same += not ch
+            rows += [[what, c, p, q, _diff(p, q)] for c, p, q in ch]
+        tables.append({"title": k, "rows": rows, "same": same})
+    missing = [v["name"] for v, t in ((va, ta), (vb, tb)) if not t]
+    steps = [r for r in _revs(part_id, step) if min(a, b) < r["rev"] <= max(a, b)]
+    return {"step": step, "label": va["label"], "a": {k: va[k] for k in ("rev", "name", "result", "detail", "at", "by", "pictures", "made_from")},
+            "b": {k: vb[k] for k in ("rev", "name", "result", "detail", "at", "by", "pictures", "made_from")}, "numbers": numbers, "tables": tables,
+            "why": [{"name": _name(r["rev"]), "change": r["change"] or ""} for r in steps],
+            "note": f"{' and '.join(missing)} kept the result and numbers only (made before the software stored every table), so only these are compared."
+            if missing else ""}
+
+
 def _stamp_pdf(data: bytes, text: str) -> bytes:
     """`text` in large grey letters across every page: a drawing of a replaced design is never taken for the current one."""
     from pypdf import PdfReader, PdfWriter

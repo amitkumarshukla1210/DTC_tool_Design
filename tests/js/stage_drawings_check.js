@@ -22,7 +22,7 @@ const { chromium } = require("playwright");
       if (await page.locator("#sgBox .sg-stage a", { hasText: "STEP" }).count() !== 2 * c) fail("STEP of each stage");
       await page.locator("#sgBox img").first().scrollIntoViewIfNeeded();
       await page.waitForFunction(() => document.querySelector("#sgBox img").naturalWidth > 0, null, { timeout: 60000 });
-      const strip = await page.locator('#sgBox a[href$="strip.pdf"]').count();
+      const strip = await page.locator('#sgBox a[href*="strip.pdf"]').count();
       if ((strip > 0) !== (want === "Progressive")) fail("strip by station: " + strip);
     };
     const rev = async (want) => {
