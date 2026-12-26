@@ -8,7 +8,7 @@ window.RevTab = (function () {
   // no red anywhere (owner's rule): a failed check and an accepted risk are dark grey with white text
   const COLOR = { Pass: "#dcfce7", Watch: "#fef9c3", Fail: "#374151", Risk: "#6b7280", "Out of date": "#e5e7eb", "Not run": "#ffffff", "N/A": "#f3f4f6" };
   const TEXT = { Fail: "#ffffff", Risk: "#ffffff" };
-  const SHORT = { design_analysis: "Design analysis", strip_layout: "Strip", gross_weight: "Gross wt", sim1: "Sim 1", tool_design: "Tool design",
+  const SHORT = { design_analysis: "Design analysis", strip_layout: "Strip", stage_drawings: "Stage drawings", gross_weight: "Gross wt", sim1: "Sim 1", tool_design: "Tool design",
     sim2: "Sim 2", process_params: "Process", fea: "FEA", tool_bom: "BOM", tool_cost: "Tool cost", output: "Output" };
   let pid = null, timer = null;
 
@@ -75,9 +75,21 @@ window.RevTab = (function () {
     if (run.running) timer = setTimeout(() => load({ id: pid }), 5000);
   }
 
+  // One question at a time: every tab click and every finished calculation asks for the steps. Up to ten of them waited side by side
+  // (owner, 26 Dec 2026: "FEA no data, Files no data"): a browser sends six requests at once, so the FEA and Files pages stood in line
+  let asking = null, more = false;
   async function load(p) {
     if (!p || !$("revBox")) return;
     pid = p.id;
+    if (asking === p.id) { more = true; return; }
+    asking = p.id;
+    more = false;
+    await ask(p);
+    if (asking !== p.id) return;
+    asking = null;
+    if (more) load({ id: pid });
+  }
+  async function ask(p) {
     try {
       const st = await api(`/api/parts/${p.id}/steps`);
       if (st.part_id === pid) draw(st);

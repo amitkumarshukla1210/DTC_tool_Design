@@ -101,6 +101,11 @@ def _views(solid, sizes, W, H, theme):
         _dim(d, x, fy, x, fy + front["h"] * sc, "", theme)
         d.add(String(fx - 14, fy - 9, text(nos["H"]), fontSize=7, textAnchor="middle", fillColor=theme["brand"]))
         _balloon(d, x - 14, fy + front["h"] * sc / 2, nos["H"]["no"], theme)
+    if "D" in nos:                                                      # inside depth: right of the front view, up to the underside of the bottom
+        x = fx + front["w"] * sc + 12
+        _dim(d, x, fy, x, fy + nos["D"]["nominal"] * sc, "", theme)
+        d.add(String(x, fy - 9, text(nos["D"]), fontSize=7, textAnchor="middle", fillColor=theme["brand"]))
+        _balloon(d, x, fy + front["h"] * sc + 12, nos["D"]["no"], theme)
     for at, frac in (("L2", 0.35), ("W2", 0.35)):
         if at in nos:
             z = nos[at]
@@ -170,6 +175,95 @@ def _table(sizes, theme, st, width, measured: bool):
     return t
 
 
+# ---------- hole positions: dimension lines and a table of every hole ----------
+
+BLOCKS, ROWS_FIRST, ROWS_NEXT, NAMED = 6, 18, 48, 150                   # columns of the table, its rows per sheet; up to so many holes carry their number
+
+
+def _chain(values, total, most=8) -> list[tuple]:
+    """Dimension spans along one side: edge to first row, row to row, last row to the other edge; many rows: the pitch once and first to last."""
+    v = sorted({round(x, 2) for x in values})
+    v = [x for i, x in enumerate(v) if i == 0 or x - v[i - 1] > 0.05]
+    if len(v) <= most:
+        return [list(zip([0.0] + v, v + [total]))]
+    return [[(0.0, v[0]), (v[0], v[-1]), (v[-1], total)], [(v[0], v[1])]]
+
+
+def _hole_view(o, h: dict, W, H, theme):
+    """The part seen from above with the hole positions dimensioned from its left and lower side, one line of dimensions per hole size."""
+    from reportlab.graphics.shapes import Drawing, PolyLine, String
+
+    from .drawings import _dim, views
+    top = views(o)[0]
+    groups: dict = {}
+    for r in h["rows"]:
+        groups.setdefault(r["group"], []).append(r)
+    xs = [(k, line) for k, g in list(groups.items())[:4] for line in _chain([r["x"] for r in g], h["length"])]
+    ys = [(k, line) for k, g in list(groups.items())[:4] for line in _chain([r["y"] for r in g], h["width"])]
+    left, low = 30 + 34 * len(ys), 14 + 17 * len(xs)
+    sc = min((W - left - 40) / h["length"], (H - low - 14) / h["width"])
+    d = Drawing(W, h["width"] * sc + low + 14)
+    ox, oy = left, low
+    for poly in top["polys"]:
+        d.add(PolyLine([q for x, y in poly for q in (ox + x * sc, oy + y * sc)], strokeColor=theme["ink"], strokeWidth=0.5))
+    for i, (k, line) in enumerate(xs):
+        y = oy - 15 - 17 * i
+        d.add(String(ox - 6, y - 2, k, fontSize=8, textAnchor="end", fontName="Helvetica-Bold", fillColor=theme["brand"]))
+        for a, b in line:
+            _dim(d, ox + a * sc, y, ox + b * sc, y, f"{b - a:.2f}".rstrip("0").rstrip("."), theme)
+    for i, (k, line) in enumerate(ys):
+        x = ox - 14 - 34 * i
+        d.add(String(x, oy + h["width"] * sc + 5, k, fontSize=8, textAnchor="middle", fontName="Helvetica-Bold", fillColor=theme["brand"]))
+        for a, b in line:
+            _dim(d, x, oy + a * sc, x, oy + b * sc, f"{b - a:.2f}".rstrip("0").rstrip("."), theme)
+    for k, g in groups.items():
+        for r in g if len(h["rows"]) <= NAMED else [g[0], g[-1]]:
+            d.add(String(ox + r["x"] * sc, oy + r["y"] * sc - 2, r["id"], fontSize=5.5, textAnchor="middle", fillColor=theme["brand"], fontName="Helvetica-Bold"))
+    return d, groups
+
+
+def _hole_sheets(h: dict) -> int:
+    return 1 + math.ceil(max(0, len(h["rows"]) - BLOCKS * ROWS_FIRST) / (BLOCKS * ROWS_NEXT)) if h else 0
+
+
+def _hole_story(o, h, st, theme, head, block, first: int, last: int) -> list:
+    from reportlab.lib.units import mm
+    from reportlab.platypus import PageBreak, Paragraph, Spacer, Table, TableStyle
+    W = 396 * mm
+    view, groups = _hole_view(o, h, W, 128 * mm, theme)
+    words = "; ".join(f"<b>{k}</b> = {len(g)} × {g[0]['size']} mm" for k, g in groups.items())
+    out = [PageBreak(), head("HOLE POSITIONS"), Spacer(1, 1 * mm), view,
+           Paragraph(f"{words}. X = hole centre from the left side, Y = from the lower side, in mm. Numbers run row by row from the lower left.", st["c"]), Spacer(1, 1 * mm)]
+    rows, at, sheet = h["rows"], 0, first
+    while at < len(rows):
+        room = ROWS_FIRST if at == 0 else ROWS_NEXT
+        part = rows[at:at + BLOCKS * room]
+        tall = min(room, math.ceil(len(part) / BLOCKS)) if len(part) > BLOCKS * 6 else min(len(part), 6)
+        cols = [part[i:i + tall] for i in range(0, len(part), tall)]
+        data = [["Hole", "X", "Y", ""] * BLOCKS]
+        for r in range(tall):
+            line = []
+            for c in range(BLOCKS):
+                q = cols[c][r] if c < len(cols) and r < len(cols[c]) else None
+                line += [q["id"], f"{q['x']:.2f}", f"{q['y']:.2f}", ""] if q else [""] * 4
+            data.append(line)
+        w = [W / BLOCKS * x for x in (0.27, 0.32, 0.32, 0.09)] * BLOCKS
+        style = [("FONT", (0, 0), (-1, -1), "Helvetica", 7), ("FONT", (0, 0), (-1, 0), "Helvetica-Bold", 7), ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                 ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 0), ("ALIGN", (0, 0), (-1, -1), "CENTER")]
+        for c in range(len(cols)):
+            style += [("GRID", (4 * c, 0), (4 * c + 2, len(cols[c])), 0.3, theme["border"]), ("BACKGROUND", (4 * c, 0), (4 * c + 2, 0), theme["alt"])]
+        for c in range(len(cols), BLOCKS):
+            data[0][4 * c:4 * c + 4] = [""] * 4
+        t = Table(data, colWidths=w, rowHeights=[4.4 * mm] * len(data))
+        t.setStyle(TableStyle(style))
+        if at:
+            out += [PageBreak(), head("HOLE POSITIONS, continued"), Spacer(1, 2 * mm)]
+        out += [t, Spacer(1, 2 * mm), block(f"{sheet} / {last}")]
+        at += len(part)
+        sheet += 1
+    return out
+
+
 def _fields(d, b, s):
     return [("Part code", d["part_code"]), ("Part name", d["name"]), ("Material", f"{b['material'] or '—'}, t {b['thickness_mm']:g} mm"),
             ("Goes in", f"{s['input']['name']} {s['input']['size']}, {s['input']['weight_g']:,.1f} g"),
@@ -188,29 +282,39 @@ def _stage_story(d, rev, b, n):
     s, _a, o = _stage(b, n)
     W = 396 * mm
     head = lambda k: drawing_style.pdf_header(st, k, f"{d['part_code']} · {d['name']} · rev {rev.get('rev', '')} · {s['title']}")
-    dw, dh = 250 * mm, 178 * mm
+    dw, dh = 250 * mm, (178 if len(s["sizes"]) <= 15 else 104) * mm
     view, scale = _views(o, s["sizes"], dw, dh, theme)
     pic = Image(io.BytesIO(picture(b, n)), width=138 * mm, height=138 * 420 / 900 * mm)
     side = [pic, Paragraph(f"<b>In:</b> {s['input']['name']}, {s['input']['size']}, {s['input']['weight_g']:,.1f} g &nbsp; → &nbsp; "
                            f"<b>Out:</b> {s['output']['name']}, {s['output']['size']}, {s['output']['weight_g']:,.1f} g", st["c"]),
             Paragraph(f"<b>Scrap:</b> {s['scrap_g']:,.1f} g ({s['scrap']})", st["c"]), Spacer(1, 2 * mm)]
-    table = _table(s["sizes"], theme, st, 138 * mm, False)
-    side += [KeepInFrame(138 * mm, 92 * mm, [table], mode="shrink")]
+    room = 15                                                          # more sizes go on under the views, so the table stays readable
+    side += [KeepInFrame(138 * mm, 92 * mm, [_table(s["sizes"][:room], theme, st, 138 * mm, False)], mode="shrink")]
+    more = s["sizes"][room:]
+    if more:
+        half = math.ceil(len(more) / 2)
+        cells = [_table(x, theme, st, 122 * mm, False) for x in (more[:half], more[half:]) if x]
+        under = Table([cells + [""] * (2 - len(cells))], colWidths=[126 * mm] * 2)
+        under.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
     if s["note"]:
         side += [Spacer(1, 2 * mm), Paragraph(s["note"], st["n"])]
+    if more:
+        view = [view, Spacer(1, 1 * mm), KeepInFrame(252 * mm, (186 * mm - view.height), [under], mode="shrink")]
     body = Table([[view, side]], colWidths=[dw + 4 * mm, 142 * mm])
     body.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0)]))
     tol = f"{b['tol_class']} (same as the final part)"
     block = lambda sheet: drawing_style.pdf_title_block(W, _fields(d, b, s), "sheet_metal", scale, sheet, f"{d['part_code']}-ST{n:02d}", rev.get("rev", ""), [],
                                                          *_meta_of(d), general_tolerance=tol)
+    holes = s.get("holes")
+    last = 2 + _hole_sheets(holes)
     ok = Table([["Checked by", "", "Date", "", "Lot / batch", "", "Press / die no.", "", "Result: OK / Not OK", ""]],
                colWidths=[W * x for x in (0.07, 0.13, 0.05, 0.1, 0.08, 0.13, 0.1, 0.13, 0.13, 0.08)], rowHeights=[9 * mm])
     ok.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, theme["border"]), ("FONT", (0, 0), (-1, -1), "Helvetica", 7.5), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
                            + [("BACKGROUND", (i, 0), (i, 0), theme["alt"]) for i in (0, 2, 4, 6, 8)]))
-    return [head("STAGE DRAWING" if b["mode"] != "progressive" else "STATION DRAWING"), Spacer(1, 2 * mm), body, Spacer(1, 2 * mm), block("1 / 2"), PageBreak(),
-            head("INSPECTION SHEET"), Spacer(1, 3 * mm), _table(s["sizes"], theme, st, W, True), Spacer(1, 2 * mm),
+    return [head("STAGE DRAWING" if b["mode"] != "progressive" else "STATION DRAWING"), Spacer(1, 2 * mm), body, Spacer(1, 2 * mm), block(f"1 / {last}"),
+            *(_hole_story(o, holes, st, theme, head, block, 2, last) if holes else []), PageBreak(), head("INSPECTION SHEET"), Spacer(1, 3 * mm), _table(s["sizes"], theme, st, W, True), Spacer(1, 2 * mm),
             Paragraph("Measure the part at this stage and write each value in its box. Sizes marked reference are not checked. " + s["note"], st["c"]), Spacer(1, 3 * mm),
-            ok, Spacer(1, 3 * mm), block("2 / 2")]
+            ok, Spacer(1, 3 * mm), block(f"{last} / {last}")]
 
 
 def _summary_story(d, rev, b):
@@ -366,6 +470,27 @@ def stage_dxf(d, rev, b, n) -> bytes:
         msp.add_aligned_dim(p1=(x, 0), p2=(x, v["h"]), distance=1.8 * h, dxfattribs={"layer": "SIZES"}, override={"dimtxt": h, "dimasz": h * 0.8}).render()
         x += v["w"] + 14 * h
         tall = max(tall, v["h"])
+    holes = s.get("holes")
+    if holes:                                                          # the top view stands first: hole positions as real dimensions
+        doc.layers.add("HOLES", color=3)
+        groups: dict = {}
+        for r in holes["rows"]:
+            groups.setdefault(r["group"], []).append(r)
+        look = {"dimtxt": h * 0.7, "dimasz": h * 0.6}
+        lx = [line for g in list(groups.values())[:4] for line in _chain([r["x"] for r in g], holes["length"])]
+        ly = [line for g in list(groups.values())[:4] for line in _chain([r["y"] for r in g], holes["width"])]
+        for i, line in enumerate(lx):
+            for a, q in line:
+                msp.add_linear_dim(base=(a, -(6.5 + 2.2 * i) * h), p1=(a, 0), p2=(q, 0), dxfattribs={"layer": "HOLES"}, override=look).render()
+        for i, line in enumerate(ly):
+            for a, q in line:
+                msp.add_linear_dim(base=(-(2.5 + 2.2 * i) * h, a), p1=(0, a), p2=(0, q), angle=90, dxfattribs={"layer": "HOLES"}, override=look).render()
+        for r in holes["rows"]:
+            msp.add_text(r["id"], dxfattribs={"layer": "HOLES", "height": h * 0.45}).set_placement((r["x"], r["y"]))
+        y0, per = -(9 + 2.2 * len(lx)) * h, 40
+        for i, r in enumerate(holes["rows"]):
+            msp.add_text(f"{r['id']}  {r['size'].replace('Ø', '%%c')}  X {r['x']:.2f}  Y {r['y']:.2f}", dxfattribs={"layer": "HOLES", "height": h * 0.6}).set_placement(
+                (i // per * 22 * h, y0 - (i % per) * h))
     y = tall + (len(s["sizes"]) + 4) * 1.8 * h
     msp.add_text(f"{s['title']} - sizes to check, tolerance {b['tol_class']} (same as the final part)", dxfattribs={"layer": "TEXT", "height": h * 1.2}).set_placement((0, y))
     for z in s["sizes"]:
@@ -411,6 +536,14 @@ def strip_dxf(d, rev, b) -> bytes:
 def file(part_id: int, n: int | None, kind: str) -> tuple[bytes, str]:
     """(content, file name) of one stage file (n = None: strip.pdf, strip.dxf, all.pdf, all.zip)."""
     d, rev, b = stage_parts.for_part(part_id)
+    if n and kind == "png":
+        _stage(b, n)
+        return stage_parts.picture(part_id, n), f"{d['part_code']}_stage{n:02d}_{KINDS[kind]}"
+    return make(d, rev, b, n, kind)
+
+
+def make(d, rev, b, n: int | None, kind: str) -> tuple[bytes, str]:
+    """file() of a given build: the present one, or one kept with an earlier revision of the step (step_view)."""
     code = d["part_code"]
     if n is None:
         makes = {"strip.pdf": lambda: strip_pdf(d, rev, b), "strip.dxf": lambda: strip_dxf(d, rev, b), "all.pdf": lambda: all_pdf(d, rev, b), "all.zip": lambda: _zip(d, rev, b)}

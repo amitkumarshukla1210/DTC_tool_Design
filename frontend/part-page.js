@@ -11,7 +11,7 @@ window.PartTabs = (function () {
   };
   const FLOW = ["input", "analysis", "sim", "strip", "stages", "design", "sim2", "fea", "bom", "tool", "gross", "costing", "pack"];
   const MORE = ["joints", "line", "fixture", "files", "revisions", "history"];
-  const STEP = { analysis: "design_analysis", sim: "sim1", strip: "strip_layout", design: "tool_design", sim2: "sim2", fea: "fea",
+  const STEP = { analysis: "design_analysis", sim: "sim1", strip: "strip_layout", stages: "stage_drawings", design: "tool_design", sim2: "sim2", fea: "fea",
     tool: "tool_cost", bom: "tool_bom", gross: "gross_weight", costing: "part_cost" };
   const TABS = Object.entries(SUB);
   const $ = (id) => document.getElementById(id);
@@ -113,6 +113,7 @@ window.PartTabs = (function () {
     if (!steps || steps.part_id !== part.id) return [];
     if (k === "pack") {
       const v = [...(steps.sets || [])].reverse();
+      if (!v.length) return [{ rev: 0, name: no(0), current: true, word: steps.gate?.blocked?.length ? "Blocked" : "Not made yet" }];
       const last = v.map((x) => x.status).lastIndexOf("done");      // a pack still being made does not replace the finished one
       return v.map((x, i) => ({ rev: i, name: x.rev, set: x, current: i === v.length - 1,
         word: i < last ? "Obsolete" : x.status === "done" ? (x.gate?.risks?.length ? "Risk accepted" : "") : { running: "Making", queued: "Waiting", failed: "Failed", stopped: "Stopped" }[x.status] || x.status }));
@@ -126,7 +127,7 @@ window.PartTabs = (function () {
       return { rev: x.rev, name: no(x.rev), current: cur, word: cur ? (s.state === "Risk" ? "Risk accepted" : late ? (running ? "Running" : "Run again") : s.state) : "Obsolete" };
     });
     // a calculation that waits gets a new revision only when its result differs; a check made on an older tool design: its next revision is still to be run (owner: "FEA Rev.00 Obsolete, new tab Rev.01 to run again")
-    if (again) out.push({ rev: null, name: no(v.length ? v[v.length - 1].rev + 1 : 0), current: true, run: true, word: running ? "Running" : v.length ? "Run again" : "Not run yet" });
+    if (again) out.push({ rev: null, name: no(v.length ? v[v.length - 1].rev + 1 : 0), current: true, run: true, word: running ? "Running" : v.length ? "Run again" : k === "stages" && document.querySelector("#sgBox[data-making]") && active === k ? "Making" : "Not run yet" });
     return out;
   }
   // drawing number n of the tool design -> the number of the Tool design step (the next one when it is still to be made)
@@ -144,6 +145,12 @@ window.PartTabs = (function () {
   });
   const current = (k) => revsOf(k).find((r) => r.current);
 
+  // two or more stored revisions: the last two are compared first, any other two can be chosen
+  function cmpBtn(list) {
+    const v = STEP[active] ? list.filter((r) => !r.run && r.rev != null) : [];
+    return v.length > 1 ? `<button type="button" class="pp-rv pp-cmp-btn${old?.cmp ? " on" : ""}" data-cmp="${v[v.length - 2].rev},${v[v.length - 1].rev}">Compare revisions</button>` : "";
+  }
+
   function bar() {
     const box = $("ppRevs");
     if (!box) return;
@@ -152,7 +159,7 @@ window.PartTabs = (function () {
     const sel = (r) => (active === "input" ? r.rev === (rev || part.current_revision_id) : old ? r.rev === old.rev : r.current);
     const html = `<span class="pp-revs-of">${esc(SUB[active])}</span>${list.map((r) => `<button type="button" role="tab" class="pp-rv${sel(r) ? " on" : ""}${r.word === "Obsolete" ? " obs" : ""}"
       aria-selected="${sel(r)}" data-prev="${r.current ? "now" : r.rev}">${esc(r.name)}${r.word ? ` - ${esc(r.word)}` : ""}</button>`).join("")}
-      ${behind(active) && dirty ? '<span class="note">A newer revision was made. <button type="button" class="btn btn-outline small" id="ppShowNew">Show it</button></span>' : ""}`;
+      ${cmpBtn(list)}${behind(active) && dirty ? '<span class="note">A newer revision was made. <button type="button" class="btn btn-outline small" id="ppShowNew">Show it</button></span>' : ""}`;
     if (box.dataset.html === html) return;
     box.dataset.html = html;
     box.innerHTML = html;
@@ -211,12 +218,69 @@ window.PartTabs = (function () {
     if (old !== mine) return;
     const facts = [["Result", [v.result, v.detail].filter(Boolean).join(": ")], ["What changed", v.change], ["Made from", v.made_from.join(", ")], ["Part revision", v.part_rev],
       ["Risk", v.risk], ...v.numbers].filter((f) => f[1]);
+    const newest = revsOf(k).filter((x) => !x.run && x.rev !== r).pop();
     box.innerHTML = oldHead(v) + `${v.note ? `<p><b>${esc(v.note)}</b></p>` : ""}
-      <p class="downloads">${v.downloads.map((d) => `<a class="btn btn-outline small" href="${esc(d.url)}"${d.view ? ' target="_blank" rel="noopener"' : ""}>${d.view ? "🧊" : "⬇"} ${esc(d.label)}</a>`).join(" ")}</p>
+      <p class="downloads"><button type="button" class="btn btn-primary small" id="ppOldFiles">Show old files (PDF, 3D, 2D)</button>
+        ${newest ? `<button type="button" class="btn btn-primary small" data-cmp="${r},${newest.rev}">Compare ${esc(v.name)} with ${esc(newest.name)}</button>` : ""}</p>
+      <div id="ppOldFilesOut"></div>
+      <p class="downloads">${v.downloads.map((d) => { const t = kindOf(d.url); return d.view ? `<a class="btn btn-outline small" href="${esc(d.url)}" target="_blank" rel="noopener">🧊 ${esc(d.label)}</a>`
+        : t ? viewBtn(d.url, t, `${part.part_code} ${v.label} ${v.name} ${d.label}`, d.label) : `<a class="btn btn-outline small" href="${esc(d.url)}">⬇ ${esc(d.label)}</a>`; }).join(" ")}</p>
       <div class="table-wrap"><table class="cost-table" data-nofilter><tbody>${facts.map(([l, x]) => `<tr><td>${esc(l)}</td><td>${esc(x)}</td></tr>`).join("")}</tbody></table></div>
       ${v.pictures.length ? `<div class="pp-pics">${v.pictures.map((x) => `<figure><img src="${esc(x.url)}" alt="${esc(x.title)}" loading="lazy" /><figcaption>${esc(x.title)}</figcaption></figure>`).join("")}</div>` : ""}
       ${v.tables.map(grid).join("")}</div>`;
   }
+  // a file opens to view in a new page (its Download button is there too)
+  const kindOf = (url, name) => (/(?:^|[./])(pdf|step|stl|dxf)$/i.exec(String(name || url).split("?")[0]) || [])[1]?.toLowerCase();
+  const viewBtn = (url, type, name, text) => `<a class="btn btn-outline small" target="_blank" rel="noopener" href="/viewer?src=${encodeURIComponent(url)}&type=${type}&name=${encodeURIComponent(name)}">${esc(text)}</a>`;
+
+  async function oldFiles() {
+    const out = $("ppOldFilesOut"), o = old;
+    if (!out || !o) return;
+    out.innerHTML = '<p class="note">Looking for the files of this revision…</p>';
+    let r;
+    try { r = await window.DTC.api(`/api/parts/${part.id}/steps/${STEP[o.key]}/${o.rev}/files`); } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; return; }
+    if (old !== o) return;
+    const at = (t) => esc(String(t).slice(0, 16).replace("T", " "));
+    out.innerHTML = r.files.length ? `<p class="note">Files made while ${esc(r.name)} was the current revision (${at(r.from)}${r.to ? ` to ${at(r.to)}` : ""}).</p>
+      <div class="table-wrap"><table class="cost-table" data-nofilter><thead><tr><th>File</th><th>Made</th><th>Kept in</th><th></th></tr></thead><tbody>${r.files.map((f) => {
+        const t = kindOf(f.url, f.filename) || (/\.html$/i.test(f.filename) ? "html" : "");
+        return `<tr><td>${esc(f.label)}<div class="note">${esc(f.filename)}</div></td><td>${at(f.at)}</td><td>${esc(f.from)}</td>
+          <td>${t ? viewBtn(f.url, t, `${r.name} ${f.filename}`, "View") : ""} <a class="btn btn-outline small" href="${esc(f.url)}">Download</a></td></tr>`; }).join("")}</tbody></table></div>`
+      : `<p><b>No file was kept for ${esc(r.name)}.</b> No PDF, 3D or 2D file was opened or downloaded while it was the current revision, so none is on this computer. Its result and numbers are below; use Compare to see what changed.</p>`;
+  }
+
+  // two revisions side by side: only what differs
+  async function showCompare(k, a, b) {
+    old = { key: k, rev: null, cmp: [a, b] };
+    const mine = old, box = $("ppRevNote"), list = revsOf(k).filter((r) => !r.run && r.rev != null);
+    tabs();
+    const pick = (id, v) => `<select id="${id}">${list.map((r) => `<option value="${r.rev}"${r.rev === v ? " selected" : ""}>${esc(r.name)}</option>`).join("")}</select>`;
+    const head = `<div class="card pp-cmp" data-compare><h3 class="block-title" style="margin-top:0">${esc(SUB[k])}: compare two revisions</h3>
+      <p class="toolbar" style="gap:10px;align-items:center;flex-wrap:wrap"><label>Old ${pick("ppCmpA", a)}</label> <b>vs</b> <label>New ${pick("ppCmpB", b)}</label></p>`;
+    box.innerHTML = `${head}<p class="note">Comparing…</p></div>`;
+    let r;
+    try { r = await window.DTC.api(`/api/parts/${part.id}/steps/${STEP[k]}/compare?a=${a}&b=${b}`); }
+    catch (err) { if (old === mine) box.innerHTML = `${head}<p class="status error">${esc(err.message)}</p></div>`; return; }
+    if (old !== mine) return;
+    const A = esc(r.a.name), B = esc(r.b.name), at = (x) => esc(`${x.at.slice(0, 16).replace("T", " ")}${x.by ? ` · ${x.by}` : ""}`);
+    const tr = (c, on) => `<tr${on ? ' class="cmp-on"' : ""}>${c.map((x) => `<td>${esc(x)}</td>`).join("")}</tr>`;
+    const pics = [...new Set([...r.a.pictures, ...r.b.pictures].map((x) => x.title.replace(/^\w+ \d+: /, "")))];
+    const pic = (s, t) => { const x = s.pictures.find((y) => y.title.replace(/^\w+ \d+: /, "") === t);
+      return `<figure>${x ? `<img src="${esc(x.url)}" alt="${esc(x.title)}" loading="lazy" />` : `<p class="note">${s.pictures.length ? "Not in this revision" : "No picture kept"}</p>`}<figcaption>${esc(s.name)} · ${esc(x?.title || t)}</figcaption></figure>`; };
+    box.innerHTML = `${head}${r.note ? `<p><b>${esc(r.note)}</b></p>` : ""}
+      <div class="table-wrap"><table class="cost-table" data-nofilter><thead><tr><th>Item</th><th>${A}</th><th>${B}</th><th>Difference</th></tr></thead><tbody>
+        ${tr(["Result", r.a.result, r.b.result, ""], r.a.result !== r.b.result)}${tr(["Detail", r.a.detail, r.b.detail, ""], r.a.detail !== r.b.detail)}
+        ${tr(["Made from", r.a.made_from.join(", "), r.b.made_from.join(", "), ""], r.a.made_from.join() !== r.b.made_from.join())}
+        <tr><td>Made</td><td>${at(r.a)}</td><td>${at(r.b)}</td><td></td></tr>${r.numbers.map((n) => tr(n.slice(0, 4), n[4])).join("")}</tbody></table></div>
+      <h4>Why it changed</h4><ul>${r.why.map((w) => `<li><b>${esc(w.name)}</b>: ${esc(w.change)}</li>`).join("")}</ul>
+      ${r.tables.map((t) => (t.rows.length ? `<h4>${esc(t.title)}</h4><div class="table-wrap"><table class="cost-table" data-nofilter><thead><tr><th>Line</th><th>What</th><th>${A}</th><th>${B}</th><th>Difference</th></tr></thead>
+        <tbody>${t.rows.map((x) => tr(x)).join("")}</tbody></table></div>${t.same ? `<p class="note">${t.same} other line(s) are the same.</p>` : ""}` : `<p class="note">${esc(t.title)}: no difference (${t.same} lines).</p>`)).join("")}
+      ${pics.length ? `<h4>Pictures</h4>${pics.map((t) => `<div class="pp-cmp-pics">${pic(r.a, t)}${pic(r.b, t)}</div>`).join("")}` : ""}</div>`;
+  }
+  document.addEventListener("change", (e) => {
+    if (["ppCmpA", "ppCmpB"].includes(e.target.id)) showCompare(old.key, Number($("ppCmpA").value), Number($("ppCmpB").value));
+  });
+
   const grid = (t) => (t.rows.length ? `<h4>${esc(t.title)}</h4>${t.note ? `<p class="note">${esc(t.note)}</p>` : ""}<div class="table-wrap"><table class="cost-table" data-nofilter>
     <thead><tr>${t.columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${t.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : "");
   const oldHead = (v) => `<div class="card pp-old" data-old-rev><div class="pp-obs"><b>${v.obsolete ? "OBSOLETE" : "EARLIER RESULT"} · ${esc(v.label)} ${esc(v.name)}</b> · view and download only
@@ -231,6 +295,9 @@ window.PartTabs = (function () {
   }
   document.addEventListener("click", (e) => {
     if (e.target.id === "ppShowNew") return void redraw();
+    if (e.target.id === "ppOldFiles") return void oldFiles();
+    const c = e.target.closest("[data-cmp]");
+    if (c) return void showCompare(active, ...c.dataset.cmp.split(",").map(Number));
     const b = e.target.closest("[data-prev]");
     if (!b) return;
     if (b.dataset.prev === "now") { closeOld(); tabs(); return; }
@@ -282,8 +349,21 @@ window.PartTabs = (function () {
       const flow = document.getElementById("flowBox");                      // Simulation 2: the saved runs
       if (flow && !flow.open) flow.open = true;
     }
+    if (costPage()) part?.askVersus?.();                                   // stage 48: the comparison countries
+    if (k === "fea") stored("fea");
     const sf = document.getElementById("sfBox");
     if (k === "pack" && sf && !sf.open) sf.open = true;
+  }
+  // the FEA page is worked out from the 3D tool design, which can take minutes after an update: its stored result shows meanwhile
+  async function stored(k) {
+    const box = panes()[k], p = part;
+    if (!p || document.getElementById("feStored") || box.querySelector("#feBox table")) return;
+    let v;
+    try { v = await window.DTC.api(`/api/parts/${p.id}/steps/${STEP[k]}/latest`); } catch { return; }        // never run: nothing to show
+    if (part !== p || document.getElementById("feStored") || box.querySelector("#feBox table")) return;
+    box.insertAdjacentHTML("beforeend", `<div class="card" id="feStored" data-tab="${k}"><h3 class="block-title" style="margin-top:0">Stored result: ${esc(v.label)} ${esc(v.name)} · ${esc(v.result)}</h3>
+      <p class="note">Made ${esc(v.at.slice(0, 16).replace("T", " "))} by ${esc(v.by)}. The page with the buttons (decisions, correction, run again) replaces this by itself when the tool design is ready.</p>
+      <p>${esc(v.detail)}</p>${v.tables.map(grid).join("")}</div>`);
   }
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-ptab]");
@@ -376,5 +456,6 @@ window.PartTabs = (function () {
     if ($("ppPanes")) Object.values(panes()).forEach((p) => { p.innerHTML = ""; });
   }
 
-  return { layout, header, first, designNo, open, toActive, clear, steps: setSteps };
+  const costPage = () => ["tool", "gross", "costing"].includes(active);
+  return { costPage, layout, header, first, designNo, open, toActive, clear, steps: setSteps };
 })();

@@ -10,7 +10,7 @@ const { chromium } = require("playwright");
   const same = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) fail(`${m}: ${JSON.stringify(a)}, not ${JSON.stringify(b)}`); };
   const shot = (n) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${n}.png` }) : null);
   const left = () => page.$$eval("#ppTabs .pp-step", (l) => l.map((b) => b.dataset.ptab));
-  const revs = () => page.$$eval("#ppRevs .pp-rv", (l) => l.map((b) => b.textContent.trim()));
+  const revs = () => page.$$eval("#ppRevs .pp-rv[data-prev]", (l) => l.map((b) => b.textContent.trim()));
   const open = (k) => page.click(`#ppTabs [data-ptab="${k}"]`);
   const until = async (want, m, ms = 60000) => {
     let r;
@@ -66,10 +66,11 @@ const { chromium } = require("playwright");
   await page.waitForSelector("[data-old-rev] img", { timeout: 60000 });
   await page.waitForFunction(() => { const i = document.querySelector("[data-old-rev] img"); return i.complete && i.naturalWidth > 0; }, null, { timeout: 60000 });
   const o = await page.evaluate(() => { const b = document.querySelector("[data-old-rev]"), n = b.querySelector(".pp-obs"), s = getComputedStyle(n);
-    return { text: n.textContent, edit: b.querySelectorAll("input,select,textarea,button,form").length, links: [...b.querySelectorAll(".downloads a")].map((a) => a.textContent.trim()),
+    return { text: n.textContent, edit: b.querySelectorAll("input,select,textarea,form").length, buttons: [...b.querySelectorAll("button")].map((x) => x.id || Object.keys(x.dataset)[0]), links: [...b.querySelectorAll(".downloads a")].map((a) => a.textContent.trim()),
       live: [...document.querySelectorAll(".pp-pane")].filter((p) => !p.hidden).length, bg: s.backgroundColor, ink: s.color }; });
   if (!/OBSOLETE · .*Rev\.00/.test(o.text) || !/Replaced by Rev\.01/.test(o.text)) fail("old revision not marked: " + o.text);
   same([o.edit, o.live, o.bg, o.ink], [0, 0, "rgb(55, 65, 81)", "rgb(255, 255, 255)"], "old revision: edit fields, live pages, colours");
+  same(o.buttons, ["ppOldFiles", "cmp"], "old revision: only the two buttons to look at it");
   if (!["STEP", "STL", "PDF", "3D viewer"].every((w) => o.links.some((l) => l.includes(w)))) fail("downloads missing: " + o.links);
   await shot("4_design_rev00_obsolete");
   await page.click('#ppRevs [data-prev="now"]');

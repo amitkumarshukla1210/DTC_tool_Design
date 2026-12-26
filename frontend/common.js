@@ -15,7 +15,7 @@ window.DTC = (function () {
     }
     // something of a part was saved, or a step's result was made: the part page reads its steps and revisions again
     const m = /^\/api\/parts\/(\d+)(?:\/([^?]*))?/.exec(url);
-    if (m && !/^steps/.test(m[2] || "") && ((opts.method && opts.method !== "GET") || /^(design-analysis|sheet-layout|crack-check|simulation|tool-design|fea)$/.test(m[2] || ""))) {
+    if (m && !/^steps/.test(m[2] || "") && ((opts.method && opts.method !== "GET") || /^(design-analysis|sheet-layout|stage-drawings|crack-check|simulation|tool-design|fea)$/.test(m[2] || ""))) {
       window.dispatchEvent(new CustomEvent("dtc:part", { detail: m[1] }));
     }
     return body;

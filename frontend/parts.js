@@ -168,11 +168,16 @@ async function openPart(id) {
     if (part === p && box) { box.innerHTML = pieceBlock(p); applyVersus(p); window.PartTabs?.header(); }
   }) : Promise.resolve();
   // stage 48: every tool / part cost line next to the comparison country (China unless changed); fills in when ready
+  // (part page: asked for when a cost page is opened - it takes long on a large part and kept the open page waiting)
   p.vs = null;
-  if (wantPiece) api(`/api/parts/${id}/vs-country`).catch((err) => ({ problem: err.message })).then((r) => {
-    p.vs = r;
-    if (part === p) applyVersus(p);
-  });
+  p.askVersus = () => {
+    p.askVersus = null;
+    if (wantPiece) api(`/api/parts/${id}/vs-country`).catch((err) => ({ problem: err.message })).then((r) => {
+      p.vs = r;
+      if (part === p) applyVersus(p);
+    });
+  };
+  if (!window.PartTabs?.costPage || PartTabs.costPage()) p.askVersus();
   return p.piecePromise;
 }
 
@@ -2221,7 +2226,8 @@ async function machineForm(thenDesign, m = null) {
 
 async function machineCheck() {
   const box = $("mcBox");
-  window.PartTabs?.toActive(box);
+  if (!box) return;
+  $("tdOut")?.before(box);                  // its place is above the tool design, not on the page that happens to be open
   try {
     const r = await api(`/api/parts/${part.id}/machine-check`);
     const lab = Object.fromEntries(r.fields.map((f) => [f.key, f.label]));
@@ -2347,7 +2353,7 @@ async function toolDesignLoad(mode) {
     tdBoxes(revLine + kept + r.tools.map((t) => {
       const q = r.tools.length > 1 || t.key !== "mould" ? `?die=${encodeURIComponent(t.key)}` : "";
       return `<div class="card" data-td-tool><h4>Tool ${t.stage}: ${esc(t.name)}</h4>
-        <img src="/api/parts/${part.id}/tool-design.png${q ? `${q}&` : "?"}t=${encodeURIComponent(r.state || "")}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />
+        <img loading="lazy" src="/api/parts/${part.id}/tool-design.png${q ? `${q}&` : "?"}t=${encodeURIComponent(r.state || "")}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />
         <p class="note">${esc(t.die_set)} · shut / mould height ${fmt(t.shut_height, 1)} mm${t.rules_are_examples ? " · <b>uses EXAMPLE design rules</b>" : ""}</p>
         ${t.notes.some((n) => n.startsWith("Designer review needed")) ? `<div class="status error" data-td-review><b>Designer review needed</b> (design self-check):<br/>${t.notes.filter((n) => n.startsWith("Designer review needed")).map((n) => `<span class="badge missing">REVIEW</span> ${esc(n.replace("Designer review needed: ", ""))}`).join("<br/>")}</div>` : ""}
         <p class="note">${t.notes.filter((n) => !n.startsWith("Designer review needed")).map(esc).join("<br/>")}</p>
@@ -2516,6 +2522,7 @@ async function feaLoad(again) {
   }
   clearInterval(tick);
   if ($("feBox") !== box || part?.id !== pid) return;      // another part was opened meanwhile
+  $("feStored")?.remove();                                 // the present table replaces the stored result
   const pr = r.programs, lj = r.last_job;
   // stage 77l: a check running now (also one an output pack started) or the reason the last one stopped
   // the lines still to be checked, and the decision of each failed line (owner, 25 Dec 2026)

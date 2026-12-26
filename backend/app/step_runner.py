@@ -2,7 +2,7 @@
 
 When a step of a part's flow gets a new revision (new part 3D, tool design Rev n+1, machine changed …) every later step whose
 result was made on the older data is 'Out of date'. start() runs them again in the background, in the flow's order (design
-analysis, strip layout, Simulation 1, tool design, gross weight from the shot, Simulation 2, FEA, tool cost), with progress,
+analysis, strip layout, stage drawings, Simulation 1, tool design, gross weight from the shot, Simulation 2, FEA, tool cost), with progress,
 and stops at the first check that fails: Fix or Go with risk is then your choice (step_revs). The output pack follows by
 itself (output_pack auto, 2 minutes after the data stopped changing) and is blocked while a check is Fail.
 
@@ -69,6 +69,8 @@ def _run_step(part_id: int, step: str, why: str) -> None:
         apart.call("design_analysis", "run", part_id)
     elif step == "strip_layout":
         apart.call("register", "sheet_layout_result", part_id)
+    elif step == "stage_drawings":
+        apart.call("stage_parts", "made", part_id)
     elif step == "gross_weight":
         apart.call("register", "compute_rm", part_id, reason)
     elif step == "sim1":
@@ -88,7 +90,7 @@ def _run_step(part_id: int, step: str, why: str) -> None:
         raise RuntimeError(f"{step}: nothing to run")
 
 
-RUNNABLE = ("design_analysis", "strip_layout", "sim1", "tool_design", "gross_weight", "sim2", "fea", "tool_cost")
+RUNNABLE = ("design_analysis", "strip_layout", "stage_drawings", "sim1", "tool_design", "gross_weight", "sim2", "fea", "tool_cost")
 
 
 def _stopped_by_user(part_id: int, step: str) -> bool:

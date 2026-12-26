@@ -62,7 +62,7 @@
       const svg = new TextDecoder().decode(await fetchBytes("/api/viewer/dxf-to-svg", { method: "POST", body: raw }));
       show2d(svg); msg(""); return;
     }
-    if (type === "html") { location.replace(src); return; }
+    if (type === "html") { location.replace(/\/saved-files\/|\/output-packs\//.test(src) ? URL.createObjectURL(new Blob([raw], { type: "text/html" })) : src); return; }
     let stl = raw;
     if (type === "step") { msg("Turning the STEP file into a 3D view… (a large tool can take a minute)"); stl = await fetchBytes("/api/viewer/step-to-stl", { method: "POST", body: raw }); }
     else if (type !== "stl") { msg(`This file type (${type}) has no viewer: use Download.`); return; }

@@ -2,7 +2,7 @@
 
 Every step of a part's tool / mould flow has its own revisions, and every revision its own result, kept for ever:
 
-    Design analysis → Strip layout → Gross weight → Simulation 1 (part) → Tool design → Simulation 2 (mould / die)
+    Design analysis → Strip layout → Stage drawings → Gross weight → Simulation 1 (part) → Tool design → Simulation 2 (mould / die)
     → Process parameters → FEA → Tool BOM → Tool / mould cost → Output
 
 observe()   the step's result on the part's CURRENT data, read from what is already worked out and kept (kept design analysis,
@@ -33,7 +33,8 @@ from sqlalchemy import func, select
 
 from . import projects_db as db
 
-STEPS = (("design_analysis", "Design analysis"), ("strip_layout", "Strip layout"), ("gross_weight", "Gross weight"),
+STEPS = (("design_analysis", "Design analysis"), ("strip_layout", "Strip layout"),
+         ("stage_drawings", "Stage drawings"), ("gross_weight", "Gross weight"),
          ("sim1", "Simulation 1 (part)"), ("tool_design", "Tool design"), ("sim2", "Simulation 2 (mould / die)"),
          ("process_params", "Process parameters"), ("fea", "FEA"), ("tool_bom", "Tool BOM"), ("tool_cost", "Tool / mould cost"),
          ("output", "Output (Tool / Mould pack)"))
@@ -46,6 +47,7 @@ CHECKS = ("sim1", "sim2", "fea")                       # a Fail here stops the T
 FEA_TYPES = ("plastic", "die_casting", "sheet_metal", "forging", "eps")
 SIM2_TYPES = ("plastic", "die_casting", "eps", "foundry", "blow")   # stage 80 R6: foundry and blow moulds checked on their design
 MOULD_TYPES = ("plastic", "die_casting", "foundry", "eps", "blow")
+DIE_TYPE = {"multi_stage": "Stage type", "progressive": "Progressive"}      # as the page calls them
 RESULTS = ("Pass", "Watch", "Fail", "Not run", "N/A")
 # Hard limits of the flow simulation (Simulation 2), from the start of its correction texts (flow_sim._corrections, register
 # flow_simulation_run): the part cannot be made this way. The other corrections (air trap, weld line, sink, corner …) = Watch.
@@ -128,6 +130,19 @@ def _strip_layout(part_id, pt, ctx):
     if probs:
         return _r("Watch", "; ".join(probs), sig, num)
     return _r("Pass", f"blank {fp.get('length_mm', 0):.1f} × {fp.get('width_mm', 0):.1f} mm ({got.get('mode')})", sig, num)
+
+
+def _stage_drawings(part_id, pt, ctx):
+    from . import stage_parts
+    if pt != "sheet_metal":
+        return _r("N/A", "stage drawings are for sheet metal")
+    b = stage_parts.kept(part_id)
+    if not b:
+        return _r("Not run", "stage drawings not made for the current data")
+    t, prog = b["total"], b["mode"] == "progressive"
+    num = {"stages": len(b["stages"]), "mode": DIE_TYPE.get(b["mode"], b["mode"]), "in_g": t["in_g"], "out_g": t["out_g"], "scrap_g": t["scrap_g"]}
+    return _r("Pass", f"{len(b['stages'])} {'stations' if prog else 'stages'}: in {t['in_g']:g} g, part {t['out_g']:g} g, scrap {t['scrap_g']:g} g",
+              _h([ctx["rev_id"], b]), num)
 
 
 def _gross_weight(part_id, pt, ctx):
@@ -388,7 +403,8 @@ def _output(part_id, pt, ctx):
               _h([p["id"]]), num, {"pack_id": p["id"]}, stale=stale)
 
 
-OBSERVE = {"design_analysis": _design_analysis, "strip_layout": _strip_layout, "gross_weight": _gross_weight, "sim1": _sim1,
+OBSERVE = {"design_analysis": _design_analysis, "strip_layout": _strip_layout, "stage_drawings": _stage_drawings,
+           "gross_weight": _gross_weight, "sim1": _sim1,
            "tool_design": _tool_design, "sim2": _sim2, "process_params": _process_params, "fea": _fea, "tool_bom": _tool_bom,
            "tool_cost": _tool_cost, "output": _output}
 
@@ -441,9 +457,11 @@ def _change(old: dict | None, new: dict, ctx: dict) -> str:
             bits.append(f"{label} {('Rev%02d' % on[k]) if k == 'design_rev' else on[k]} → "
                         f"{('Rev%02d' % nn[k]) if k == 'design_rev' else nn[k]}")
     for k, label in (("machine", "machine"), ("source", "process basis"), ("run_id", "simulation run"),
-                     ("pack_rev", "output pack"), ("gross_g", "gross weight g"), ("tool_inr", "tool ₹"), ("fill_pct", "fill %")):
+                     ("pack_rev", "output pack"), ("gross_g", "gross weight g"), ("tool_inr", "tool ₹"), ("fill_pct", "fill %"), ("mode", "die type"),
+                     ("stages", "stages"), ("in_g", "goes in g"), ("scrap_g", "scrap g")):
         if on.get(k) != nn.get(k) and (on.get(k) is not None or nn.get(k) is not None):
-            bits.append(f"{label} {on.get(k)} → {nn.get(k)}")
+            say = lambda v: DIE_TYPE.get(v, v)                 # noqa: E731
+            bits.append(f"{label} {say(on.get(k))} → {say(nn.get(k))}")
     if old.get("result") != new["result"]:
         bits.append(f"result {old.get('result')} → {new['result']}")
     return "; ".join(bits) or "own inputs changed (part data, rules or master data)"

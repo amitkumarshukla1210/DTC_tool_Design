@@ -22,14 +22,26 @@ const { chromium } = require("playwright");
       if (await page.locator("#sgBox .sg-stage a", { hasText: "STEP" }).count() !== 2 * c) fail("STEP of each stage");
       await page.locator("#sgBox img").first().scrollIntoViewIfNeeded();
       await page.waitForFunction(() => document.querySelector("#sgBox img").naturalWidth > 0, null, { timeout: 60000 });
-      const strip = await page.locator('#sgBox a[href$="strip.pdf"]').count();
+      const strip = await page.locator('#sgBox a[href*="strip.pdf"]').count();
       if ((strip > 0) !== (want === "Progressive")) fail("strip by station: " + strip);
     };
+    const rev = async (want) => {
+      await page.waitForFunction((w) => document.querySelector('[data-ptab="stages"] small')?.textContent.trim() === w, want, { timeout: 90000 })
+        .catch(async () => fail(`Stage drawings shows "${await page.locator('[data-ptab="stages"]').innerText()}", not ${want}`));
+    };
     await stages("Stage type", 2);
+    await rev("Rev.00 · Pass");
     await page.click('[data-ptab="strip"]');
     await page.click('[data-die-type="progressive"]');
     await page.waitForSelector('[data-die-type="progressive"].on', { timeout: 120000 });
     await stages("Progressive", 0);
+    await rev("Rev.01 · Pass");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/stage_rev01.png` });
+    await page.click('#ppRevs [data-prev="0"]');                 // the earlier revision: read only, marked
+    await page.waitForSelector("#ppRevNote [data-old-rev] img", { timeout: 60000 });
+    if (!(await page.locator("#ppRevNote").innerText()).includes("OBSOLETE · Stage drawings Rev.00")) fail("Rev.00 is not marked obsolete");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/stage_rev00_old.png` });
+    await page.click('#ppRevs [data-prev="now"]');
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/stages.png`, fullPage: true });
   } catch (e) { fail(e.message); }
   if (errors.length) fail("page errors: " + errors.join(" | "));

@@ -2272,10 +2272,10 @@ def parts_sheet_layout_file(part_id: int, kind: str):
 @app.get("/api/parts/{part_id}/stage-drawings")
 def parts_stage_drawings(part_id: int):
     """Every stage (stage dies) or station (progressive) of a press part: what goes in, what comes out, weights, scrap, sizes to check."""
-    from . import stage_parts
+    from . import apart, stage_parts
     try:
-        return stage_parts.public(stage_parts.for_part(part_id)[2])
-    except (stage_parts.StageError, register.RegisterError, register.ToolNotApplicable) as exc:
+        return stage_parts.kept(part_id) or apart.call("stage_parts", "made", part_id)
+    except (stage_parts.StageError, register.RegisterError) as exc:
         raise HTTPException(400, str(exc)) from None
 
 
@@ -3044,6 +3044,33 @@ def part_steps(part_id: int):
     return step_revs.status(part_id)
 
 
+def _step_view(part_id: int, make):
+    from . import step_view
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return make(step_view)
+    except step_view.ViewError as exc:
+        raise HTTPException(404, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/steps/{step}/latest")
+def part_step_latest(part_id: int, step: str):
+    """The newest stored revision of a step, from the database only (at once, also while the present state is worked out)."""
+    return _step_view(part_id, lambda v: v.latest(part_id, step))
+
+
+@app.get("/api/parts/{part_id}/steps/{step}/compare")
+def part_step_compare(part_id: int, step: str, a: int, b: int):
+    """Two revisions of a step side by side: the numbers, and the lines that differ."""
+    return _step_view(part_id, lambda v: v.compare(part_id, step, a, b))
+
+
+@app.get("/api/parts/{part_id}/steps/{step}/{rev}/files")
+def part_step_old_files(part_id: int, step: str, rev: int):
+    """The files kept from the time this revision was the current one (saved files, output packs)."""
+    return _step_view(part_id, lambda v: v.old_files(part_id, step, rev))
+
+
 @app.get("/api/parts/{part_id}/steps/{step}/{rev}")
 def part_step_view(part_id: int, step: str, rev: int):
     """One revision of a step as it was, read only (an Obsolete one is viewed and downloaded, never edited)."""
@@ -3077,6 +3104,18 @@ def part_step_design_file(part_id: int, rev: int, kind: str, die: Optional[str] 
         raise HTTPException(404, str(exc)) from None
     disp = "inline" if kind in ("png", "html") else "attachment"
     return Response(data, media_type=media, headers={"Content-Disposition": f'{disp}; filename="{name}"'})
+
+
+@app.get("/api/parts/{part_id}/steps/stage_drawings/{rev}/file/{name}")
+def part_step_stage_file(part_id: int, rev: int, name: str):
+    """all.pdf, all.zip or the picture of a stage (1.png) of an earlier revision of the stage drawings; OBSOLETE in its name and pages."""
+    from . import step_view
+    register.part_detail(part_id, with_rm=False)
+    try:
+        data, media, fname = step_view.stage_file(part_id, rev, name)
+    except step_view.ViewError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return Response(data, media_type=media, headers={"Content-Disposition": f'{"inline" if media == "image/png" else "attachment"}; filename="{fname}"'})
 
 
 @app.get("/api/parts/{part_id}/revisions.pdf")
@@ -3559,7 +3598,7 @@ def part_suppliers_remove(part_id: int, link_id: int):
     return suppliers.unlink(part_id, link_id)
 
 
-_STEP_PATH = re.compile(r"^/api/parts/(\d+)/(design-analysis|sheet-layout|crack-check|simulation|tool-design|rm-cost|tool-cost|"
+_STEP_PATH = re.compile(r"^/api/parts/(\d+)/(design-analysis|sheet-layout|stage-drawings|crack-check|simulation|tool-design|rm-cost|tool-cost|"
                         r"fea/fix|correction|forging/fill|cavities|machine|piece-cost)$")
 
 
