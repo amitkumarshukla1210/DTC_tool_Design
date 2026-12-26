@@ -222,7 +222,7 @@ TABLES = {
         col("notes", "Notes", required=False),
     ]},
     "crack_rules": {"title": "Crack rules", "unique": ("feature",), "columns": [
-        col("feature", "Feature: bend, draw, corner, flange or hole", "text", ("bend", "draw", "corner", "flange", "hole")),
+        col("feature", "Feature: bend, draw, corner, flange, hole or lip", "text", ("bend", "draw", "corner", "flange", "hole", "lip")),
         col("label", "What is checked"),
         col("value_formula", "Value (strain or length needed)", "formula"),
         col("limit_formula", "Limit (same unit)", "formula"),
@@ -658,7 +658,7 @@ def _check(clean: dict) -> None:
         if r["material"] not in known_sheet:
             raise MouldDbError(f"Sheet formability row {i}: '{r['material']}' is not in Sheet materials.")
     cenv = formula.SAMPLE | {k: 1.0 for k in ("R", "angle_deg", "flange_mm", "edge_dist", "hole_d", "bend_no", "draw_ratio",
-                                              "draw_depth", "corner_r", "n_value", "r_value", "elongation_pct",
+                                              "draw_depth", "corner_r", "lip_from", "lip_to", "lip_h", "n_value", "r_value", "elongation_pct",
                                               "hole_expansion_pct", "min_bend_r_factor", "min_hole_factor", "ldr",
                                               "shear_mpa", "tensile_mpa", "yield_mpa", "e_gpa")}
     from . import master_data as _md

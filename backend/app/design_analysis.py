@@ -165,7 +165,7 @@ def sheet_shape_features(shape, t: float) -> dict:
             from .tool_design import _closed_over
             out["ribs"] = sum(1 for w in f.innerWires() if not any(w.wrapped.IsSame(x[0].wrapped) for x in found)
                               and _closed_over(shape, w, f))
-        for w, _walls, formed in found:
+        for w, _walls, formed, _depth in found:
             c, dia = w.Center(), _wire_d(w)
             same = next((h for h in seen if (c - h["at"]).Length < 3 * t), None)
             if same:                                     # the same hole seen from the other skin: the smaller opening
@@ -563,6 +563,8 @@ def _sheet(part_id, shape, out):
     min_hole = min(holes, default=None)
     hole_lim = res["material_values"]["min_hole_factor"] * t
     bend_r = [x["inner_radius_mm"] for x in bends] or ([f["bend_radius"]] if f["bends"] else [])
+    from .tool_design import flatten_ribs
+    lip = flatten_ribs(shape, t)[1]
     rows = [
         _row("Sheet thickness t", _r(t, 2), "mm", d["material"]),
         _row("Press direction", sf["press_axis"].upper(), "", "square to the largest flat face"),
@@ -577,6 +579,10 @@ def _sheet(part_id, shape, out):
         _row("Pressed ribs / beads / embosses", f.get("ribs", sf["ribs"]), "",
              (f"highest {f['rib_h']:.1f} mm, outline {f['rib_len']:.0f} mm: formed in the Rib / bead forming operation, "
               "not bent (stage 77b)") if f.get("ribs") else "none"),
+        _row("Slots / holes with a turned-up edge", lip["lips"], "",
+             f"highest {lip['lip_h']:.1f} mm; pierced smaller, then the edge is formed up: not drawn, not trimmed" if lip["lips"] else "none"),
+        _row("Tabs cut out of a wall", sum(1 for x in bends if x.get("region")), "", "bent in the forming die while the sheet is flat"
+             if any(x.get("region") for x in bends) else "none"),
         _row("Bends (folds)", len(bends) or f["bends"], "",
              ", ".join(f"{n} × {a:g}°" for a, n in sorted(_count(round(x["angle_deg"]) for x in bends).items())) if bends else ""),
         _row("Bend inside radius", _r(min(bend_r), 2) if bend_r else None, "mm",
@@ -639,10 +645,11 @@ def _sheet(part_id, shape, out):
     hp = master_data.parameters("sheet_metal")
     out["logic"].append({"key": "hole_rules", "title": "How holes, ribs and flanges are read from the 3D (Parameters)",
                          "note": "A hole goes through the sheet to the other skin; a formed hole is pierced at its smallest "
-                                 "diameter; an opening whose wall leads to a rib top is a pressed rib, never pierced.",
+                                 "diameter; an opening whose wall leads to a rib top is a pressed rib, never pierced. A slot "
+                                 "whose edge is turned up is pierced smaller and then formed: the part is folded, not drawn.",
                          "rows": [{"label": k, "formula": "", "value": hp.get(k), "unit": "",
                                    "source": "Master data → Parameters (sheet_metal)", "is_example": True, "node": None, "kind": "input"}
-                                  for k in sorted(hp) if k.startswith(("hole_skin", "hole_wall", "hole_form", "analysis_"))]})
+                                  for k in sorted(hp) if k.startswith(("hole_skin", "hole_wall", "hole_form", "lip_", "rib_max", "draw_", "analysis_"))]})
 
 
 def _design_force_calc(res: dict) -> str:

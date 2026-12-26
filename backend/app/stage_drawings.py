@@ -12,9 +12,11 @@ from datetime import date
 import cadquery as cq
 
 from . import stage_parts
+from .geometry import box
 from .stage_parts import COLOR_IN, COLOR_OUT, StageError
 
 KINDS = {"step": "stage_out.step", "input.step": "stage_in.step", "dxf": "drawing.dxf", "pdf": "drawing.pdf", "png": "picture.png"}
+COLOR_LEFT = (0.62, 0.62, 0.6)                     # what is left of the strip
 SAMPLES = 5                                        # boxes for measured parts on the inspection sheet
 
 
@@ -26,18 +28,39 @@ def _stage(b: dict, n: int) -> tuple:
 
 def picture(b: dict, n: int) -> bytes:
     """What goes in (left) and what comes out (right), same scale."""
-    from .forging_draw import _png
     s, a, o = _stage(b, n)
-    ba, bo = a.BoundingBox(), o.BoundingBox()
+    import numpy as np
+
+    from . import render3d
+    ba, bo = box(a), box(o)
     gap = 0.25 * max(ba.xlen, bo.xlen)
-    a = a.translate(cq.Vector(-ba.xmax - gap / 2, -ba.center.y, -ba.zmin))
-    o = o.translate(cq.Vector(-bo.xmin + gap / 2, -bo.center.y, -bo.zmin))
-    return _png([(a, COLOR_IN), (o, COLOR_OUT)], size=(900, 420), az=-62, el=38)
+    to_a, to_o = (-ba.xmax - gap / 2, -ba.center.y, -ba.zmin), (-bo.xmin + gap / 2, -bo.center.y, -bo.zmin)
+    left = _left_over(b, n)
+    show = [(a, to_a, COLOR_IN), (o, to_o, COLOR_OUT)] + ([(left, to_o, COLOR_LEFT)] if left is not None else [])
+    items = []
+    for shape, by, rgb in show:                              # the mesh is moved, not the solid: a moved solid was measured and meshed again
+        v, t = render3d.mesh(shape, tol=0.5)
+        items.append((v + np.array(by), t, rgb))
+    buf = io.BytesIO()
+    render3d.render(items, size=(900, 420), az=-62, el=38).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _left_over(b: dict, n: int):
+    """The strip skeleton round the blank, at the blanking stage of stage dies; else None."""
+    k = b.get("skeleton")
+    return k["solid"] if k and k["no"] == n else None
 
 
 def step(b: dict, n: int, which: str = "out") -> bytes:
     from .tool_design import step_bytes
     _s, a, o = _stage(b, n)
+    left = _left_over(b, n) if which == "out" else None
+    if left is not None:                              # the blank as it is cut: with the strip round it, each a body with its name
+        asm = cq.Assembly(name="blanking")
+        asm.add(o, name="Blank", color=cq.Color(*COLOR_OUT))
+        asm.add(left, name="Strip skeleton (scrap)", color=cq.Color(*COLOR_LEFT))
+        return step_bytes(asm)
     return step_bytes(a if which == "in" else o)
 
 
@@ -82,7 +105,7 @@ def _views(solid, sizes, W, H, theme):
         for poly in v["polys"]:
             d.add(PolyLine([q for x, y in poly for q in (px + x * sc, py + y * sc)], strokeColor=theme["ink"], strokeWidth=0.5))
         d.add(String(px, py - 24 if v["title"] != "TOP VIEW" else py + v["h"] * sc + 22, v["title"], fontSize=7, fillColor=theme["grey"]))
-    bb = solid.BoundingBox()
+    bb = box(solid)
     tx, ty = places["TOP VIEW"]
     fx, fy = places["FRONT VIEW"]
     nos = {z["at"]: z for z in sizes if isinstance(z["at"], str)}
@@ -201,18 +224,19 @@ def _hole_view(o, h: dict, W, H, theme):
     xs = [(k, line) for k, g in list(groups.items())[:4] for line in _chain([r["x"] for r in g], h["length"])]
     ys = [(k, line) for k, g in list(groups.items())[:4] for line in _chain([r["y"] for r in g], h["width"])]
     left, low = 30 + 34 * len(ys), 14 + 17 * len(xs)
-    sc = min((W - left - 40) / h["length"], (H - low - 14) / h["width"])
-    d = Drawing(W, h["width"] * sc + low + 14)
-    ox, oy = left, low
+    dx, dy = h.get("dx") or 0.0, h.get("dy") or 0.0                      # a tab stands out beyond the wall the holes are measured from
+    sc = min((W - left - 40) / top["w"], (H - low - 14) / top["h"])
+    d = Drawing(W, top["h"] * sc + low + 14)
+    ox, oy = left + dx * sc, low + dy * sc
     for poly in top["polys"]:
-        d.add(PolyLine([q for x, y in poly for q in (ox + x * sc, oy + y * sc)], strokeColor=theme["ink"], strokeWidth=0.5))
+        d.add(PolyLine([q for x, y in poly for q in (ox + (x - dx) * sc, oy + (y - dy) * sc)], strokeColor=theme["ink"], strokeWidth=0.5))
     for i, (k, line) in enumerate(xs):
-        y = oy - 15 - 17 * i
+        y = low - 15 - 17 * i
         d.add(String(ox - 6, y - 2, k, fontSize=8, textAnchor="end", fontName="Helvetica-Bold", fillColor=theme["brand"]))
         for a, b in line:
             _dim(d, ox + a * sc, y, ox + b * sc, y, f"{b - a:.2f}".rstrip("0").rstrip("."), theme)
     for i, (k, line) in enumerate(ys):
-        x = ox - 14 - 34 * i
+        x = left - 14 - 34 * i
         d.add(String(x, oy + h["width"] * sc + 5, k, fontSize=8, textAnchor="middle", fontName="Helvetica-Bold", fillColor=theme["brand"]))
         for a, b in line:
             _dim(d, x, oy + a * sc, x, oy + b * sc, f"{b - a:.2f}".rstrip("0").rstrip("."), theme)
@@ -264,6 +288,39 @@ def _hole_story(o, h, st, theme, head, block, first: int, last: int) -> list:
     return out
 
 
+def _skeleton_story(b, o, s, st, theme, head, block, sheet: int, last: int) -> list:
+    """The strip with three blanks cut out of it: pitch, strip width and what is left round the blank."""
+    from reportlab.graphics.shapes import Drawing, Line, Polygon as Shape, String
+    from reportlab.lib import colors
+    from reportlab.lib.units import mm
+    from reportlab.platypus import PageBreak, Paragraph, Spacer
+
+    from .drawings import _dim
+    k, W, H, many = b["skeleton"], 396 * mm, 150 * mm, 3
+    bb = box(o)
+    pitch, width = k["pitch_mm"], k["width_mm"]
+    turn = (lambda x, y: (y, bb.xlen - x)) if k["turned"] else (lambda x, y: (x, y))
+    bw, bh = (bb.ylen, bb.xlen) if k["turned"] else (bb.xlen, bb.ylen)
+    sc = min((W - 90) / (many * pitch), (H - 60) / width)
+    dr = Drawing(W, width * sc + 60)
+    ox, oy = (W - many * pitch * sc) / 2, 34
+    grey = colors.HexColor("#d1d5db")
+    dr.add(Shape([ox, oy, ox + many * pitch * sc, oy, ox + many * pitch * sc, oy + width * sc, ox, oy + width * sc], fillColor=grey, strokeColor=theme["ink"], strokeWidth=0.8))
+    for i in range(many):
+        x0, y0 = i * pitch + (pitch - bw) / 2, (width - bh) / 2
+        dr.add(Shape([q for x, y in k["outline"] for q in (ox + (x0 + turn(x, y)[0]) * sc, oy + (y0 + turn(x, y)[1]) * sc)],
+                     fillColor=colors.white, strokeColor=theme["ink"], strokeWidth=0.8))
+        dr.add(String(ox + (i + 0.5) * pitch * sc, oy + width * sc / 2, "blank", fontSize=9, textAnchor="middle", fillColor=theme["ink"]))
+        dr.add(Line(ox + i * pitch * sc, oy - 6, ox + i * pitch * sc, oy + width * sc + 6, strokeColor=theme["grey"], strokeWidth=0.4, strokeDashArray=[4, 2]))
+    _dim(dr, ox, oy - 16, ox + pitch * sc, oy - 16, f"pitch {pitch:.1f}", theme, side=-1)
+    _dim(dr, ox - 14, oy, ox - 14, oy + width * sc, "", theme)
+    dr.add(String(ox - 16, oy - 11, f"{width:.1f}", fontSize=8, textAnchor="middle", fillColor=theme["brand"]))
+    dr.add(String(ox + many * pitch * sc, oy - 20, "feed →", fontSize=9, textAnchor="end", fillColor=theme["ink"]))
+    return [PageBreak(), head("STRIP AND SKELETON"), Spacer(1, 3 * mm), dr, Spacer(1, 2 * mm),
+            Paragraph(f"Grey = the strip skeleton that is left when the blanks are cut out: <b>{s['scrap_g']:,.1f} g</b> for every part. Between two blanks {pitch - bw:.2f} mm, "
+                      f"at each side of the strip {(width - bh) / 2:.2f} mm. Strip width {width:.1f} mm, pitch {pitch:.1f} mm.", st["c"]), Spacer(1, 3 * mm), block(f"{sheet} / {last}")]
+
+
 def _fields(d, b, s):
     return [("Part code", d["part_code"]), ("Part name", d["name"]), ("Material", f"{b['material'] or '—'}, t {b['thickness_mm']:g} mm"),
             ("Goes in", f"{s['input']['name']} {s['input']['size']}, {s['input']['weight_g']:,.1f} g"),
@@ -306,13 +363,15 @@ def _stage_story(d, rev, b, n):
     block = lambda sheet: drawing_style.pdf_title_block(W, _fields(d, b, s), "sheet_metal", scale, sheet, f"{d['part_code']}-ST{n:02d}", rev.get("rev", ""), [],
                                                          *_meta_of(d), general_tolerance=tol)
     holes = s.get("holes")
-    last = 2 + _hole_sheets(holes)
+    strip = 1 if _left_over(b, n) is not None else 0
+    last = 2 + _hole_sheets(holes) + strip
     ok = Table([["Checked by", "", "Date", "", "Lot / batch", "", "Press / die no.", "", "Result: OK / Not OK", ""]],
                colWidths=[W * x for x in (0.07, 0.13, 0.05, 0.1, 0.08, 0.13, 0.1, 0.13, 0.13, 0.08)], rowHeights=[9 * mm])
     ok.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, theme["border"]), ("FONT", (0, 0), (-1, -1), "Helvetica", 7.5), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]
                            + [("BACKGROUND", (i, 0), (i, 0), theme["alt"]) for i in (0, 2, 4, 6, 8)]))
     return [head("STAGE DRAWING" if b["mode"] != "progressive" else "STATION DRAWING"), Spacer(1, 2 * mm), body, Spacer(1, 2 * mm), block(f"1 / {last}"),
-            *(_hole_story(o, holes, st, theme, head, block, 2, last) if holes else []), PageBreak(), head("INSPECTION SHEET"), Spacer(1, 3 * mm), _table(s["sizes"], theme, st, W, True), Spacer(1, 2 * mm),
+            *(_skeleton_story(b, o, s, st, theme, head, block, 2, last) if strip else []),
+            *(_hole_story(o, holes, st, theme, head, block, 2 + strip, last) if holes else []), PageBreak(), head("INSPECTION SHEET"), Spacer(1, 3 * mm), _table(s["sizes"], theme, st, W, True), Spacer(1, 2 * mm),
             Paragraph("Measure the part at this stage and write each value in its box. Sizes marked reference are not checked. " + s["note"], st["c"]), Spacer(1, 3 * mm),
             ok, Spacer(1, 3 * mm), block(f"{last} / {last}")]
 
@@ -359,7 +418,7 @@ def _strip_geometry(b: dict) -> dict:
     n = len(b["stages"])
     carrier = (0.0, s["carrier_mm"]) if s["carrier_side"] < 0 else (width - s["carrier_mm"], width)
     for k, (row, (_a, o)) in enumerate(zip(b["stages"], b["solids"])):
-        cell = abs(o.BoundingBox().xlen - pitch) < 0.01 and abs(o.BoundingBox().ylen - width) < 0.01
+        cell = abs(box(o).xlen - pitch) < 0.01 and abs(box(o).ylen - width) < 0.01
         if not cell and s["turned"]:
             o = o.rotate(cq.Vector(), cq.Vector(0, 0, 1), -90)
         polys, (w, h) = project(edge_polylines(o), 0, 1)
@@ -459,7 +518,7 @@ def stage_dxf(d, rev, b, n) -> bytes:
     msp = doc.modelspace()
     for name, col in (("VIEWS", 7), ("SIZES", 5), ("TEXT", 5)):
         doc.layers.add(name, color=col)
-    bb = o.BoundingBox()
+    bb = box(o)
     x, tall = 0.0, 0.0
     h = max(2.5, max(bb.xlen, bb.ylen) / 90)
     for v in views(o):
@@ -470,23 +529,33 @@ def stage_dxf(d, rev, b, n) -> bytes:
         msp.add_aligned_dim(p1=(x, 0), p2=(x, v["h"]), distance=1.8 * h, dxfattribs={"layer": "SIZES"}, override={"dimtxt": h, "dimasz": h * 0.8}).render()
         x += v["w"] + 14 * h
         tall = max(tall, v["h"])
+    if _left_over(b, n) is not None:                                   # the strip round the blank, one pitch
+        k = b["skeleton"]
+        doc.layers.add("SKELETON", color=8)
+        x0, y0 = (k["l"] - bb.xlen) / 2, (k["w"] - bb.ylen) / 2
+        msp.add_lwpolyline([(x, 0), (x + k["l"], 0), (x + k["l"], k["w"]), (x, k["w"])], close=True, dxfattribs={"layer": "SKELETON"})
+        msp.add_lwpolyline([(x + x0 + a, y0 + q) for a, q in k["outline"]], close=True, dxfattribs={"layer": "SKELETON"})
+        msp.add_text(f"STRIP SKELETON  pitch {k['pitch_mm']:.1f}  strip width {k['width_mm']:.1f}", dxfattribs={"layer": "TEXT", "height": h}).set_placement((x, -4 * h))
+        for p, q, g in (((x, 0), (x + k["l"], 0), -1.8 * h), ((x, 0), (x, k["w"]), 1.8 * h)):
+            msp.add_aligned_dim(p1=p, p2=q, distance=g, dxfattribs={"layer": "SIZES"}, override={"dimtxt": h, "dimasz": h * 0.8}).render()
     holes = s.get("holes")
     if holes:                                                          # the top view stands first: hole positions as real dimensions
         doc.layers.add("HOLES", color=3)
         groups: dict = {}
         for r in holes["rows"]:
             groups.setdefault(r["group"], []).append(r)
+        dx, dy = holes.get("dx") or 0.0, holes.get("dy") or 0.0
         look = {"dimtxt": h * 0.7, "dimasz": h * 0.6}
         lx = [line for g in list(groups.values())[:4] for line in _chain([r["x"] for r in g], holes["length"])]
         ly = [line for g in list(groups.values())[:4] for line in _chain([r["y"] for r in g], holes["width"])]
         for i, line in enumerate(lx):
-            for a, q in line:
+            for a, q in ((a + dx, q + dx) for a, q in line):
                 msp.add_linear_dim(base=(a, -(6.5 + 2.2 * i) * h), p1=(a, 0), p2=(q, 0), dxfattribs={"layer": "HOLES"}, override=look).render()
         for i, line in enumerate(ly):
-            for a, q in line:
+            for a, q in ((a + dy, q + dy) for a, q in line):
                 msp.add_linear_dim(base=(-(2.5 + 2.2 * i) * h, a), p1=(0, a), p2=(0, q), angle=90, dxfattribs={"layer": "HOLES"}, override=look).render()
         for r in holes["rows"]:
-            msp.add_text(r["id"], dxfattribs={"layer": "HOLES", "height": h * 0.45}).set_placement((r["x"], r["y"]))
+            msp.add_text(r["id"], dxfattribs={"layer": "HOLES", "height": h * 0.45}).set_placement((r["x"] + dx, r["y"] + dy))
         y0, per = -(9 + 2.2 * len(lx)) * h, 40
         for i, r in enumerate(holes["rows"]):
             msp.add_text(f"{r['id']}  {r['size'].replace('Ø', '%%c')}  X {r['x']:.2f}  Y {r['y']:.2f}", dxfattribs={"layer": "HOLES", "height": h * 0.6}).set_placement(

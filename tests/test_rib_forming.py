@@ -59,7 +59,7 @@ def test_collar_hole_is_not_a_rib():
     rib = cq.Workplane("XY").box(60, 10, 3).edges("|X and >Z").fillet(2).translate((35, 0, 1.5)).faces("<Z").shell(-t)
     pl = pl.cut(cq.Workplane("XY").box(60 - 2 * t, 10 - 2 * t, 3).translate((35, 0, 1.5 - t))).union(rib).clean()
     flat, info = tool_design.flatten_ribs(pl.val(), t)
-    assert info["ribs"] == 1
+    assert info["ribs"] == 2 and info["lips"] == 1                 # the rib and the turned-up edge of the hole: both formed (26 Dec 2026)
     assert len(geometry.sheet_features(flat, t)["holes"]) == 1
 
 

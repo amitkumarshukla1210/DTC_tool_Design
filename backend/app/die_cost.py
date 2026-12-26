@@ -74,10 +74,19 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
                  "work_note": f"strip: pitch {pitch:.1f} mm × {stations:g} stations, strip width {width:.1f} mm (stage 10)"}]
     # stage 75: the bending operation is made in one die per bend group (station_plan: parallel bends together, a bend on
     # another bend's flange first), so a part with bends both ways has two bending dies
+    # tabs lanced out of a wall while the sheet is still flat are bent by the stroke that forms the ribs, lips and collars
+    tabs = [g for g in groups if all((bend_rows.get(b) or {}).get("tab") for b in g)] if any(o["code"] == "form" for o in ops) else []
+    n_all, late = sum(len(g) for g in groups), len(groups) > 1
+    if tabs and len(tabs) < len(groups):
+        groups = [g for g in groups if g not in tabs]
+        tab = [b for g in tabs for b in g]
+        bend_t = next((o["force_t"] for o in ops if o["code"] == "bend"), 0.0) * len(tab) / n_all
+        ops = [o | {"name": f"{o['name']} + tabs (bend{'s' if len(tab) > 1 else ''} {', '.join(str(b + 1) for b in tab)})", "bends": tab,
+                    "force_t": o["force_t"] + bend_t, "codes": ["form", "bend"]} if o["code"] == "form" else o for o in ops]
     rows = []
     for o in ops:
-        if o["code"] == "bend" and len(groups) > 1:
-            n_b = sum(len(g) for g in groups)
+        if o["code"] == "bend" and late:
+            n_b = n_all
             rows += [o | {"name": f"{o['name']} (bend{'s' if len(g) > 1 else ''} {', '.join(str(b + 1) for b in g)})",
                           "force_t": o["force_t"] * len(g) / n_b, "bends": g} for g in groups]
         else:
@@ -92,10 +101,10 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
         work_l, work_w = max(bl, pl_), max(bw, pw_)
         if o["code"] == "pierce" and feat.get("pierce_drawn"):        # the trimmed part lies in this die, not the blank
             work_l, work_w = pl_, pw_
-        dies.append({"key": key, "name": f"Die {i}: {o['name']}", "ops": [o["code"]], "op_names": [o["name"]],
+        dies.append({"key": key, "name": f"Die {i}: {o['name']}", "ops": o.get("codes") or [o["code"]], "op_names": [o["name"]],
                      "force_t": o["force_t"], "work_l": work_l, "work_w": work_w, "stations": 1,
                      "pitch": feat["blank_l"], "strip_w": feat["blank_w"], "progressive": 0,
-                     "bend_info": bends_of([o["code"]], o.get("bends")),
+                     "bend_info": bends_of(o.get("codes") or [o["code"]], o.get("bends")),
                      **({"set_l": feat.get("cam_set_l") or 0, "set_w": feat.get("cam_set_w") or 0} if o["code"] == "cam_pierce" else {}),
                      "work_note": f"blank / part envelope {work_l:.1f} × {work_w:.1f} mm"}
                     | ({"bends": o["bends"]} if o.get("bends") is not None else {}))

@@ -90,7 +90,8 @@ def test_the_files_of_every_stage_show_the_part_after_that_stage():
         openings.append(len(stage_body.web_openings(o, 1.0, stage_body.web_top(o))))
         # the STEP file, the DXF and the PDF are made from this same solid
         step = cq.importers.importStep(_file(stage_drawings.step(b, n))).val()
-        assert abs(step.Volume() - o.Volume()) < 1e-3 * o.Volume(), s["title"]
+        made = [x for x in step.Solids() if abs(x.Volume() - o.Volume()) < 1e-3 * o.Volume()]
+        assert len(made) == 1 and (len(step.Solids()) > 1) == (n == 1), s["title"]              # the blanking file also shows the strip skeleton
         dxf = ezdxf.read(io.StringIO(stage_drawings.stage_dxf(d, rev, b, n).decode()))
         assert (len(dxf.query('TEXT[layer=="HOLES"]')) >= 86) == (n == 4), s["title"]
         text = "".join(p.extract_text() for p in PdfReader(io.BytesIO(stage_drawings.stage_pdf(d, rev, b, n))).pages)

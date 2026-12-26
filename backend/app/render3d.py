@@ -18,7 +18,7 @@ BOX_SIZES = (4, 8, 16)       # triangles up to this box (px) are filled box-wise
 
 
 def mesh(shape, tol: float = 0.4):
-    verts, tris = shape.tessellate(tol, 0.3)
+    verts, tris = shape.copy().tessellate(tol, 0.3)
     v = np.array([p.toTuple() for p in verts], float)
     t = np.array(tris, int)
     return v, t

@@ -52,6 +52,8 @@ def flanges(fp: dict) -> list[dict]:
             half = box(at, -BIG, BIG, BIG) if side > 0 else box(-BIG, -BIG, at, BIG)
             a0, a1 = sorted((y1, y2))
         fl = outline.intersection(half)
+        if b.get("region"):                              # turns only its own tab, not all the metal behind its line
+            fl = fl.intersection(_poly(b["region"]))
         bx = fl.bounds if not fl.is_empty else (at, at, at, at)
         if orient == "x":
             length = (bx[3] - at) if side > 0 else (at - bx[1])
@@ -111,7 +113,8 @@ def face_down(fp: dict) -> dict:
     push down, so a part whose bends go up is laid in with its other face up - without this the part comes out as its mirror image."""
     W = fp["width_mm"]
     m = lambda p: [round(p[0], 3), round(W - p[1], 3)]
-    flip = lambda bs: [dict(b, up=-(b.get("up") or -1), **({"line": [m(p) for p in b["line"]], "far_side": m(b["far_side"])} if b.get("line") else {}))
+    flip = lambda bs: [dict(b, up=-(b.get("up") or -1), **({"line": [m(p) for p in b["line"]], "far_side": m(b["far_side"])} if b.get("line") else {}),
+                       **{k: [m(p) for p in b[k]] for k in ("own", "region") if b.get(k)})
                        for b in bs or []]
     return dict(fp, outline=[m(p) for p in fp["outline"]][::-1], holes=[[m(p) for p in h][::-1] for h in fp.get("holes") or []],
                 bends=flip(fp.get("bends")), **({"prior": flip(fp["prior"])} if fp.get("prior") else {}), over=True)

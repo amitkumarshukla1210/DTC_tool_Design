@@ -48,6 +48,9 @@ OWN_TABLES_SKIPPED = {"saved_files", "output_packs", "output_pack_auto",   # the
                       "step_revisions", "risk_acceptances", "step_snapshots", "fea_decisions"}                 # stage 78b: records of results, not inputs
 CACHE_BUSTERS = ("t", "_", "fresh")                     # query parameters a page adds only to get a fresh picture / file
 NOT_AUTO = ("software", "master")                       # groups that alone do not make a file again (stage 74c)
+# files whose page is always worked out live: a file kept from before an update showed other shapes and weights than the page it
+# was opened from (26 Dec 2026). After a software or master-data change the next click makes the next revision; the old ones stay.
+LIVE_FILES = re.compile(r"^(stage-drawings/|sheet-layout)")
 GROUP_LABELS = {"part": "part data", "project": "project", "inserts": "insert parts", "master": "master data / rates",
                 "brand": "drawing settings (logo, company)", "drawing": "drawing settings (company, notes)", "logo": "drawing logo", "software": "software version", "revisions": "part revision (3D)",
                 "tool_costs": "tool cost", "part_inserts": "inserts", "tool_drawing_data": "drawing data",
@@ -176,6 +179,8 @@ def run_skip(key: str | None) -> tuple:
 
 
 def is_current(row: dict, now_state: dict, now_hash: str | None = None) -> bool:
+    if LIVE_FILES.search(row.get("file_key") or "") and (not row.get("state") or older_made(row["state"], now_state)):
+        return False
     return (row["state_hash"] == (now_hash or state_hash(now_state))
             or same_data(row.get("state"), now_state, run_skip(row.get("file_key"))))
 

@@ -47,7 +47,7 @@ def _drawn_bottom_holes(shape, l: float, w: float, t: float) -> list:
         ext = (bb.xlen, bb.ylen, bb.zlen)
         swap = (ext[u] >= ext[v]) != (l >= w)
         out = []
-        for wi, _, pre in found:
+        for wi, _, pre, _ in found:
             if pre:                          # formed hole: pierced at its smallest diameter, then formed
                 ctr, dia = pre[0].toTuple(), pre[1]
                 ring = [tuple(ctr[i] + (dia / 2 * math.cos(a) if i == u else dia / 2 * math.sin(a) if i == v else 0)
@@ -188,7 +188,8 @@ def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None, co
     if plan is not None:
         from . import station_plan
         out |= {"designed_operations": ops, "station_names": [s["name"] for s in plan["stations"]], "bend_groups": plan["groups"],
-                "bend_rows": [{"i": f["i"], "span_mm": round(f["span"][1] - f["span"][0], 2), "flange_mm": round(f["length_mm"], 2)}
+                "bend_rows": [{"i": f["i"], "span_mm": round(f["span"][1] - f["span"][0], 2), "flange_mm": round(f["length_mm"], 2),
+                               **({"tab": True} if fp["bends"][f["i"]].get("region") else {})}
                               for f in station_plan.flanges(fp)]}
     return out
 
@@ -353,7 +354,8 @@ def turned(fp: dict) -> dict:
     out = dict(fp, outline=[rot(p) for p in fp["outline"]], holes=[[rot(p) for p in h] for h in fp.get("holes") or []],
                length_mm=fp["width_mm"], width_mm=L)
     if fp.get("bends"):
-        out["bends"] = [dict(b, line=[rot(p) for p in b["line"]], far_side=rot(b["far_side"])) if b.get("line") else dict(b)
+        out["bends"] = [dict(b, line=[rot(p) for p in b["line"]], far_side=rot(b["far_side"]),
+                             **{k: [rot(p) for p in b[k]] for k in ("own", "region") if b.get(k)}) if b.get("line") else dict(b)
                         for b in fp["bends"]]
     out["turned"] = True
     return out

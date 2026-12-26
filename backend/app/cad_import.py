@@ -158,7 +158,7 @@ def _probe_points(shape: cq.Shape, count: int):
     """Up to `count` (point, normal, area) samples spread over the surface of a shape."""
     import numpy as np
     bb = shape.BoundingBox()
-    verts, tris = shape.tessellate(max(bb.DiagonalLength / 200, 0.02), 0.3)
+    verts, tris = shape.copy().tessellate(max(bb.DiagonalLength / 200, 0.02), 0.3)
     if not tris:
         return []
     v = np.array([p.toTuple() for p in verts])
@@ -287,7 +287,7 @@ def thumbnail_png(shape: cq.Shape, size_px: int = 220) -> bytes:
     colours = _theme_colours()
     bb = shape.BoundingBox()
     tol = max(bb.DiagonalLength / 150, 0.05)
-    verts, tris = shape.tessellate(tol, 0.5)
+    verts, tris = shape.copy().tessellate(tol, 0.5)
     v = np.array([p.toTuple() for p in verts])
     t = np.array([tuple(x) for x in tris])
     fig = plt.figure(figsize=(size_px / 100, size_px / 100), dpi=100)

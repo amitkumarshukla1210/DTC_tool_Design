@@ -18,7 +18,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from shapely.geometry import LineString, Polygon
+from shapely.geometry import LineString, Point, Polygon
 from shapely.ops import unary_union
 
 from .geometry import _sheet_faces
@@ -105,6 +105,38 @@ def _bend(m, m_far, centre, a, c_far, ang, r_in, dev) -> dict:
             "up": up, "_c": c2[:2], "_d": d2[:2] / (np.linalg.norm(d2[:2]) or 1), "_far": far}
 
 
+def _own_metal(b, start: tuple, flat_of: dict, hangs: dict, mv, outline) -> dict | None:
+    """{own: outline of the bend and the metal it turns}: the end of the wall round the corner can stand beside the bend zone. A bend
+    that turns only a part of the sheet behind its line (a tab in the cut-out of a wall, one of two flanges on the same edge) also gets
+    {line: its own length, region: outline of the metal behind it}."""
+    first, seen, todo = start[0], set(), [start[1]]
+    while todo:
+        h = todo.pop()
+        if h not in seen:
+            seen.add(h)
+            todo += hangs.get(h, [])
+    place = lambda p: unary_union([Polygon([mv(x, y) for x, y in q.exterior.coords]).buffer(0) for q in getattr(p, "geoms", [p]) if q.geom_type == "Polygon"])
+    root = place(flat_of[first]) if first in flat_of and not flat_of[first].is_empty else None
+    metal = unary_union([place(flat_of[h]) for h in seen | {first} if h in flat_of and not flat_of[h].is_empty])
+    (x1, y1), (x2, y2) = b["line"]
+    n = math.hypot(x2 - x1, y2 - y1)
+    if metal.is_empty or root is None or n < 1e-6:
+        return None
+    ax, ay = (x2 - x1) / n, (y2 - y1) / n
+    nx, ny = -ay, ax
+    if (b["far_side"][0] - x1) * nx + (b["far_side"][1] - y1) * ny < 0:
+        nx, ny = -nx, -ny
+    behind = Polygon([(x1 + ax * s + nx * d, y1 + ay * s + ny * d) for s, d in ((-1e5, 0), (1e5, 0), (1e5, 1e5), (-1e5, 1e5))])
+    one = lambda g: g if g.geom_type == "Polygon" else max(g.geoms, key=lambda q: q.area)
+    out = {"own": [[round(x, 3), round(y, 3)] for x, y in one(metal.buffer(0.03, join_style=2)).exterior.coords]}
+    if metal.intersection(behind).area >= 0.98 * outline.intersection(behind).area:
+        return out
+    s = [(x - x1) * ax + (y - y1) * ay for q in getattr(root, "geoms", [root]) for x, y in q.exterior.coords]
+    grown = one(metal.buffer(0.03, join_style=2).intersection(behind))
+    return out | {"line": [[round(x1 + ax * v, 3), round(y1 + ay * v, 3)] for v in (min(s), max(s))],
+            "region": [[round(x, 3), round(y, 3)] for x, y in grown.exterior.coords]}
+
+
 def unfold(shape, t: float, k_factor: float) -> dict:
     """Flat pattern of a bent part: {outline, holes, bends, length_mm, width_mm, area_mm2}, coordinates in mm with the
     origin at the lower-left corner and the long side along X."""
@@ -125,6 +157,7 @@ def unfold(shape, t: float, k_factor: float) -> dict:
                 cyls[f.hashCode()] = (f, a, o, r, min(r, r2))
                 break
     faces = {f.hashCode(): f for f in shape.Faces()}
+    nr = {h: i for i, h in enumerate(faces)}               # the bends keep their numbers from one start of the software to the next
     adj = {}
     for h, f in faces.items():
         if h not in sheet_ids and h not in cyls:
@@ -144,6 +177,7 @@ def unfold(shape, t: float, k_factor: float) -> dict:
     T = {base.hashCode(): frame}
     polys, bends = [], []
     queue = [base.hashCode()]
+    flat_of, hangs = {}, {}                # face -> its polygon in the plane; face -> the faces behind it (across its bends)
 
     def face_poly(f, m, mapper=None):
         to2 = (lambda p: _apply(m, p)[:2]) if mapper is None else mapper
@@ -155,13 +189,21 @@ def unfold(shape, t: float, k_factor: float) -> dict:
             poly = Polygon(outer).buffer(0)
         return poly
 
+    def outwards(w, p, m, poly):
+        """w, or -w when that leads out of the face: a tab lanced out of a wall bends off an edge beyond which the wall goes on, so
+        the middle of the wall does not tell the side (the tab came out 1 mm short and at the wrong place)."""
+        e = 0.05 * t
+        inside = lambda d: poly.contains(Point(*_apply(m, p + d * e)[:2]))
+        return -w if inside(w) and not inside(-w) else w
+
     while queue:
         h = queue.pop(0)
         f = faces[h]
         m = T[h]
         if h in sheet_ids:
-            polys.append(face_poly(f, m))
-        nbrs = {x for e in f.Edges() for x in adj.get(e.hashCode(), []) if x != h}
+            flat_of[h] = face_poly(f, m)
+            polys.append(flat_of[h])
+        nbrs = sorted({x for e in f.Edges() for x in adj.get(e.hashCode(), []) if x != h}, key=nr.get)
         for g in nbrs:
             if g in T:
                 continue
@@ -180,7 +222,7 @@ def unfold(shape, t: float, k_factor: float) -> dict:
                 cA = np.array(f.Center().toTuple())
                 w = pA - cA
                 w = w - (w @ a) * a - (w @ nA) * nA
-                w /= np.linalg.norm(w)
+                w = outwards(w / np.linalg.norm(w), pA, m, flat_of[h])
                 far = [x for e in gf.Edges() for x in adj.get(e.hashCode(), []) if x != g and x in sheet_ids and x != h]
                 # angle of the bend from the face on the far side (else from the cylinder's own span)
                 def ang_to(p):
@@ -196,7 +238,8 @@ def unfold(shape, t: float, k_factor: float) -> dict:
                     on_line = pA + ((p - pA) @ a) * a
                     return _apply(m, on_line + w * al * r_n)[:2]
                 T[g] = m
-                polys.append(face_poly(gf, m, map_cyl))
+                flat_of[g] = face_poly(gf, m, map_cyl)
+                polys.append(flat_of[g])
                 for fh in far:
                     if fh in T:
                         continue
@@ -213,13 +256,16 @@ def unfold(shape, t: float, k_factor: float) -> dict:
                     T[fh] = m @ _affine(np.eye(3), w * dev) @ turn
                     queue.append(fh)
                     cB = np.array(ff.Center().toTuple())
-                    bends.append(_bend(m, T[fh], pA + w * dev / 2, a, cB, span, r_in, dev))
+                    bends.append(_bend(m, T[fh], pA + w * dev / 2, a, cB, span, r_in, dev) | {"_faces": (g, fh)})
+                    hangs.setdefault(h, []).append(g)
+                    hangs.setdefault(g, []).append(fh)
             elif h in sheet_ids and g in sheet_ids:
                 # sharp corner: two flat faces of the same side meeting at an edge (radius 0)
                 nA = np.array(f.normalAt(f.Center()).toTuple())
                 nB = np.array(gf.normalAt(gf.Center()).toTuple())
                 if abs(nA @ nB) > 0.999:
                     T[g] = m
+                    hangs.setdefault(h, []).append(g)
                     queue.append(g)
                     continue
                 e = _shared(f, gf)[0]
@@ -229,7 +275,7 @@ def unfold(shape, t: float, k_factor: float) -> dict:
                 cA = np.array(f.Center().toTuple())
                 w = p0 - cA
                 w = w - (w @ a) * a - (w @ nA) * nA
-                w /= np.linalg.norm(w)
+                w = outwards(w / np.linalg.norm(w), (p0 + p1) / 2, m, flat_of[h])
                 best = None
                 for sgn in (1, -1):
                     R = _rot(a, sgn * ang)
@@ -243,7 +289,8 @@ def unfold(shape, t: float, k_factor: float) -> dict:
                 shift = dev - (2 * t * math.tan(ang / 2) if dB @ nA < 0 else 0.0)
                 T[g] = m @ _affine(np.eye(3), w * shift) @ _affine(best[1], p0 - best[1] @ p0)
                 queue.append(g)
-                bends.append(_bend(m, T[g], p0 + w * shift / 2, a, np.array(gf.Center().toTuple()), ang, 0.0, dev))
+                bends.append(_bend(m, T[g], p0 + w * shift / 2, a, np.array(gf.Center().toTuple()), ang, 0.0, dev) | {"_faces": (g, g)})
+                hangs.setdefault(h, []).append(g)
     flat = unary_union([p.buffer(0.01) for p in polys if not p.is_empty]).buffer(-0.01)
     if flat.geom_type != "Polygon":
         flat = max(getattr(flat, "geoms", [flat]), key=lambda p: p.area)
@@ -262,6 +309,9 @@ def unfold(shape, t: float, k_factor: float) -> dict:
         seg = LineString([p0, p1]).intersection(Polygon(outline).buffer(0.5))
         b["line"] = _line_ends(seg, p0, p1)
         b["far_side"] = mv(*b.pop("_far"))
+        own = _own_metal(b, b.pop("_faces"), flat_of, hangs, mv, Polygon(outline))
+        if own:
+            b.update(own)
     L, W = (y1 - y0, x1 - x0) if swap else (x1 - x0, y1 - y0)
     place = _affine(np.array([[0, 1, 0], [-1, 0, 0], [0, 0, 1]], float) if swap else np.eye(3), (-y0, x1, 0) if swap else (-x0, -y0, 0))
     return {"frame": [[float(v) for v in r] for r in place @ frame], "outline": outline, "holes": holes, "bends": bends, "length_mm": round(L, 3), "width_mm": round(W, 3),
