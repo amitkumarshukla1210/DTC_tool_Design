@@ -20,8 +20,11 @@ from collections import OrderedDict
 
 import cadquery as cq
 from shapely.geometry import Point, Polygon
+from shapely.geometry.polygon import orient
+from shapely.ops import unary_union
 
 from . import station_plan
+from .geometry import box
 
 COLOR_IN, COLOR_OUT = (0.75, 0.78, 0.82), (0.35, 0.55, 0.8)
 MANY_HOLES = 4                       # up to this many holes of a size get their own position; more get pitch and rows
@@ -33,10 +36,23 @@ class StageError(ValueError):
 
 # ---------- shapes ----------
 
+def _wire(pts, turn: int = 1):
+    """Closed wire at height 0, seen from above: anticlockwise, turn = -1 clockwise (a hole)."""
+    from .tool_design import _circle_of, _ring
+    c = _circle_of(pts)
+    if c:
+        return cq.Wire.makeCircle(c[2], cq.Vector(c[0], c[1], 0), cq.Vector(0, 0, turn))
+    return cq.Wire.makePolygon([cq.Vector(x, y, 0) for x, y in _ring(orient(Polygon(pts), turn).exterior.coords)], close=True)
+
+
 def _plate(outline, holes, t):
-    from .tool_design import _prism
-    p = _prism(outline, 0, t).val()
-    return p.cut(*[_prism(h, -0.1, t + 0.2).val() for h in holes]) if holes else p
+    """The flat sheet with its holes in one extrusion: cutting 45 slots one by one out of the sheet took 10 s for every stage."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+    from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
+    f = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), _wire(outline).wrapped, True)     # the plane is given: else the solid can come inside out
+    for h in holes:
+        f.Add(_wire(h, -1).wrapped)
+    return cq.Solid.extrudeLinear(cq.Face(f.Face()), cq.Vector(0, 0, t))
 
 
 def _unit(v):
@@ -44,12 +60,13 @@ def _unit(v):
     return [x / n for x in v]
 
 
-def fold(fp: dict, t: float, bent: set, holes: bool = True):
+def fold(fp: dict, t: float, bent: set, holes=True):
     """The flat pattern with the bends of `bent` formed: flat pieces turned about their bend axis, the bend itself an arc with
-    the inside radius (the far side moves in by the developed length of the bend, as unfold.py laid it out)."""
-    from .tool_design import _pieces, _prism, _pts_of
+    the inside radius (the far side moves in by the developed length of the bend, as unfold.py laid it out).
+    holes: True = all, False = none, or the list of those to show."""
+    from .tool_design import _pieces, _pts_of
     bends = fp.get("bends") or []
-    body = Polygon(fp["outline"], [h for h in (fp["holes"] if holes else [])]).buffer(0)
+    body = Polygon(fp["outline"], (fp["holes"] if holes is True else holes or [])).buffer(0)
     info = {}
     for i in sorted(bent):
         b = bends[i]
@@ -64,6 +81,12 @@ def fold(fp: dict, t: float, bent: set, holes: bool = True):
         info[i] = {"a": a, "n": n, "dev": dev, "p": (x1 - n[0] * dev / 2, y1 - n[1] * dev / 2), "far": half(dev / 2, big),
                    "zone": half(-dev / 2, dev / 2), "side": half(0, big), "ang": float(b["angle_deg"]), "r": float(b["inner_radius_mm"]),
                    "up": b["up"], "mid": Point((x1 + x2) / 2, (y1 + y2) / 2)}
+        if b.get("own"):                               # only its own metal turns: a tab, a wall beside the end of the next wall
+            own = Polygon(b["own"]).buffer(0)
+            info[i] |= {k: info[i][k].intersection(own) for k in ("side", "far", "zone")}
+            if b.get("region"):
+                info[i]["tab"] = own.buffer(-0.03, join_style=2)
+                info[i]["zone"] = info[i]["zone"].intersection(info[i]["tab"])
     # a bend only turns what hangs on its far side; bends lying there go with it, so they are folded first
     depth = {i: sum(1 for j in info if j != i and info[j]["side"].contains(info[i]["mid"])) for i in info}
     order = sorted(info, key=lambda i: -depth[i])
@@ -97,11 +120,17 @@ def fold(fp: dict, t: float, bent: set, holes: bool = True):
                 p0, p1, ang = axis(i)
                 solid = solid.translate(cq.Vector(-q["n"][0] * q["dev"], -q["n"][1] * q["dev"], 0)).rotate(p0, p1, ang)
         return solid
+    # slivers of the rounding between a wall and its tab are no metal: the kernel lost the whole part over them
+    no_slivers = lambda g: g.buffer(-0.02, join_style=2).buffer(0.02, join_style=2)
+    # a tab lanced out of a wall touches the wall all round in the flat sheet: it is a piece of its own
+    parts = []
+    for i in order:
+        if info[i].get("tab") is not None:
+            parts += _pieces(no_slivers(flat.intersection(info[i]["tab"])), 1e-3)
+            flat = flat.difference(info[i]["tab"])
     out = []
-    for g in _pieces(flat, 1e-3):
-        pr = _prism(_pts_of(g), 0, t).val()
-        for h in g.interiors:
-            pr = pr.cut(_prism([list(c) for c in h.coords], -0.1, t + 0.2).val())
+    for g in _pieces(no_slivers(flat), 1e-3) + parts:
+        pr = _plate(_pts_of(g), [[list(c) for c in h.coords] for h in g.interiors], t)
         out.append(turn(pr, g.representative_point()))
     for i, g in arcs:
         q = info[i]
@@ -116,9 +145,13 @@ def fold(fp: dict, t: float, bent: set, holes: bool = True):
     if len(out) == 1:
         return out[0]
     # the pieces only touch: without a tolerance the kernel may leave them apart, and a flange would be lost
-    s = out[0].fuse(*out[1:], tol=1e-4).clean()
-    got = sorted(s.Solids(), key=lambda x: -x.Volume())
-    if sum(x.Volume() for x in got[1:]) > 0.001 * s.Volume():
+    want = sum(x.Volume() for x in out)
+    for tol in (1e-4, 1e-3, None):
+        s = out[0].fuse(*out[1:], tol=tol).clean()
+        got = sorted(s.Solids(), key=lambda x: -x.Volume())
+        if got and got[0].Volume() > 0.98 * want:
+            break
+    if not got or sum(x.Volume() for x in got[1:]) > 0.001 * s.Volume():
         raise ValueError(f"the bent part came out in {len(got)} separate pieces")
     return got[0]
 
@@ -183,6 +216,8 @@ class Shapes:
         if rib["ribs"]:
             self.ribs = rib["ribs"]
             self.no_ribs = self._place(filled, self.ops) if self.drawn else None
+        self.lips, self.forms, self._formed = rib.get("lips") or 0, rib.get("forms") or [], None
+        self.lip_h, self.form_h = rib.get("lip_h") or 0.0, rib.get("form_h") or 0.0
 
     def _place(self, s, ops):
         from .tool_design import in_frame
@@ -239,7 +274,7 @@ class Shapes:
 
     def _flat_rim(self, s, more):
         t = self.t
-        ring = [f for f in s.Faces() if f.geomType() == "PLANE" and f.normalAt().z < -0.99 and f.BoundingBox().zmax < 1e-3 + s.BoundingBox().zmin]
+        ring = [f for f in s.Faces() if f.geomType() == "PLANE" and f.normalAt().z < -0.99 and f.BoundingBox().zmax < 1e-3 + box(s).zmin]
         if not ring:
             return None
         # a wide flange was wider all round; a straight wall ends in a small flange that the trimming die pinches off
@@ -267,13 +302,49 @@ class Shapes:
         done = st["formed"] or (len(st["bends"]) >= len(bends) and (bends or st["bent"] or not self.feat.get("bends")))
         if done and pierced and (st["ribs"] or not self.ribs):
             return self.final
-        if self.ribs and st["ribs"] != done:
+        bent = set(range(len(bends))) if done else st["bends"]
+        make = lambda holes: fold(self.fp, self.t, bent, holes) if bends and bent else _plate(self.fp["outline"], holes, self.t)
+        if self.ribs and st["ribs"]:
+            formed = self._formed_web()
+            if formed:
+                area, cell = formed
+                try:                                     # the formed middle of the part itself, the sheet round it as it is by now
+                    s = make([h for h in self.holes if pierced and not area.contains(Polygon(h))])
+                    s = s.cut(_plate(list(area.exterior.coords), [], self.t)).fuse(cell, tol=1e-4)
+                    got = max(s.Solids(), key=lambda x: x.Volume())
+                    if got.isValid() and got.Volume() > 0.999 * s.Volume():
+                        return got
+                except Exception:                        # noqa: BLE001 - shown without its ribs, and said so
+                    pass
             self.notes.append("Pressed ribs are not drawn between the first and the last stage; the finished part shows them.")
-        if bends and (st["bends"] or done):
-            return fold(self.fp, self.t, set(range(len(bends))) if done else st["bends"], pierced)
-        if done and self.feat.get("bends"):
+        if done and self.feat.get("bends") and not bends:
             return self.final
-        return _plate(self.fp["outline"], self.holes if pierced else [], self.t)
+        return make(self.holes if pierced else [])
+
+    def _formed_web(self):
+        """(rectangle on the flat sheet that holds every rib, lip and collar, that piece of the finished part), None when they do not all
+        stand on the flat middle of the part."""
+        if self._formed is None:
+            self._formed = ()
+            m = [list(r) for r in self.fp["frame"]] if self.fp.get("frame") else None
+            if m and self.forms:
+                m[2][3] += self.t
+                bs = [_moved(f, m).BoundingBox() for f, _n in self.forms]
+                e = 0.5 * self.t
+                area = Polygon([(x, y) for x, y in ((min(b.xmin for b in bs) - e, min(b.ymin for b in bs) - e), (max(b.xmax for b in bs) + e, min(b.ymin for b in bs) - e),
+                                                    (max(b.xmax for b in bs) + e, max(b.ymax for b in bs) + e), (min(b.xmin for b in bs) - e, max(b.ymax for b in bs) + e))])
+                web = Polygon(self.fp["outline"]).buffer(0)
+                for b in self.fp.get("bends") or []:
+                    web = web.difference(Polygon(b["own"]).buffer(0) if b.get("own") else fold_side(b))
+                holes = [Polygon(h) for h in self.holes]
+                if all(b.zmax < 2 * self.t and b.zmin > -self.t for b in bs) and web.buffer(1e-3).contains(area) \
+                        and all(area.contains(h) or area.disjoint(h) for h in holes):
+                    x0, y0, x1, y1 = area.bounds
+                    high = self.form_h + self.t
+                    cell = self.final.intersect(cq.Solid.makeBox(x1 - x0, y1 - y0, 2 * high + self.t, cq.Vector(x0, y0, -high)))
+                    if len(cell.Solids()) == 1:
+                        self._formed = (area, cell.Solids()[0])
+        return self._formed
 
 
 def _lie_flat(shape):
@@ -281,10 +352,10 @@ def _lie_flat(shape):
     from .mould_design import _orient
     from .tool_design import draw_axis
     s = _orient(shape, draw_axis(shape))
-    bb = s.BoundingBox()
+    bb = box(s)
     if bb.ylen > bb.xlen + 0.01:
         s = s.rotate((0, 0, 0), (0, 0, 1), 90)
-        bb = s.BoundingBox()
+        bb = box(s)
     return s.translate(cq.Vector(-bb.xmin, -bb.ymin, -bb.zmin))
 
 
@@ -319,8 +390,48 @@ class Sizes:
                           "view": view, "at": at, "ref": ref})
 
 
-def _hole_sizes(z: Sizes, holes: list, x0: float, y0: float, x1: float, y1: float, where: str):
-    """Hole sizes by size, with their place from the lower-left edges; a field of holes by pitch and first / last row."""
+def walls_up(sh, st: dict) -> bool:
+    """A wall is folded already (a tab alone is no wall)."""
+    bends = sh.fp.get("bends") or []
+    return bool(st["formed"] or any(not bends[i].get("region") for i in st["bends"]))
+
+
+def side_words(sh, st: dict) -> dict:
+    """What the holes are measured from on each side: a wall that is folded by now, or still the edge of the sheet."""
+    out = dict.fromkeys(("left", "right", "lower", "upper"), "edge")
+    bends = sh.fp.get("bends") or []
+    for i in range(len(bends)) if st["formed"] else st["bends"]:
+        b = bends[i]
+        (xa, ya), (xb, yb), (fx, fy) = *b["line"], b["far_side"]
+        if not b.get("region"):
+            side = ("left" if fx < xa else "right") if abs(yb - ya) > abs(xb - xa) else ("lower" if fy < ya else "upper")
+            out[side] = "wall, outside"
+    return out
+
+
+def walls_box(s, bb) -> tuple:
+    """(x0, y0, x1, y1) of the walls of a formed part seen from above, without what stands out of them (a tab, a lip): the places of
+    the holes are measured from the outside of the walls, not from the tip of a tab."""
+    low, high = [bb.xmin, bb.ymin], [bb.xmax, bb.ymax]
+    out = {(k, d): [] for k in (0, 1) for d in (-1, 1)}
+    for f in s.Faces():
+        if f.geomType() == "PLANE":
+            n = f.normalAt().toTuple()
+            k = 0 if abs(n[0]) > 0.99 else 1 if abs(n[1]) > 0.99 else None
+            if k is not None:
+                out[k, 1 if n[k] > 0 else -1].append((f.Center().toTuple()[k], f.Area()))
+    for (k, d), fs in out.items():
+        big = max((a for _, a in fs), default=0.0)
+        at = [p for p, a in fs if a >= 0.25 * big]
+        if at and big > 0:
+            (high if d > 0 else low)[k] = max(at) if d > 0 else min(at)
+    return low[0], low[1], high[0], high[1]
+
+
+def _hole_sizes(z: Sizes, holes: list, x0: float, y0: float, x1: float, y1: float, where):
+    """Hole sizes by size, with their place from the lower-left edges; a field of holes by pitch and first / last row.
+    where: the word for the edge, or one for each side (side_words)."""
+    side = {k: where[k] if isinstance(where, dict) else where for k in ("left", "right", "lower", "upper")}
     from .tool_design import _circle_of
     groups = OrderedDict()
     for h in holes:
@@ -346,8 +457,8 @@ def _hole_sizes(z: Sizes, holes: list, x0: float, y0: float, x1: float, y1: floa
                 z.add(f"{name}: centre distance no. {i} to no. {i + 1}", math.dist(p, q), "top", p)
             for i, p in enumerate(order, start=1):
                 tag = f"{name} no. {i}" if n > 1 else name
-                z.add(f"{tag}: centre from the left {where}", p[0] - x0, "top", p)
-                z.add(f"{tag}: centre from the lower {where}", p[1] - y0, "top", p)
+                z.add(f"{tag}: centre from the left {side['left']}", p[0] - x0, "top", p)
+                z.add(f"{tag}: centre from the lower {side['lower']}", p[1] - y0, "top", p)
             continue
         import numpy as np
         a = np.array(pts)
@@ -360,10 +471,10 @@ def _hole_sizes(z: Sizes, holes: list, x0: float, y0: float, x1: float, y1: floa
                 z.add(f"{name}: row to row centre distance {word}", step, "top", first)
         z.add(f"{name}: first to last row along the length", float(hi[0] - lo[0]), "top", first)
         z.add(f"{name}: first to last row along the width", float(hi[1] - lo[1]), "top", first)
-        z.add(f"{name}: first row from the left {where}", float(lo[0]) - x0, "top", first)
-        z.add(f"{name}: first row from the lower {where}", float(lo[1]) - y0, "top", first)
-        z.add(f"{name}: last row from the right {where}", x1 - float(hi[0]), "top", first)
-        z.add(f"{name}: last row from the upper {where}", y1 - float(hi[1]), "top", first)
+        z.add(f"{name}: first row from the left {side['left']}", float(lo[0]) - x0, "top", first)
+        z.add(f"{name}: first row from the lower {side['lower']}", float(lo[1]) - y0, "top", first)
+        z.add(f"{name}: last row from the right {side['right']}", x1 - float(hi[0]), "top", first)
+        z.add(f"{name}: last row from the upper {side['upper']}", y1 - float(hi[1]), "top", first)
 
 
 def _steps(values) -> float | None:
@@ -390,10 +501,16 @@ def _notch_sizes(z: Sizes, sh, bb):
             z.add(f"Notch {i}: height from the lowest edge", top, "front" if long_x else "", (at[0], bb.zmin + top) if long_x else None)
 
 
-def web_rings(solid, t: float) -> list:
+def web_at(sh, s) -> float:
+    """Height of the upper face of the flat middle: the sheet lies at 0 to t in a bent part's stages (a folded wall can be the bigger face)."""
+    from .stage_body import web_top
+    return sh.t if not sh.drawn and sh.fp.get("frame") else web_top(s)
+
+
+def web_rings(solid, t: float, top: float) -> list:
     """Openings through the largest flat face of a formed part, seen from above."""
-    from .stage_body import _polys, section, web_top
-    return [[list(p) for p in r.coords] for q in _polys(section(solid, web_top(solid) - t / 2)) for r in q.interiors
+    from .stage_body import _polys, section
+    return [[list(p) for p in r.coords] for q in _polys(section(solid, top - t / 2)) for r in q.interiors
             if Polygon(r).area < 0.25 * Polygon(q.exterior).area]
 
 
@@ -402,7 +519,7 @@ def _solid_hole_sizes(z: Sizes, solid, t: float, bb, side_only: bool = False, we
     from .geometry import sheet_features
     views = {2: ("top", 0, 1, "the left edge", "the lower edge", "seen from above"), 1: ("front", 0, 2, "the left end", "the lowest edge", "front / back wall"),
              0: ("side", 1, 2, "the front edge", "the lowest edge", "left / right wall")}
-    low = (bb.xmin, bb.ymin, bb.zmin)
+    low = (bb.xmin, bb.ymin, bb.zmin) if side_only else (*walls_box(solid, bb)[:2], bb.zmin)
     groups = OrderedDict()
     for h in sheet_features(solid, t)["holes"]:
         ax = max(range(3), key=lambda k: abs(h["normal"][k]))
@@ -430,7 +547,7 @@ def _solid_hole_sizes(z: Sizes, solid, t: float, bb, side_only: bool = False, we
 def drawn_rings(sh: Shapes) -> list:
     """The holes of a drawn part's bottom where they stand on the finished part (centred on it)."""
     from .sheet_layout import _drawn_bottom_holes
-    fb = sh.final.BoundingBox()
+    fb = box(sh.final)
     got = _drawn_bottom_holes(sh.final, fb.xlen, fb.ylen, sh.t)
     if not got or len(got) < len(sh.body["web"]):              # split faces or loose bodies: read from the cross-section
         return [[list(p) for p in r.exterior.coords] for r in sh.body["web"]]
@@ -440,7 +557,7 @@ def drawn_rings(sh: Shapes) -> list:
 def hole_table(sh: Shapes, s, st: dict) -> dict | None:
     """Every hole seen from above with its centre from the left and the lower side of the part as it is after the stage."""
     from .tool_design import _circle_of
-    bb = s.BoundingBox()
+    bb = box(s)
     if not st["pierced"] or not sh.holes:
         return None
     if sh.drawn and st["drawn"]:
@@ -449,14 +566,16 @@ def hole_table(sh: Shapes, s, st: dict) -> dict | None:
         off = (bb.xmin, bb.ymin) if sh.drawn else (0.0, 0.0)
         rings = [[[x + off[0], y + off[1]] for x, y in h] for h in sh.holes]
     else:
-        rings = web_rings(s, sh.t)
+        rings = web_rings(s, sh.t, web_at(sh, s))
+    # a tab that stands out of a wall is not where the holes are measured from
+    x0, y0, x1, y1 = walls_box(s, bb) if not sh.drawn and walls_up(sh, st) else (bb.xmin, bb.ymin, bb.xmax, bb.ymax)
     rows = []
     for h in rings:
         c = _circle_of(h)
         b = Polygon(h).bounds
         x, y = (c[0], c[1]) if c else ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
-        rows.append({"size": f"Ø{2 * c[2]:.2f}".rstrip("0").rstrip(".") if c else f"{b[2] - b[0]:.1f} × {b[3] - b[1]:.1f}", "x": round(x - bb.xmin, 2), "y": round(y - bb.ymin, 2),
-                     "ring": [[round(p - bb.xmin, 3), round(q - bb.ymin, 3)] for p, q in h]})
+        rows.append({"size": f"Ø{2 * c[2]:.2f}".rstrip("0").rstrip(".") if c else f"{b[2] - b[0]:.1f} × {b[3] - b[1]:.1f}", "x": round(x - x0, 2), "y": round(y - y0, 2),
+                     "ring": [[round(p - x0, 3), round(q - y0, 3)] for p, q in h]})
     rows.sort(key=lambda r: (r["size"], round(r["y"], 1), r["x"]))
     letters = {k: chr(65 + i) if i < 26 else f"Z{i}" for i, k in enumerate(OrderedDict.fromkeys(r["size"] for r in rows))}
     count: dict = {}
@@ -464,12 +583,12 @@ def hole_table(sh: Shapes, s, st: dict) -> dict | None:
         k = letters[r["size"]]
         count[k] = count.get(k, 0) + 1
         r["id"], r["group"] = f"{k}{count[k]}", k
-    return {"length": round(bb.xlen, 2), "width": round(bb.ylen, 2), "rows": rows} if rows else None
+    return {"length": round(x1 - x0, 2), "width": round(y1 - y0, 2), "dx": round(x0 - bb.xmin, 3), "dy": round(y0 - bb.ymin, 3), "rows": rows} if rows else None
 
 
 def _drawn_sizes(z: Sizes, sh: Shapes, s, st: dict):
     from .tool_design import _outline_at
-    bb, t, H = s.BoundingBox(), sh.t, sh.H
+    bb, t, H = box(s), sh.t, sh.H
     trimmed = st["trimmed"]
     z.add("Length over the rim", bb.xlen, "top", "L", ref=not trimmed)
     z.add("Width over the rim", bb.ylen, "top", "W", ref=not trimmed)
@@ -478,10 +597,10 @@ def _drawn_sizes(z: Sizes, sh: Shapes, s, st: dict):
     mid = _outline_at(sh.closed, H / 2 - 0.6)
     if mid:
         x0, y0, x1, y1 = Polygon(mid).bounds
-        if x1 - x0 < sh.closed.BoundingBox().xlen - 0.2:
+        if x1 - x0 < box(sh.closed).xlen - 0.2:
             z.add("Body outside length, half height", x1 - x0, "top", "L2")
             z.add("Body: from the left rim edge", x0 - bb.xmin, "top", (x0, (y0 + y1) / 2), ref=not trimmed)
-        if y1 - y0 < sh.closed.BoundingBox().ylen - 0.2:
+        if y1 - y0 < box(sh.closed).ylen - 0.2:
             z.add("Body outside width, half height", y1 - y0, "top", "W2")
             z.add("Body: from the lower rim edge", y0 - bb.ymin, "top", ((x0 + x1) / 2, y0), ref=not trimmed)
     rad = {"corner": [], "bottom": [], "rim": []}
@@ -497,7 +616,7 @@ def _drawn_sizes(z: Sizes, sh: Shapes, s, st: dict):
             continue
         zc = f.Center().z
         (rad["corner"] if dz > 0.95 else rad["bottom"] if zc > H / 2 else rad["rim"]).append(round(r, 2))
-    b = sh.closed.BoundingBox()
+    b = box(sh.closed)
     for k, label, view, at in (("corner", "Inside corner radius (seen from above)", "top", (b.xmax * 0.93, b.ymax * 0.9)),
                                ("bottom", "Inside radius at the bottom", "front", (b.xmax * 0.9, H)), ("rim", "Inside radius at the rim", "front", (b.xmin * 0.9, H * 0.1))):
         if rad[k]:
@@ -513,7 +632,7 @@ def _drawn_sizes(z: Sizes, sh: Shapes, s, st: dict):
 
 
 def sizes(sh: Shapes, s, st: dict, cls: str) -> list[dict]:
-    z, bb, t = Sizes(cls), s.BoundingBox(), sh.t
+    z, bb, t = Sizes(cls), box(s), sh.t
     if sh.drawn and st["drawn"]:
         _drawn_sizes(z, sh, s, st)
         return z.rows
@@ -525,6 +644,8 @@ def sizes(sh: Shapes, s, st: dict, cls: str) -> list[dict]:
     if not flat:
         z.add("Height", bb.zlen, "front", "H")
     z.add("Sheet thickness", t, "front", (bb.center.x, bb.zmin)) if flat else z.add("Sheet thickness", t)
+    if st["ribs"] and sh.lips and sh.lip_h:
+        z.add("Formed edges of slots and holes: highest above the sheet", sh.lip_h)
     if st["pierced"] and sh.holes:
         off = (bb.xmin, bb.ymin) if sh.drawn else (0.0, 0.0)
         if flat:
@@ -532,9 +653,9 @@ def sizes(sh: Shapes, s, st: dict, cls: str) -> list[dict]:
         else:
             n = len(z.rows)
             from .stage_body import web_top
-            rings = web_rings(s, t)
-            _hole_sizes(z, rings, bb.xmin, bb.ymin, bb.xmax, bb.ymax, "edge")
-            _solid_hole_sizes(z, s, t, bb, web=web_top(s) if rings else None)
+            rings = web_rings(s, t, web_at(sh, s))
+            _hole_sizes(z, rings, *(walls_box(s, bb) if walls_up(sh, st) else (bb.xmin, bb.ymin, bb.xmax, bb.ymax)), side_words(sh, st))
+            _solid_hole_sizes(z, s, t, bb, web=web_at(sh, s) if rings else None)
             if len(z.rows) == n:                          # not readable on the bent solid: the sizes of the flat blank
                 tmp = Sizes(cls)
                 _hole_sizes(tmp, sh.holes, 0, 0, 0, 0, "edge")
@@ -551,7 +672,14 @@ def sizes(sh: Shapes, s, st: dict, cls: str) -> list[dict]:
             r, dev, ang = float(b["inner_radius_mm"]), float(b.get("developed_mm") or 0), float(b["angle_deg"])
             leg = fl[i]["length_mm"] - dev / 2 if i in fl else 0.0
             inside = Polygon(sh.fp["outline"]).buffer(0).intersection(fold_side(b))
-            nested = any(j != i and inside.contains(Point(*[(bends[j]["line"][0][k] + bends[j]["line"][1][k]) / 2 for k in (0, 1)])) for j in done)
+            hung = [j for j in done if j != i and inside.contains(Point(*[(bends[j]["line"][0][k] + bends[j]["line"][1][k]) / 2 for k in (0, 1)]))]
+            tabs = [j for j in hung if bends[j].get("region")]
+            nested = len(tabs) < len(hung)
+            if tabs and i in fl:                               # the wall's own height, without the tabs folded out of it
+                (x1, y1), (x2, y2) = b["line"]
+                own = inside.difference(unary_union([Polygon(bends[j]["region"]).buffer(0.05) for j in tabs]))
+                ln = math.hypot(x2 - x1, y2 - y1) or 1.0
+                leg = max((abs((p[0] - x1) * (y2 - y1) - (p[1] - y1) * (x2 - x1)) / ln for g in getattr(own, "geoms", [own]) for p in g.exterior.coords), default=0.0) - dev / 2
             z.add(f"Bend {i + 1}: angle", ang, "", None, kind="deg", leg=max(leg, 1.0))
             z.add(f"Bend {i + 1}: inside radius", r, "", None)
             if leg > 0 and abs(ang - 90) < 0.5 and not nested:
@@ -566,13 +694,14 @@ def fold_side(b: dict) -> Polygon:
     n = [-a[1], a[0]]
     if (b["far_side"][0] - x1) * n[0] + (b["far_side"][1] - y1) * n[1] < 0:
         n = [-n[0], -n[1]]
-    return Polygon([(x1 + a[0] * s + n[0] * d, y1 + a[1] * s + n[1] * d) for s, d in ((-1e5, 0), (1e5, 0), (1e5, 1e5), (-1e5, 1e5))])
+    half = Polygon([(x1 + a[0] * s + n[0] * d, y1 + a[1] * s + n[1] * d) for s, d in ((-1e5, 0), (1e5, 0), (1e5, 1e5), (-1e5, 1e5))])
+    return half.intersection(Polygon(b["region"]).buffer(0)) if b.get("region") else half
 
 
 # ---------- the stages ----------
 
 def _size(s) -> str:
-    bb = s.BoundingBox()
+    bb = box(s)
     return f"{bb.xlen:.1f} × {bb.ylen:.1f} × {bb.zlen:.1f} mm" if bb.zlen >= 1 else f"{bb.xlen:.1f} × {bb.ylen:.1f} × {bb.zlen:g} mm"
 
 
@@ -645,7 +774,7 @@ def build(shape, fp: dict, res: dict, dies: list[dict], sl: dict, cls: str | Non
     left = {"pierce": slug if feat["hole_count"] else 0.0, "cam_pierce": cam, "trim": trim}
     left["pierce_drawn"] = left["pierce"]
     solid, w, name = sheet, gross, "Strip piece for one part" if prog else "Sheet strip for one part"
-    out, solids = [], []
+    out, solids, skeleton = [], [], None
     flat_prog = prog and not plan["formed"]
     late = bool(prog and any("pierce_drawn" in r["codes"] for r in rows))
     for n, r in enumerate(rows, start=1):
@@ -682,6 +811,11 @@ def build(shape, fp: dict, res: dict, dies: list[dict], sl: dict, cls: str | Non
             new = sh.at({k: (set(x) if isinstance(x, set) else x) for k, x in st.items()})
         main = next((c for c in reversed(r["codes"]) if c in NAMES), "blank")
         oname = "Finished part" if n == len(rows) else NAMES[main]
+        if "form" in r["codes"] and n < len(rows):
+            oname = "Part with formed edges" if sh.lips and sh.lips == sh.ribs else "Part with pressed ribs and formed edges" if sh.lips else NAMES["form"]
+            oname += " and tabs" if r["bends"] else ""
+        if "blank" in r["codes"] and not prog:
+            skeleton = {"no": n, "pitch_mm": pitch, "width_mm": width, "outline": fp["outline"]} | _skeleton(new, pitch, width, t, row or {})
         cell = prog and (n == 1 or (flat_prog and n < len(rows)))
         z = _cell_sizes(sh, new, strip, st, cls) if cell else sizes(sh, new, st, cls)
         table = None
@@ -701,7 +835,18 @@ def build(shape, fp: dict, res: dict, dies: list[dict], sl: dict, cls: str | Non
     total = {"in_g": round(gross, 2), "out_g": round(w, 2), "scrap_g": round(gross - w, 2), "net_g": round(net, 2), "balanced": abs(w - net) <= 0.01 * net}
     return {"mode": res["mode"], "recommended": res["recommended"], "stages": out, "strip": strip, "total": total, "tol_class": f"ISO 2768-{cls}",
             "material": res["material"], "thickness_mm": t, "sequence_source": res.get("sequence_source") or "", "notes": list(OrderedDict.fromkeys(sh.notes)),
-            "solids": solids, "is_example": True}
+            "solids": solids, "skeleton": skeleton, "is_example": True}
+
+
+def _skeleton(blank, pitch: float, width: float, t: float, row: dict) -> dict:
+    """The sheet strip of one part round its blank: {solid: what is left over, turned, gaps}. The strip lies round the blank in the middle."""
+    b = box(blank)
+    # the strip rules feed the blank along its length or its width: the pitch tells which
+    turned = pitch < b.xlen - 0.05 or width < b.ylen - 0.05 or abs(pitch - b.xlen) > abs(pitch - b.ylen) and pitch >= b.ylen and width >= b.xlen
+    l, w = (width, pitch) if turned else (pitch, width)
+    strip = cq.Solid.makeBox(l, w, t, cq.Vector(b.center.x - l / 2, b.center.y - w / 2, b.zmin))
+    left = strip.cut(blank)
+    return {"solid": left if left.Volume() > 0 else None, "turned": turned, "l": l, "w": w}
 
 
 def _note(sh, codes, st, prog, n, last) -> str:
@@ -751,7 +896,7 @@ def _pilot(sh, strip):
 
 
 def _cell_sizes(sh, s, strip, st, cls):
-    z, bb = Sizes(cls), s.BoundingBox()
+    z, bb = Sizes(cls), box(s)
     z.add("Pitch (feed per stroke)", bb.xlen, "top", "L")
     z.add("Strip width", bb.ylen, "top", "W")
     z.add("Sheet thickness", sh.t, "front", (bb.center.x, 0.0))
@@ -764,7 +909,7 @@ def _cell_sizes(sh, s, strip, st, cls):
 
 def public(b: dict) -> dict:
     """What the page needs: no solids, and of the hole table the number only (its rows are in the PDF and the DXF)."""
-    return {k: v for k, v in b.items() if k not in ("solids", "stages")} | {
+    return {k: v for k, v in b.items() if k not in ("solids", "stages", "skeleton")} | {
         "stages": [{k: v for k, v in s.items() if k != "holes"} | {"hole_rows": len((s.get("holes") or {}).get("rows") or [])} for s in b["stages"]]}
 
 
@@ -824,8 +969,9 @@ def for_part(part_id: int) -> tuple:
         except Exception as exc:                          # noqa: BLE001 - no operation yet: said in plain words
             raise StageError(str(exc)) from None
         got = (d, rev, build(shape, fp, res, dies, sl))
-        for s, o in zip(got[2]["stages"], res["operations"] if res["mode"] != "progressive" else []):
-            s["press"] = (o.get("press") or {}).get("machine_id") or ""
+        press = {o["code"]: (o.get("press") or {}).get("machine_id") or "" for o in res["operations"]} if res["mode"] != "progressive" else {}
+        for s in got[2]["stages"]:                             # by operation: one bending operation can be several dies
+            s["press"] = next((press[c] for c in s["codes"] if c in press), "")
         if register._live_key(part_id) == key:                # nothing changed while the stages were made
             _keep(key, got)
             saved_files.disk_put("stage_solids", key, got)

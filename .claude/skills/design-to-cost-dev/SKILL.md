@@ -247,6 +247,12 @@ What the later stages added (details in README):
   caused it (open corners, perforation, formed holes, pressed ribs, press direction X / Y / Z, large size, many features),
   make a synthetic test part of that kind in `tests/` (never the customer's CAD), and check that new parts of the same kind
   will work - so a new part never shows the same error again. Keep pages fast for big parts (cache, no repeated 3D work).
+- **Horizontal deployment (Amit, 26 Dec 2026):** any change in logic or rule must be implemented in every section that needs it,
+  not only where the fault was seen. Before coding, list the places that read the same logic and change or check each one: part
+  page and design analysis, RM / blank / weight, tool cost and BOM, stage plan, strip layout, stage dies AND progressive die, tool
+  design 3D + drawings, stage drawings, crack check / Simulation 1, FEA, die motion / clamping, India vs country, family tools,
+  exports (PDF, Excel, DXF, STEP), saved files, master data (Parameters, Design rules, Crack rules), tests, README and this
+  memory. The report names each section as changed, checked (no change needed) or still open.
 - No hard-coded rates or rules: every value comes from master data or a formula in master data and is traceable on screen.
 - Rates are monthly and append-only; only approved rates are used; approving needs the permission *Approve rates*; new prices are drafts.
 - EXAMPLE values stay flagged until replaced; never invent market data or history.
@@ -282,5 +288,8 @@ When a stage is merged, update this memory (stage list, State line) in `.claude/
    flanged on both strip sides (`station_plan.progressive(...)["flange_tab"]`) hangs on a tab at its carrier-side flange
    tip and forms that flange at the last station. Check with `ribbed_panel(ribs=True/False)` in `tests/test_rib_forming.py`
    (stage dies blank / pierce / form / 2 bend; progressive review 7 of 7, no clashes, tab > 0).
+   26 Dec 2026: turned-up slot edges are flattened by the same function (`_lipped`): such a tray is folded, not drawn. Never
+   call `drawn_share` / `developed_blank` / `unfold` on the raw 3D: always on `flatten_ribs(shape, t)[0]`. Check with
+   `tray(...)` in `tests/test_lipped_tray.py` (blank / pierce / form + tabs / bend / bend; one test runs every section).
 9. Latest full suite: 684 passed, 1 skipped (~50 min, with Gmsh + CalculiX). projects_db.engine() sets a new database up under a lock (a request + the output-pack watcher thread raced). Run a scratch server only on COPIES of
    master data (COSTING_DB_PATH / MASTER_DATA_PATH), never on `master_data/` itself.

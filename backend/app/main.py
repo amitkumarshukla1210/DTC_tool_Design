@@ -76,7 +76,9 @@ async def analyze_part(
     sheet = None
     if part_type == "sheet_metal":
         from .geometry import developed_blank
-        db_ = developed_blank(shape, metrics.volume_mm3, metrics.bbox_mm, wall)
+        from .tool_design import flatten_ribs
+        flat = flatten_ribs(shape, wall)[0] if wall else shape          # ribs and turned-up edges are formed: the same rule as on the part page
+        db_ = developed_blank(flat, metrics.volume_mm3 if flat is shape else flat.Volume(), metrics.bbox_mm, wall)
         sheet = {"thickness_mm": wall, "blank_mm": {"length": db_["length"], "width": db_["width"]},
                  "blank_method": db_["method"], "blank_options": db_["options"]}
 

@@ -2758,6 +2758,15 @@ Two heavy processes at most run side by side, below the priority of the pages. T
   are back before the part lifts. The result is in the review rows of the tool design.
 - **Every die part is held** (`die_fixing.py`): socket or countersunk screws for fixed parts, stop bolts (ISO 7379) for sprung ones, keeper blocks under lifter rails, a knock-out rod
   where springs cannot follow the draw, cushion pins under blank holders. No room = *Designer review needed* names the part. Moulds: `mould_seats.py`.
+- **Folded, not drawn** (26 Dec 2026): a tray with turned-up slot edges was read as a drawn part (the round slot ends are curved both ways) and got a drawing
+  and a trimming die. `tool_design.flatten_ribs` now flattens those edges (`_lipped`: pierced smaller, weight in = weight out), so the part unfolds: blank and pierce →
+  edges, collars and tabs formed (`form`, tabs of a wall in the same die) → walls folded. A part that is still curved after that stays drawn. Blank of a part folded two
+  ways = its unfolded outline. Holes are measured from the outside of the walls, not from a tab. The blanking stage shows the strip skeleton (STEP, PDF page, DXF
+  layer `SKELETON`). After an update the stage buttons make the next revision (`saved_files.LIVE_FILES`).
+- **Its design rules**: Parameters `lip_min_t_factor`; Design rules `tab_punch_gap_mm`, `tab_punch_min_mm`; Crack rules `lip` (stretch of the turned-up edge against the hole
+  expansion limit); Design analysis rows for turned-up edges and tabs (all EXAMPLE). The same rule is used by the estimate page, blank, costs, strip, dies, stages,
+  crack check: `tests/test_lipped_tray.py::test_a_new_tool_uses_the_same_rule_in_every_section`.
+- **Limit**: the forming punches for the slot edges are costed and noted, not drawn in the 3D of the die.
 - **Known limits, said on the design**: bends of more than 90° need one more operation; a progressive die for bends in both directions needs a form-up station; a lip
   that turns in under the web needs a cam or must be closed last.
 - Tests: `tests/test_die_motion.py`, `tests/test_clamping.py`, `tests/test_stage_drawings.py` (parts: `tests/press_parts.py`).

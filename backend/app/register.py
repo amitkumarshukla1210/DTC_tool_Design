@@ -1722,7 +1722,8 @@ def _developed_blank(rev: dict, g: dict, thickness: float, shape=None) -> dict:
     # v2: main bend direction (stage 25 fix); v3: pressed ribs and formed holes filled flat first (stage 77b: they are
     # formed, not bent); older cached blanks are worked out again (the same blank for a part without ribs)
     # v4: the open side of a tray is not a hole, and a drawn part has a drawn blank (equal area + trim allowance)
-    key = f"v4:{thickness:g}"
+    # v5: slots and holes with a turned-out edge are flattened too; a part folded two ways has its unfolded outline as blank
+    key = f"v5:{thickness:g}"
     cached = (g.get("dev_blank") or {}).get(key)
     if cached:
         return cached

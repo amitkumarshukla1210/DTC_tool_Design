@@ -22,7 +22,7 @@ from shapely.geometry import LineString, Point, Polygon
 from . import formula, master_data, mould_db, station_plan
 
 GREEN, AMBER, RED = "green", "amber", "red"
-FEATURES = ("bend", "draw", "corner", "flange", "hole")
+FEATURES = ("bend", "draw", "corner", "flange", "hole", "lip")
 
 # ---------- master data (seeded once, every row EXAMPLE and editable) ----------
 
@@ -56,6 +56,10 @@ RULES = [
      "limit_formula": "hole_expansion_pct", "unit": "%",
      "message": "Hole Ø{hole_d:.1f} is {edge_dist:.1f} mm from bend {bend_no:.0f}: its edge stretches {value:.1f} % (hole "
                 "expansion limit {limit:.1f} %). Move the hole away from the bend or pierce it after bending."},
+    {"feature": "lip", "label": "Turned-up edge of a slot or hole: edge stretch",
+     "value_formula": "100 * (lip_to / lip_from - 1)", "limit_formula": "hole_expansion_pct", "unit": "%",
+     "message": "The edge turned up {lip_h:.1f} mm opens from {lip_from:.1f} mm to {lip_to:.1f} mm: it stretches {value:.0f} % at the round ends "
+                "(hole expansion limit {limit:.0f} %). Make the edge lower, the end radius bigger or relieve the ends, and prove it in a trial."},
 ]
 # typical values (EXAMPLE - check the mill certificate / datasheet): n-value, r-value, total elongation A80 %, hole expansion λ %
 FORMABILITY = {
@@ -161,6 +165,14 @@ def _holes(fp: dict, fl: list[dict]) -> list[dict]:
     return out
 
 
+def _lip_sizes(shape, t: float) -> list[dict]:
+    """The kinds of turned-up slot and hole edges: narrow width when pierced, inside the formed edge, height, how many."""
+    if shape is None:
+        return []
+    from .tool_design import flatten_ribs
+    return flatten_ribs(shape, t)[1].get("lip_sizes") or []
+
+
 def material_env(material: str) -> tuple[dict, bool, list]:
     d = mould_db.tables()
     sm = next((r for r in d["sheet_materials"] if r["material"] == material), None)
@@ -229,6 +241,11 @@ def run(fp: dict, res: dict, shape=None) -> dict:
                                                        "bend_no": float(h["bend"]["i"] + 1)}, {"hole": h["no"] - 1})
     if clear:
         notes.append(f"{clear} hole(s) lie well clear of every bend zone: no bend strain at their edge.")
+    for q in _lip_sizes(shape, t):
+        if q["to"] is None:
+            notes.append(f"{q['qty']} turned-up edge(s) could not be measured at their end: look at the stretch by hand.")
+            continue
+        add("lip", f"turned-up edge {q['from']:g} to {q['to']:g} mm ({q['qty']} pcs)", {"lip_from": q["from"], "lip_to": q["to"], "lip_h": q["h"]})
     feat = res["features"]
     depth = float(feat.get("draw_depth") or 0)
     if depth > 0:

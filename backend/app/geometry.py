@@ -333,6 +333,15 @@ def _unit(v):
     return (v[0] / n, v[1] / n, v[2] / n) if n > 1e-12 else None
 
 
+def box(shape):
+    """The exact bounding box of a shape, measured once per shape: on a part with formed edges (free-form faces) one measurement
+    takes 3 - 4 s and a page asks for it many times."""
+    b = shape.__dict__.get("_dtc_bounds")
+    if b is None:
+        b = shape.__dict__["_dtc_bounds"] = shape.BoundingBox()
+    return b
+
+
 def _sheet_faces(shape: cq.Shape, thickness: float) -> list:
     """Flat faces of the sheet itself: each has a parallel twin facing the other way one thickness away.
     (Edge faces, the side faces of an L / U profile and the rim of a tray do not: their twin is a part size away.)
@@ -424,6 +433,7 @@ def sheet_holes(shape: cq.Shape, thickness: float) -> list:
     if not faces:
         return []
     m, hi, out = edge_face_map(shape), hole_rule("hole_skin_max_t_factor") * thickness, []
+    look: list = []                                           # the faces with their boxes, for looking through the openings
     for f in faces:
         found = [w for w, *_ in through_holes(f, m, thickness)]
         n, o = f.normalAt(), f.Center()
@@ -438,12 +448,12 @@ def sheet_holes(shape: cq.Shape, thickness: float) -> list:
                         deep = max((abs((v.Center() - o).dot(n)) for v in cq.Face(g).Vertices()), default=0.0)
                         if 0.5 * thickness < deep <= hi and cq.Face(g).geomType() not in DOUBLY_CURVED and _square_to(cq.Face(g), n):
                             cut += e.Length()
-            if cut > 0.5 * w.Length() or _see_through(shape, w, n):
+            if cut > 0.5 * w.Length() or _see_through(shape, w, n, look, f):
                 out.append((f, w))
     return out
 
 
-def _see_through(shape, wire, n) -> bool:
+def _see_through(shape, wire, n, keep: list, own) -> bool:
     """No steel in front of or behind most of the opening (a tray has its bottom there, also a perforated one)."""
     from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
     from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
@@ -451,8 +461,19 @@ def _see_through(shape, wire, n) -> bool:
         c = cq.Face.makeFromWires(wire).Center()
     except Exception:       # noqa: BLE001 - not a flat closed outline
         return False
+    # only the faces over, under and round this opening: looking at the whole part for every opening took 4 s with 45 slots
+    if not keep:
+        for f in shape.Faces():
+            b = cq.BoundBox._fromTopoDS(f.wrapped, optimal=False)
+            keep.append((f, [cq.Vector(x, y, z) for x in (b.xmin, b.xmax) for y in (b.ymin, b.ymax) for z in (b.zmin, b.zmax)]))
+    u = n.cross(cq.Vector(1, 0, 0) if abs(n.x) < 0.7 else cq.Vector(0, 1, 0)).normalized()
+    v, rim = n.cross(u), [wire.positionAt(i / 12) for i in range(12)]
+    span = [(min(p.dot(d) for p in rim), max(p.dot(d) for p in rim)) for d in (u, v)]
+    near = [f for f, corners in keep if not f.isSame(own) and all(min(p.dot(d) for p in corners) <= hi and max(p.dot(d) for p in corners) >= lo for d, (lo, hi) in zip((u, v), span))]
+    if not near:
+        return True
     look = IntCurvesFace_ShapeIntersector()
-    look.Load(shape.wrapped, 1e-4)
+    look.Load(cq.Compound.makeCompound(near).wrapped, 1e-4)
     hit = tot = 0
     for i in range(12):
         q = wire.positionAt(i / 12)
@@ -461,6 +482,8 @@ def _see_through(shape, wire, n) -> bool:
             look.Perform(gp_Lin(gp_Pnt(*p.toTuple()), gp_Dir(*n.toTuple())), -1e5, 1e5)
             tot += 1
             hit += look.IsDone() and look.NbPnt() > 0
+            if hit > 0.1 * 36:                                 # already too much steel
+                return False
     return hit <= 0.1 * tot
 
 
@@ -547,6 +570,15 @@ def developed_blank(shape: cq.Shape, volume_mm3: float, bbox_mm: dict, thickness
     options = [opt("Rectangle keeping the formed width", old["length"], old["width"],
                    "part width × developed length: wide blank, low yield when the part is L / U shaped")]
     axes = bend_axes(shape, thickness)
+    if len(axes) >= 2 and not drawn_blank(shape, flat_area, thickness):      # folded two ways: the blank is the unfolded outline itself
+        u = unfolded_size(shape, thickness)
+        if u and u["area_mm2"] >= 0.98 * (flat_area - hole_area):
+            o = opt("Unfolded outline of the 3D model", u["length_mm"], u["width_mm"],
+                    "smallest rectangle round the unfolded part (real walls and corners)") | {"possible": True}
+            options[0]["possible"] = options[0]["yield_pct"] <= 100.5
+            options.append(o)
+            return {"length": o["length"], "width": o["width"], "method": o["name"], "options": options, "chosen": o["name"],
+                    "flat_area_mm2": round(flat_area, 1), "bends": len(axes), "bend_axes": len(axes)}
     d = drawn_blank(shape, flat_area, thickness)
     if d:                                 # drawn, not bent: a straight strip or folded flanges are not its blank
         o = opt("Drawn blank (equal area + trim allowance)", d["length"], d["width"],
@@ -595,6 +627,16 @@ def developed_blank(shape: cq.Shape, volume_mm3: float, bbox_mm: dict, thickness
             "bend_axes": len(axes)}
 
 
+def unfolded_size(shape, thickness: float) -> dict | None:
+    """{length_mm, width_mm, area_mm2} of the unfolded part, None when it cannot be unfolded."""
+    from . import mould_db
+    from .unfold import UnfoldError, unfold
+    try:
+        return unfold(shape, thickness, (mould_db.design_rules("sheet_metal").get("k_factor") or {}).get("value") or 0.33)
+    except (UnfoldError, ValueError, IndexError, ZeroDivisionError):
+        return None
+
+
 DOUBLY_CURVED = ("TORUS", "SPHERE", "BSPLINE", "BEZIER", "REVOLUTION", "OFFSET", "OTHER")
 
 
@@ -637,10 +679,13 @@ def sheet_features(shape: cq.Shape, thickness: float) -> dict:
             ax, loc = c.Axis().Direction(), c.Axis().Location()
             bb = face.BoundingBox()
             extent = abs(ax.X()) * bb.xlen + abs(ax.Y()) * bb.ylen + abs(ax.Z()) * bb.zlen
-            cyl.append(((ax.X(), ax.Y(), ax.Z()), (loc.X(), loc.Y(), loc.Z()), c.Radius(), extent))
+            mid = ax.X() * bb.center.x + ax.Y() * bb.center.y + ax.Z() * bb.center.z
+            cyl.append(((ax.X(), ax.Y(), ax.Z()), (loc.X(), loc.Y(), loc.Z()), c.Radius(), extent, mid))
     bends = []
-    for i, (d1, o1, r1, e1) in enumerate(cyl):
-        for d2, o2, r2, e2 in cyl[i + 1:]:
+    for i, (d1, o1, r1, e1, m1) in enumerate(cyl):
+        for d2, o2, r2, e2, m2 in cyl[i + 1:]:
+            if abs(m1 - (m2 if sum(a * b for a, b in zip(d1, d2)) > 0 else -m2)) > 0.45 * (e1 + e2):
+                continue                                      # the next tab on the same line: each bend counts once
             if abs(sum(a * b for a, b in zip(d1, d2))) < 0.999 or abs(abs(r1 - r2) - thickness) > max(0.05 * thickness, 0.01):
                 continue
             off = [b - a for a, b in zip(o1, o2)]

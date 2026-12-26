@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 import cadquery as cq
 from shapely.geometry import LineString, Point, Polygon
+from shapely.ops import unary_union as _union
 
 from . import station_plan
 
@@ -84,6 +85,8 @@ def _circle_of(pts):
     c = p.centroid
     rs = [math.hypot(x - c.x, y - c.y) for x, y in pts]
     r = sum(rs) / len(rs)
+    if p.area < 0.9 * math.pi * r * r:      # a long strip with rounded corners: also all points at one distance
+        return None
     return (c.x, c.y, r) if r > 0 and max(abs(x - r) for x in rs) < 0.01 * r + 0.01 else None
 
 
@@ -255,19 +258,32 @@ def _prior(fp: dict, t: float, gap: float) -> dict:
         return out
     own = len(fp["bends"])
     fl = station_plan.flanges(fp | {"bends": list(fp["bends"]) + list(prior)})
-    nest = Polygon(fp["outline"]).buffer(0)
+    nest, tabs = Polygon(fp["outline"]).buffer(0), []
     for f in [q for q in fl if q["i"] >= own]:
         b, s, o = prior[f["i"] - own], f["side"], f["orient"]
         dev = float(b.get("developed_mm") or 0)
         v0 = f["at"] - s * dev / 2                                       # where the bend starts
         band = Polygon(_rect(f["span"][0], f["span"][1], v0, v0 + s * (f["radius_mm"] + t), o))
-        nest = nest.difference(Polygon(_rect(f["span"][0] - 0.5, f["span"][1] + 0.5, v0, v0 + s * 1e4, o))).union(band)
+        if not b.get("region"):
+            nest = nest.difference(Polygon(_rect(f["span"][0] - 0.5, f["span"][1] + 0.5, v0, v0 + s * 1e4, o))).union(band)
         high = f["radius_mm"] + t + max(f["length_mm"] - dev / 2, 0)
         host = next((g for g in fl if g["i"] < own and g["flange"].contains(Point(LineString(f["line"]).interpolate(0.5, normalized=True)))), None)
+        # a tab on a wall that is folded already stands out of that wall: the wall's own opening needs the room for it
+        on = next((g for g in fl if g["i"] >= own and g["i"] != f["i"] and g["flange"].buffer(-1e-6).contains(Point(LineString(f["line"]).interpolate(0.5, normalized=True)))), None)
+        if host is None and on is not None:
+            if on["orient"] == o:
+                away = 1 if f["up"] != on["up"] else -1                          # outwards / inwards over the web
+                dw = float(prior[on["i"] - own].get("developed_mm") or 0) / 2
+                face = on["at"] + on["side"] * (on["radius_mm"] + (t if away > 0 else 0.0) - dw)
+                room = Polygon(_rect(f["span"][0], f["span"][1], face, face + on["side"] * away * high, o))
+                out["up" if on["up"] > 0 else "down"].append((room.buffer(gap, join_style=2), on["radius_mm"] + t + max(on["length_mm"] - dw, 0)))
+                tabs.append(room)
+            continue
         if host is not None:
             out["lips"][host["i"]] = {"start": v0, "length": high, "against": f["up"] > 0, "same_line": o == host["orient"]}
         else:
             out["up" if f["up"] > 0 else "down"].append((band.buffer(gap, join_style=2), high))
+    nest = _union([nest] + tabs) if tabs else nest
     out["nest"] = max(_pieces(nest, 1), key=lambda g: g.area) if not nest.is_empty else None
     return out
 
@@ -295,6 +311,12 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
         v_face = v_e + s * (r_in + t * (1 + wc))               # wiping punch face: inside radius + t + wiping clearance
         room = Lf + k["edge"] + dev / 2 - (r_in + t * (1 + wc))  # the wiper stays inside the strip (clear of the stock guide)
         ww = max(min(rules("wiper_w_mm"), room), rules("wiper_w_min_mm"))
+        if b.get("region"):                                      # a tab lanced out of a wall: the punch stays inside its window
+            ww = min(ww, Lf + dev / 2 - (r_in + t * (1 + wc)) - max(0.5 * t, rules("tab_punch_gap_mm", 0.2)))
+            if ww < rules("wiper_w_min_mm"):
+                notes.append(f"Designer review needed: the wiping punch of the tab (bend {i + 1}) is only {ww:.1f} mm thick, because it works inside the "
+                             "tab's own window. Its edges also cut the tab free on three sides (lancing): keep it short and guided.")
+            ww = max(ww, rules("tab_punch_min_mm", 0.5))
         ds_w = rules("forming_steel_w_mm")
         sl = _slope(f, r_in, dev, t)
         reach = (sl["tip"] + 1) if sl else r_in + t * (1 + wc)   # how far the formed flange stands out from the bend edge
@@ -975,15 +997,10 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         comps.append(Comp("Drawn part (reference)", post["part"], [(0.0, 0.0, z_die + DH)], kind="ref",
                           size=(pb_.xlen, pb_.ylen, pb_.zlen), color="ref", drawing="none"))
     elif not fp.get("bends") or ops & {"blank", "pierce", "trim"}:
-        wp = _prism(outline, 0, t)
-        for h in (holes if "pierce" not in ops else []):
-            wp = wp.cut(_prism(h, -0.1, t + 0.2))
-        comps.append(Comp("Workpiece (reference: blank)", wp.val(), [(0.0, 0.0, die_top)], kind="ref", size=(fp["length_mm"], fp["width_mm"], t),
+        from .stage_parts import _plate                      # all holes in one step: one cut per hole took a minute with 45 slots
+        comps.append(Comp("Workpiece (reference: blank)", _plate(outline, holes if "pierce" not in ops else [], t), [(0.0, 0.0, die_top)], kind="ref", size=(fp["length_mm"], fp["width_mm"], t),
                           color="ref", drawing="none"))
     else:
-        flat = _prism(outline, 0, t)
-        for h in holes:
-            flat = flat.cut(_prism(h, -0.1, t + 0.2))
         if forms:                                    # the part as it stands in the closed die (every flange of this die down)
             from .stage_parts import fold
             try:
@@ -996,7 +1013,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
             except Exception as exc:                 # noqa: BLE001 - a shape the kernel cannot fold: said, not hidden
                 notes.append(f"Designer review needed: the bent part could not be placed in the die for the motion check ({exc}).")
         else:
-            comps.append(Comp("Workpiece (reference: blank before bending)", flat.val(), [(0.0, 0.0, z_sheet)], kind="ref",
+            from .stage_parts import _plate
+            comps.append(Comp("Workpiece (reference: blank before bending)", _plate(outline, holes, t), [(0.0, 0.0, z_sheet)], kind="ref",
                               size=(fp["length_mm"], fp["width_mm"], t), color="ref", drawing="none"))
     refresh(comps)
     from .mould_seats import loose_blocks
@@ -1596,6 +1614,7 @@ HOLE_PARAMETERS = {
     "hole_skin_max_t_factor": (1.5, "x t", "Hole through the sheet: the other skin is at most this x t away (more = top of a pressed rib / bead, not a hole)"),
     "hole_wall_area_t_factor": (2.0, "x t", "Hole through the sheet: wall area at most opening length x this x t (a deeper wall is a formed hole, a flange or the open side of the part)"),
     "rib_max_share": (0.35, "", "Pressed rib / emboss: its opening is at most this share of the sheet round it; a bigger one that is deeper than draw_height_ratio × t is a drawn cup or tray"),
+    "lip_min_t_factor": (1.5, "x t", "Opening with its edge turned out of the sheet (lip, collar): formed when it stands more than this x t from the far skin"),
     "hole_form_depth_t_factor": (6.0, "x t", "Formed hole (countersunk / extruded / dimpled): wall at most this x t deep; pierced at its smallest diameter, then formed"),
 }
 
@@ -1638,14 +1657,14 @@ def through_holes(f, m, t: float, formed: bool = False) -> list:
         if not walls:
             continue
         if sum(cq.Face(g).Area() for g in walls) <= w.Length() * lim * t:
-            out.append((w, walls) if not formed else (w, walls, None))
+            out.append((w, walls) if not formed else (w, walls, None, t))
         elif formed:
             circles = [e for g in walls for e in cq.Face(g).Edges()          # circles round the hole axis (not the
                        if e.geomType() == "CIRCLE" and abs(e.normal().dot(n)) > 0.99]   # small radii of the rounded edge)
             depth = max((abs((e.Center() - o).dot(n)) for e in circles), default=0.0)
             if circles and depth <= deep:
                 e = min(circles, key=lambda x: x.radius())
-                out.append((w, walls, (e.arcCenter(), 2 * e.radius())))
+                out.append((w, walls, (e.arcCenter(), 2 * e.radius()), depth))
     return out
 
 
@@ -1711,7 +1730,13 @@ def flatten_ribs(shape, t: float):
     Unfolded as bends they gave a ribbed panel one bending die per rib wall (37 dies for 3 ribs). So the flat pattern, the
     bend count and the bend groups are taken from the part with its ribs filled flat, and the ribs are formed by the
     'form' operation (Mould & die database → Sheet operations). info: {ribs, rib_len (Σ opening perimeter), rib_area,
-    rib_h (highest rib above the sheet)}; the shape is returned unchanged when there is no rib."""
+    rib_h (highest rib above the sheet)}; the shape is returned unchanged when there is no rib.
+
+    A slot or hole whose edge is turned out of the sheet (a lip, a collar) is formed too: it is pierced smaller in the flat sheet
+    and its edge is turned up by the same 'form' operation. Its rounded ends are curved both ways: taken for the corners of a
+    drawn part they gave a folded tray a drawing and a trimming die (26 Dec 2026). The flat sheet gets the opening that leaves the
+    same metal (_lipped). info lips / forms: how many, and where (stage 3D). A part that is still drawn with its lips flattened
+    keeps the rules of drawn parts."""
     global _RIBS
     import collections
 
@@ -1723,7 +1748,7 @@ def flatten_ribs(shape, t: float):
     if hit is not None and hit[0] is shape and hit[1] == t:
         _RIBS.move_to_end(id(shape))
         return hit[2]
-    none = {"ribs": 0, "rib_len": 0.0, "rib_area": 0.0, "rib_h": 0.0}
+    none = {"ribs": 0, "rib_len": 0.0, "rib_area": 0.0, "rib_h": 0.0, "lips": 0, "forms": [], "lip_h": 0.0, "form_h": 0.0, "lip_sizes": []}
     res = (shape, none)
     faces = _sheet_faces(shape, t) if shape is not None and len(shape.Solids()) == 1 else []
     if faces:
@@ -1746,44 +1771,183 @@ def flatten_ribs(shape, t: float):
             return max(zs) - min(zs) > deep
         ribs = [w for w in ribs if not cup(w)]
         formed = [h for h in holes if h[2] is not None]      # countersunk / extruded: flat, pierced at the smallest Ø
+        lips = _lipped(shape, faces, main, [h[0] for h in holes] + ribs, t)
+        collars = [h for h in formed if h[3] > hole_rule("lip_min_t_factor") * t]     # a countersink stays inside the sheet: no forming
+        if lips:
+            got = _fill(shape, t, main, ribs, formed, lips, collars, none)
+            if got is not None and not _still_drawn(got[0], t):
+                return _keep(shape, t, got)
         if ribs or formed:
-            # all openings in ONE cut / fuse / cut (stage 77g): one boolean per opening on the whole part took minutes on
-            # a perforated panel (hundreds of formed holes) and the part page hung on "Loading the part..."
-            n = main.normalAt()
-            bb = shape.BoundingBox()
-            big = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 10
-            info = dict(none)
-            prisms, patches, pierce = [], [], []
-            try:
-                for w in ribs + [h[0] for h in formed]:
-                    is_rib = not any(w is h[0] for h in formed)
-                    f0 = cq.Face.makeFromWires(w)
-                    # the opening of one skin is a sheet thickness smaller or larger than the other's: widened by 1.5 x t
-                    # so the whole rib wall / formed collar goes
-                    f = _widened(w, 1.5 * t)
-                    prism = cq.Solid.extrudeLinear(f, n * big).fuse(cq.Solid.extrudeLinear(f, n * -big))
-                    prisms.append(prism)
-                    patches.append(cq.Solid.extrudeLinear(f, n * -t))        # the sheet under the rib, one thickness thick
-                    if not is_rib:                   # the formed hole as the pierced hole it starts from
-                        c, d = next(h[2] for h in formed if h[0] is w)
-                        at = c - n * (c - f0.Center()).dot(n)
-                        pierce.append(cq.Solid.makeCylinder(d / 2, big, at - n * (big / 2), n))
-                        continue
-                    vs = [v.Center().dot(n) for v in shape.intersect(prism).Vertices()] or [0.0]
-                    info["ribs"] += 1
-                    info["rib_len"] += w.Length()
-                    info["rib_area"] += f0.Area()
-                    info["rib_h"] = max(info["rib_h"], max(vs) - min(vs) - t)
-                out = shape.cut(*prisms).fuse(*patches)
-                if pierce:
-                    out = out.cut(*pierce)
-                out = out.clean()
-            except Exception:                        # noqa: BLE001 (OCC boolean failed: keep the part as it is)
-                return _keep(shape, t, res)
-            sol = out.Solids()
-            if len(sol) == 1 and sol[0].isValid():
-                res = (sol[0], info)
+            got = _fill(shape, t, main, ribs, formed, [], collars, none)
+            if got is not None and collars and _still_drawn(got[0], t):
+                got = _fill(shape, t, main, ribs, formed, [], [], none)
+            res = got or res
     return _keep(shape, t, res)
+
+
+def _still_drawn(flat, t: float) -> bool:
+    from . import master_data
+    from .geometry import drawn_share
+    p, bb = master_data.parameters("sheet_metal"), flat.BoundingBox()
+    return drawn_share(flat) > (p.get("drawn_min_share") or 0.001) and min(bb.xlen, bb.ylen, bb.zlen) > (p.get("draw_height_ratio") or 5) * t
+
+
+def _lipped(shape, faces: list, main, known: list, t: float) -> list:
+    """Openings whose edge is turned out of the sheet: [{f, n, wide (face), pre (face: the opening in the flat sheet), len, area, h, on}].
+    The lip stands at most hole_form_depth_t_factor x t out of the sheet. The opening before forming is the edge moved inwards until the
+    flat sheet holds the metal of the lip: weight in = weight out."""
+    from shapely.geometry import Polygon as _P
+    from .unfold import _wire_pts
+    deep, low = hole_rule("hole_form_depth_t_factor") * t, hole_rule("lip_min_t_factor") * t
+    out, sizes, places = [], {}, []
+    for f in sorted(faces, key=lambda x: (not x.wrapped.IsSame(main.wrapped), -x.Area())):
+        wires = f.innerWires()
+        if not wires:
+            continue
+        n, at = f.normalAt(), f.Center()
+        base = f.wrapped.IsSame(main.wrapped)
+        plain = [] if base else through_holes(f, edge_face_map(shape), t, formed=True)
+        top = hole_rule("rib_max_share") * cq.Face.makeFromWires(f.outerWire()).Area()
+        for w in wires:
+            if any(w.wrapped.IsSame(x.wrapped) for x in (known if base else [h[0] for h in plain])):
+                continue
+            f0 = cq.Face.makeFromWires(w)
+            c = f0.Center()
+            # the other skin of an opening already taken; steel across the opening is a rib, not a lip
+            if any((c - p).Length < 1.5 * t and abs(n.dot(q)) > 0.99 for p, q in places) or f0.Area() > top or _closed_over(shape, w, f):
+                continue
+            key = (base, round(w.Length(), 2), round(f0.Area(), 2))
+            wide = _widened(w, 1.5 * t)
+            if key not in sizes:
+                cell = shape.intersect(cq.Solid.extrudeLinear(wide, n * (2 * deep)).fuse(cq.Solid.extrudeLinear(wide, n * (-2 * deep))))
+                zs = [(v.Center() - at).dot(n) for v in cell.Vertices()] or [0.0]
+                up, down = max(zs), -min(zs) - t               # out of the sheet on this side / on the other side
+                keep = wide.Area() - cell.Volume() / t          # the opening that leaves this metal in the flat sheet
+                sizes[key] = (max(up, down), keep, _edge_width(cell, at, n, up - 0.3 * t if up > down else -(down + 0.7 * t))) if low - t < max(up, down) <= deep - t and min(up, down) < 0.1 * t else None
+            if sizes[key] is None:
+                continue
+            h, keep, inside = sizes[key]
+            keep = max(keep, math.pi / 4 * t * t)            # more metal in the edge than the opening gives: a real one is thinner; pilot hole only
+            p = _P([(q[0], q[1]) for q in _plane_pts(_wire_pts(w), n)]).buffer(0)
+            lo, hi = 0.0, math.sqrt(p.area)
+            for _ in range(40):
+                m = (lo + hi) / 2
+                lo, hi = (m, hi) if p.buffer(-m, 32).area > keep else (lo, m)
+            pre = _narrowed(w, lo) if lo > 0 else None
+            if pre is None or pre.Area() > f0.Area():
+                continue
+            places.append((c, n))
+            out.append({"f": f, "n": n, "wide": wide, "pre": pre, "len": w.Length(), "area": f0.Area(), "h": h, "on": base, "deep": deep,
+                        "from": _short(_plane_pts(_wire_pts(pre.outerWire()), n)), "to": inside})
+    return out
+
+
+def _short(pts) -> float:
+    """Short side of an opening (the diameter of a round one)."""
+    c = _circle_of(pts)
+    if c:
+        return 2 * c[2]
+    q = list(Polygon(pts).minimum_rotated_rectangle.exterior.coords)
+    return min(math.dist(q[0], q[1]), math.dist(q[1], q[2]))
+
+
+def _edge_width(cell, at, n, z: float) -> float | None:
+    """Short side of the opening inside a turned-up edge, just below its end; None when it cannot be read."""
+    from .unfold import _wire_pts
+    try:
+        cut = cq.Face.makePlane(None, None, at + n * z, n).intersect(cell)
+        rings = [w for f in cut.Faces() for w in f.innerWires()]
+        return _short(_plane_pts(_wire_pts(max(rings, key=lambda w: w.Length())), n)) if rings else None
+    except Exception:                                      # noqa: BLE001 - no clean section: its stretch is not checked, and that is said
+        return None
+
+
+def _plane_pts(pts, n):
+    a = n.cross(cq.Vector(0, 0, 1) if abs(n.z) < 0.9 else cq.Vector(1, 0, 0)).normalized()
+    b = n.cross(a)
+    return [(cq.Vector(*p).dot(a), cq.Vector(*p).dot(b)) for p in pts]
+
+
+def _narrowed(w, d: float):
+    """The face of opening w made d smaller all round, None when nothing is left."""
+    b, faces, own = _baked(w), [], cq.Face.makeFromWires(w).Area()
+    for k in (d, -d):
+        try:
+            faces.append(cq.Face.makeFromWires(max(b.offset2D(k, "arc"), key=lambda x: x.Length())))
+        except Exception:                              # noqa: BLE001 - the other direction does it
+            pass
+    faces = [f for f in faces if 0 < f.Area() < own]
+    return min(faces, key=lambda f: f.Area()) if faces else None
+
+
+def _fill(shape, t, main, ribs, formed, lips, collars, none):
+    """(flat part, info) with its ribs filled, its formed holes at their smallest diameter and its lips as pierced openings."""
+    if ribs or formed or lips:
+        # all openings in ONE cut / fuse / cut (stage 77g): one boolean per opening on the whole part took minutes on
+        # a perforated panel (hundreds of formed holes) and the part page hung on "Loading the part..."
+        n = main.normalAt()
+        bb = cq.BoundBox._fromTopoDS(shape.wrapped, optimal=False)      # only a length that is surely enough: the exact box takes 3 s here
+        through = lambda f, m, up, down: cq.Solid.extrudeLinear(f.translate(m * -down), m * (up + down))      # one prism, both ways
+        big = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 10
+        info = dict(none)
+        prisms, patches, pierce = [], [], []
+        try:
+            for w in ribs + [h[0] for h in formed]:
+                is_rib = not any(w is h[0] for h in formed)
+                f0 = cq.Face.makeFromWires(w)
+                # the opening of one skin is a sheet thickness smaller or larger than the other's: widened by 1.5 x t
+                # so the whole rib wall / formed collar goes
+                f = _widened(w, 1.5 * t)
+                prism = through(f, n, big, big)
+                prisms.append(prism)
+                patches.append(cq.Solid.extrudeLinear(f, n * -t))        # the sheet under the rib, one thickness thick
+                if is_rib or any(w is h[0] for h in collars):
+                    info["forms"] = info["forms"] + [(f, n)]
+                if not is_rib:                   # the formed hole as the pierced hole it starts from
+                    c, d = next(h[2] for h in formed if h[0] is w)
+                    at = c - n * (c - f0.Center()).dot(n)
+                    pierce.append(cq.Solid.makeCylinder(d / 2, big, at - n * (big / 2), n))
+                    continue
+                vs = [v.Center().dot(n) for v in shape.intersect(prism).Vertices()] or [0.0]
+                info["ribs"] += 1
+                info["rib_len"] += w.Length()
+                info["rib_area"] += f0.Area()
+                info["rib_h"] = max(info["rib_h"], max(vs) - min(vs) - t)
+            # a formed hole is no rib (its place and Ø are pierced, its edge is dimpled): it is shown formed, the forming cost is not raised
+            info["form_h"] = max([info["rib_h"]] + [h - t for *_, h in collars])
+            info["lip_h"] = max([0.0] + [h - t for *_, h in collars])
+            for x in lips:
+                m = x["n"]
+                prisms.append(through(x["wide"], m, x["deep"], x["deep"] + t))
+                patches.append(cq.Solid.extrudeLinear(x["wide"], m * -t))
+                pierce.append(through(x["pre"], m, t, 2 * t))
+                _count(info, x["len"], x["area"], x["h"])
+                k = (round(x["from"], 2), None if x["to"] is None else round(x["to"], 2), round(x["h"], 2))
+                old = next((q for q in info["lip_sizes"] if (q["from"], q["to"], q["h"]) == k), None)
+                if old:
+                    old["qty"] += 1
+                else:
+                    info["lip_sizes"] = info["lip_sizes"] + [{"from": k[0], "to": k[1], "h": k[2], "qty": 1}]
+                if x["on"]:
+                    info["forms"] = info["forms"] + [(x["wide"], m)]
+            out = shape.cut(*prisms).fuse(*patches)
+            if pierce:
+                out = out.cut(*pierce)
+            out = out.clean()
+        except Exception:                        # noqa: BLE001 (OCC boolean failed: keep the part as it is)
+            return None
+        sol = out.Solids()
+        if len(sol) == 1 and sol[0].isValid():
+            return sol[0], info
+    return None
+
+
+def _count(info: dict, length: float, area: float, h: float) -> None:
+    info["ribs"] += 1
+    info["lips"] += 1
+    info["rib_len"] += length
+    info["rib_area"] += area
+    info["rib_h"], info["lip_h"], info["form_h"] = (max(info[k], h) for k in ("rib_h", "lip_h", "form_h"))
 
 
 def _baked(w):
@@ -2503,6 +2667,9 @@ PILOT_RULES = OPERATION_RULES + [
     ("forming_steel_w_mm", 25, "mm", "Forming die steel width (under the web, along the bend line)"),
     ("pad_w_mm", 40, "mm", "Pressure pad width on the web next to the bend line"),
     ("pad_h_min_mm", 12, "mm", "Thinnest pressure pad"),
+    # 26 Dec 2026: a tab lanced out of a wall is wiped by a punch that works inside the tab's own window
+    ("tab_punch_gap_mm", 0.2, "mm", "Tab lanced out of a wall: the wiping punch stays this far from the end of the tab's window (at least this, and 0.5 x t)"),
+    ("tab_punch_min_mm", 0.5, "mm", "Tab lanced out of a wall: thinnest wiping punch that is still drawn; below wiper_w_min_mm the designer is asked to look at it"),
     ("spring_closed_factor", 0.75, "", "Pad spring length when the die is closed = this × free length"),
 ]
 

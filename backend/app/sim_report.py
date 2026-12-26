@@ -74,7 +74,8 @@ class FoldModel:
             n = -n
         big = 1e5
         p1, p2 = np.array([x1, y1]) - d * big, np.array([x1, y1]) + d * big
-        return Polygon([tuple(p1), tuple(p2), tuple(p2 + n * big), tuple(p1 + n * big)])
+        half = Polygon([tuple(p1), tuple(p2), tuple(p2 + n * big), tuple(p1 + n * big)])
+        return half.intersection(Polygon(b["region"]).buffer(0)) if b.get("region") else half      # a tab turns alone
 
     def _rotate(self, pts, b, progress):
         (x1, y1), (x2, y2) = b["line"]
