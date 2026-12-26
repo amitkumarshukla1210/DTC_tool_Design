@@ -127,6 +127,64 @@ def test_the_chosen_die_type_changes_dies_stages_strip_and_costs():
     assert d2["rm_cost_inr"] != d["rm_cost_inr"] and d2["tool_cost_inr"] != d["tool_cost_inr"]
 
 
+def test_the_stage_drawings_have_their_own_revisions():
+    """Owner, 26 Dec 2026: "when i am making stage drawing- should be in Rev.00". The step was a page only: nothing recorded it."""
+    from backend.app import saved_files, stage_parts, step_view
+    pid = _make("bracket", STAGE, "SDR")
+    register.compute_rm(pid, "test"), register.compute_tool(pid, "test")
+    step = lambda: next(s for s in client.get(f"/api/parts/{pid}/steps").json()["steps"] if s["step"] == "stage_drawings")
+    revs = lambda: [r["rev"] for r in step()["revisions"]]
+    assert step()["state"] == "Not run" and revs() == []
+    first = _stages(pid)
+    assert step()["state"] == "Pass" and revs() == [0]
+    _stages(pid), _file(pid, "all.pdf")
+    assert revs() == [0]                                        # opening it again is no new revision
+    # what does not change the stages gives no new revision
+    si = client.get(f"/api/parts/{pid}").json().get("sheet_inputs") or {}
+    client.put(f"/api/parts/{pid}", json={"annual_volume": 41000})
+    assert _stages(pid)["stages"][0]["sizes"] == first["stages"][0]["sizes"] and revs() == [0]
+    # after a restart the kept stages are shown, nothing is made again
+    stage_parts._KEPT.clear()
+    if saved_files.disk_has("stage_page", register._live_key(pid)):
+        real, stage_parts.build = stage_parts.build, None
+        try:
+            assert _stages(pid)["total"] == first["total"] and _file(pid, "1.step")
+        finally:
+            stage_parts.build = real
+    # another die type: Rev.01; Rev.00 stays to view and download, marked
+    client.put(f"/api/parts/{pid}", json={"sheet_inputs": {**si, "mode": "progressive"}})
+    assert step()["state"] == "Out of date"
+    now = _stages(pid)
+    s = step()
+    assert s["state"] == "Pass" and revs() == [1, 0] and "die type Stage type → Progressive" in s["latest"]["change"]
+    v = client.get(f"/api/parts/{pid}/steps/stage_drawings/0").json()
+    assert v["obsolete"] and len(v["pictures"]) == len(first["stages"]) != len(now["stages"]) and v["tables"][0]["rows"]
+    assert client.get(v["pictures"][0]["url"]).content.startswith(b"\x89PNG")
+    base = f"/api/parts/{pid}/steps/stage_drawings"
+    old = client.get(f"{base}/0/file/all.pdf")
+    assert "OBSOLETE" in old.headers["content-disposition"] and all("OBSOLETE Rev.00" in p.extract_text() for p in PdfReader(io.BytesIO(old.content)).pages)
+    names = zipfile.ZipFile(io.BytesIO(client.get(f"{base}/0/file/all.zip").content)).namelist()
+    assert sum(n.endswith("comes_out.step") for n in names) == len(first["stages"]) and all(n.startswith("OBSOLETE Rev.00/") for n in names)
+    new = client.get(f"{base}/1/file/all.pdf")
+    assert "OBSOLETE" not in new.headers["content-disposition"] and "OBSOLETE" not in PdfReader(io.BytesIO(new.content)).pages[0].extract_text()
+    assert client.get(f"{base}/0/file/x.exe").status_code == 404 and client.get(f"{base}/7/file/all.pdf").status_code == 404
+    for d in v["downloads"]:
+        assert client.get(d["url"]).status_code == 200, d
+    assert step_view.same_content(pid, "stage_drawings", 1)
+
+
+def test_out_of_date_stage_drawings_are_made_again_by_themselves():
+    from backend.app import step_runner
+    pid = _make("bracket", STAGE, "SDQ")
+    register.compute_rm(pid, "test"), register.compute_tool(pid, "test")
+    _stages(pid)
+    client.put(f"/api/parts/{pid}", json={"sheet_inputs": {"mode": "progressive"}})
+    out = step_runner.run_now(pid, "test")
+    assert "stage_drawings" in [x["step"] for x in out["done"]], out
+    s = next(s for s in client.get(f"/api/parts/{pid}/steps").json()["steps"] if s["step"] == "stage_drawings")
+    assert s["state"] == "Pass" and [r["rev"] for r in s["revisions"]] == [1, 0]
+
+
 def test_the_die_type_box_and_the_stage_drawings_tab_in_the_browser():
     node = shutil.which("node")
     if not node:

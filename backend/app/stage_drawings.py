@@ -410,7 +410,11 @@ def strip_dxf(d, rev, b) -> bytes:
 
 def file(part_id: int, n: int | None, kind: str) -> tuple[bytes, str]:
     """(content, file name) of one stage file (n = None: strip.pdf, strip.dxf, all.pdf, all.zip)."""
-    d, rev, b = stage_parts.for_part(part_id)
+    return make(*stage_parts.for_part(part_id), n, kind)
+
+
+def make(d, rev, b, n: int | None, kind: str) -> tuple[bytes, str]:
+    """file() of a given build: the present one, or one kept with an earlier revision of the step (step_view)."""
     code = d["part_code"]
     if n is None:
         makes = {"strip.pdf": lambda: strip_pdf(d, rev, b), "strip.dxf": lambda: strip_dxf(d, rev, b), "all.pdf": lambda: all_pdf(d, rev, b), "all.zip": lambda: _zip(d, rev, b)}

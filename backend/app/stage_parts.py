@@ -638,14 +638,32 @@ _KEPT: OrderedDict = OrderedDict()
 _LOCK = threading.Lock()
 
 
+def kept(part_id: int) -> dict | None:
+    """What the Stage drawings page shows, when it is already made for the part's current data; else None (nothing worked out)."""
+    from . import register, saved_files
+    key = register._live_key(part_id)
+    hit = _KEPT.get(key)
+    return public(hit[2]) if hit else saved_files.disk_get("stage_page", key)
+
+
+def made(part_id: int) -> dict:
+    """The stages, made and kept on disk when they are not there yet (called in its own process: apart.call)."""
+    from . import register
+    try:
+        return kept(part_id) or public(for_part(part_id)[2])
+    except (register.RegisterError, register.ToolNotApplicable) as exc:
+        raise StageError(str(exc)) from None
+
+
 def for_part(part_id: int) -> tuple:
-    """(part, revision, build) of the current data; the solids of the last three parts are kept in memory."""
-    from . import die_cost, register
+    """(part, revision, build) of the current data; the last three parts are kept in memory, and on disk for the next start."""
+    from . import die_cost, register, saved_files
     key = register._live_key(part_id)
     with _LOCK:
-        if key in _KEPT:
-            _KEPT.move_to_end(key)
-            return _KEPT[key]
+        got = _KEPT.get(key) or saved_files.disk_get("stage_solids", key)
+        if got:
+            _keep(key, got)
+            return got
         d, rev, shape, _blank, _res = register._sheet_context(part_id)
         d, rev, fp, sl, res = register._layout(part_id)
         try:
@@ -655,7 +673,15 @@ def for_part(part_id: int) -> tuple:
         got = (d, rev, build(shape, fp, res, dies, sl))
         for s, o in zip(got[2]["stages"], res["operations"] if res["mode"] != "progressive" else []):
             s["press"] = (o.get("press") or {}).get("machine_id") or ""
-        _KEPT[key] = got
-        while len(_KEPT) > 3:
-            _KEPT.popitem(last=False)
+        if register._live_key(part_id) == key:                # nothing changed while the stages were made
+            _keep(key, got)
+            saved_files.disk_put("stage_solids", key, got)
+            saved_files.disk_put("stage_page", key, public(got[2]))
         return got
+
+
+def _keep(key, got) -> None:
+    _KEPT[key] = got
+    _KEPT.move_to_end(key)
+    while len(_KEPT) > 3:
+        _KEPT.popitem(last=False)

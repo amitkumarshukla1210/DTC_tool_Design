@@ -2737,6 +2737,9 @@ Two heavy processes at most run side by side, below the priority of the pages. T
 
 - **Die type** (Strip layout, large and bold): *Stage type* or *Progressive*; one is suggested, both can be chosen (`parts.sheet_inputs.mode`). Tool design,
   stage drawings, strip, material, tool and part cost follow it: the change works the costs out again (before, the dies and costs of the other type stayed).
+- **Stage drawings have their own revisions** (26 Dec 2026, step `stage_drawings` in `step_revs.py`): Rev.00 when they are first made, a new one
+  only when a stage, size, weight or the die type changes; the earlier one is marked Obsolete and stays to view and download (PDF, ZIP). Out of
+  date ones are made again by themselves. The finished stages are kept on disk: 360 holes, first time about a minute, then under a second.
 - **Stage drawings tab** (`stage_parts.py`, `stage_drawings.py`, `frontend/stage-drawings.js`): every stage / station with what goes in, what comes out, weight, scrap
   and the sizes to check with the part's general tolerance; per stage PDF (drawing + inspection sheet), DXF, STEP of input and output; progressive: strip by
   station (PDF, DXF). `GET /api/parts/{id}/stage-drawings[/{n}.pdf|dxf|step|input.step|png, strip.pdf|dxf, all.pdf|zip]`. Weights add up: in = out + scrap.

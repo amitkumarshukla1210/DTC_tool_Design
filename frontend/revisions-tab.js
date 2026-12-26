@@ -8,7 +8,7 @@ window.RevTab = (function () {
   // no red anywhere (owner's rule): a failed check and an accepted risk are dark grey with white text
   const COLOR = { Pass: "#dcfce7", Watch: "#fef9c3", Fail: "#374151", Risk: "#6b7280", "Out of date": "#e5e7eb", "Not run": "#ffffff", "N/A": "#f3f4f6" };
   const TEXT = { Fail: "#ffffff", Risk: "#ffffff" };
-  const SHORT = { design_analysis: "Design analysis", strip_layout: "Strip", gross_weight: "Gross wt", sim1: "Sim 1", tool_design: "Tool design",
+  const SHORT = { design_analysis: "Design analysis", strip_layout: "Strip", stage_drawings: "Stage drawings", gross_weight: "Gross wt", sim1: "Sim 1", tool_design: "Tool design",
     sim2: "Sim 2", process_params: "Process", fea: "FEA", tool_bom: "BOM", tool_cost: "Tool cost", output: "Output" };
   let pid = null, timer = null;
 

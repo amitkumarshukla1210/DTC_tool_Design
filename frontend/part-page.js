@@ -11,7 +11,7 @@ window.PartTabs = (function () {
   };
   const FLOW = ["input", "analysis", "sim", "strip", "stages", "design", "sim2", "fea", "bom", "tool", "gross", "costing", "pack"];
   const MORE = ["joints", "line", "fixture", "files", "revisions", "history"];
-  const STEP = { analysis: "design_analysis", sim: "sim1", strip: "strip_layout", design: "tool_design", sim2: "sim2", fea: "fea",
+  const STEP = { analysis: "design_analysis", sim: "sim1", strip: "strip_layout", stages: "stage_drawings", design: "tool_design", sim2: "sim2", fea: "fea",
     tool: "tool_cost", bom: "tool_bom", gross: "gross_weight", costing: "part_cost" };
   const TABS = Object.entries(SUB);
   const $ = (id) => document.getElementById(id);
@@ -126,7 +126,7 @@ window.PartTabs = (function () {
       return { rev: x.rev, name: no(x.rev), current: cur, word: cur ? (s.state === "Risk" ? "Risk accepted" : late ? (running ? "Running" : "Run again") : s.state) : "Obsolete" };
     });
     // a calculation that waits gets a new revision only when its result differs; a check made on an older tool design: its next revision is still to be run (owner: "FEA Rev.00 Obsolete, new tab Rev.01 to run again")
-    if (again) out.push({ rev: null, name: no(v.length ? v[v.length - 1].rev + 1 : 0), current: true, run: true, word: running ? "Running" : v.length ? "Run again" : "Not run yet" });
+    if (again) out.push({ rev: null, name: no(v.length ? v[v.length - 1].rev + 1 : 0), current: true, run: true, word: running ? "Running" : v.length ? "Run again" : k === "stages" && document.querySelector("#sgBox[data-making]") && active === k ? "Making" : "Not run yet" });
     return out;
   }
   // drawing number n of the tool design -> the number of the Tool design step (the next one when it is still to be made)

@@ -24,8 +24,8 @@ from sqlalchemy import select
 from . import projects_db as db
 
 FILES = {"html": "3D viewer", "step": "Assembly 3D (STEP)", "stl": "Assembly STL", "pdf": "Drawing set (PDF)"}
-SNAPSHOT = ("design_analysis", "strip_layout", "sim1", "tool_design")       # the others are stored as runs / cost versions
-PART_STEPS = ("design_analysis", "strip_layout", "sim1")                    # about the part, not the tool
+SNAPSHOT = ("design_analysis", "strip_layout", "stage_drawings", "sim1", "tool_design")       # the others are stored as runs / cost versions
+PART_STEPS = ("design_analysis", "strip_layout", "stage_drawings", "sim1")  # about the part, not the tool
 MARK = "OBSOLETE"
 
 
@@ -78,6 +78,19 @@ def _strip_layout(part_id) -> list[dict]:
     return out
 
 
+def _stage_drawings(part_id) -> list[dict]:
+    from . import stage_parts
+    b = stage_parts.kept(part_id)
+    if not b:
+        return []
+    out = [_table("Stages" if b["mode"] != "progressive" else "Stations", ("No.", "Stage", "Goes in", "Size mm", "Weight g", "Comes out", "Size mm", "Weight g", "Scrap", "Scrap g"),
+                  [(s["no"], s["title"], s["input"]["name"], s["input"]["size"], s["input"]["weight_g"], s["output"]["name"], s["output"]["size"],
+                    s["output"]["weight_g"], s["scrap"], s["scrap_g"]) for s in b["stages"]], " ".join(b["notes"]))]
+    return out + [_table(f"Sizes to check: {s['title']}", ("No.", "Size", "Qty", "Nominal", "Tolerance ±", "Smallest", "Largest", "Unit"),
+                         [(z["no"], z["label"], z["qty"], z["nominal"], *(("reference", "", "") if z.get("ref") or z.get("tol") is None
+                                                                       else (z["tol"], z["min"], z["max"])), z["unit"]) for z in s["sizes"]]) for s in b["stages"]]
+
+
 def _sim1(part_id) -> list[dict]:
     from . import register, step_revs
     if step_revs.part_type(part_id) == "sheet_metal":
@@ -115,7 +128,7 @@ def _get(conn, part_id: int, step: str, rev: int) -> dict | None:
 
 
 def _tables(part_id: int, step: str) -> list[dict]:
-    return {"design_analysis": _design_analysis, "strip_layout": _strip_layout, "sim1": _sim1}[step](part_id)
+    return {"design_analysis": _design_analysis, "strip_layout": _strip_layout, "stage_drawings": _stage_drawings, "sim1": _sim1}[step](part_id)
 
 
 def same_content(part_id: int, step: str, rev: int) -> bool:
@@ -163,6 +176,11 @@ def keep(part_id: int, step: str, rev: int, still) -> bool:
         tools = [{"key": t["key"], "stage": t["stage"], "name": t["name"]} for t in summary["tools"]]
         blob = zlib.compress(pickle.dumps((d, prev, designs), protocol=pickle.HIGHEST_PROTOCOL), 6)
         data = {"tables": tables, "tools": tools, "design_rev": summary["design_rev"], "digest": _digest(designs)}
+    elif step == "stage_drawings":
+        from . import stage_parts
+        got = stage_parts.for_part(part_id)
+        blob = zlib.compress(pickle.dumps(got, protocol=pickle.HIGHEST_PROTOCOL), 6)
+        data = {"tables": _tables(part_id, step), "stages": [{"no": s["no"], "title": s["title"]} for s in got[2]["stages"]]}
     else:
         data = {"tables": _tables(part_id, step)}
     if not still():
@@ -170,7 +188,7 @@ def keep(part_id: int, step: str, rev: int, still) -> bool:
     with db.engine().begin() as conn:
         if _get(conn, part_id, step, rev):
             return False
-        fid = file_store.put(blob, f"tool_design_{part_id}_{rev:02d}.dtcdesign", "tool design revision", conn)["id"] if blob else None
+        fid = file_store.put(blob, f"{step}_{part_id}_{rev:02d}.dtcdesign", f"{step.replace('_', ' ')} revision", conn)["id"] if blob else None
         conn.execute(db.step_snapshots.insert().values(part_id=part_id, step=step, rev=rev, data=data, file_id=fid))
     return True
 
@@ -263,6 +281,10 @@ def _fill(part_id: int, step: str, r: dict, out: dict) -> None:
         else:
             out["note"] = ("The 3D and drawings of this tool design were not kept: it was replaced before the software stored every "
                            "revision. Its result and numbers are below.")
+    elif step == "stage_drawings" and snap and snap["file_id"]:
+        u = f"{base}/steps/stage_drawings/{r['rev']}/file"
+        out["pictures"] += [{"title": s["title"], "url": f"{u}/{s['no']}.png"} for s in snap["data"]["stages"]]
+        out["downloads"] += [{"label": "All drawings (PDF)", "url": f"{u}/all.pdf"}, {"label": "All files: STEP, DXF, PDF (ZIP)", "url": f"{u}/all.zip"}]
     elif step == "fea":
         from . import fea_decisions
         rows, chosen = _runs(part_id, src.get("fea_runs")), fea_decisions.of(part_id)
@@ -305,7 +327,7 @@ def _fill(part_id: int, step: str, r: dict, out: dict) -> None:
         out["downloads"] += [{"label": f"Tool cost ({k})", "url": f"{base}/tool-cost/export.{x}?version={n['tool_version']}"} for k, x in (("PDF", "pdf"), ("Excel", "xlsx"))]
 
 
-NUMBERS = {"design_rev": "Drawing revision", "tools": "Tools", "parts": "Tool parts", "review_needed": "Points for review", "checked": "Parts checked",
+NUMBERS = {"stages": "Stages / stations", "in_g": "Goes in g", "out_g": "Part g", "scrap_g": "Scrap g", "design_rev": "Drawing revision", "tools": "Tools", "parts": "Tool parts", "review_needed": "Points for review", "checked": "Parts checked",
            "of": "Parts to check", "over": "Parts over the limit", "max_defl_mm": "Largest deflection mm", "cycle_s": "Cycle time s", "clamp_t": "Clamp force t",
            "injection_bar": "Injection pressure bar", "corrections": "Corrections", "machine": "Machine", "machine_t": "Machine t", "gross_g": "Gross weight g",
            "net_g": "Net weight g", "rm_inr": "RM cost INR", "piece_inr": "Part cost INR per piece", "rm_version": "RM cost version", "tool_version": "Tool cost version", "tool_inr": "Tool cost INR",
@@ -353,23 +375,56 @@ def _stamp_pdf(data: bytes, text: str) -> bytes:
     return out.getvalue()
 
 
-def file(part_id: int, rev: int, kind: str, die: str | None = None) -> tuple[bytes, str, str]:
-    """(content, media type, file name) of a kept tool design: png, html (3D viewer), step, stl or pdf (drawing set)."""
-    from . import file_store, outputs3d, render3d, tool_design, tool_drawings
-    if kind not in FILES and kind != "png":
-        raise ViewError(f"A tool design has no '{kind}' download.")
-    _, later = _find(part_id, "tool_design", rev)
+def _blob(part_id: int, step: str, rev: int) -> tuple:
+    """(what keep() stored as a file with this revision, the revision that replaced it or None)"""
+    from . import file_store
+    _, later = _find(part_id, step, rev)
     with db.engine().connect() as conn:
-        snap = _get(conn, part_id, "tool_design", rev)
+        snap = _get(conn, part_id, step, rev)
         row = conn.execute(select(db.files).where(db.files.c.id == snap["file_id"])).mappings().first() if snap and snap["file_id"] else None
     path = file_store.path_of(dict(row)) if row else None
     if path is None or not path.exists():
-        raise ViewError(f"The 3D of tool design {_name(rev)} was not kept.")
+        raise ViewError(f"The 3D of {_label(step).lower()} {_name(rev)} was not kept.")
     try:
-        d, prev, designs = pickle.loads(zlib.decompress(path.read_bytes()))        # our own file, written by keep()
+        return pickle.loads(zlib.decompress(path.read_bytes())), later             # our own file, written by keep()
     except Exception as exc:  # noqa: BLE001 - written by a much older version of the software
-        raise ViewError(f"Tool design {_name(rev)} cannot be opened by this software version ({exc.__class__.__name__}); its parts "
-                        "list is on the page.") from None
+        raise ViewError(f"{_label(step)} {_name(rev)} cannot be opened by this software version ({exc.__class__.__name__}); its tables "
+                        "are on the page.") from None
+
+
+def stage_file(part_id: int, rev: int, name: str) -> tuple[bytes, str, str]:
+    """(content, media type, file name) of kept stage drawings: all.pdf, all.zip or the picture of a stage (1.png)."""
+    import re
+    import zipfile
+
+    from . import stage_drawings, stage_parts
+    m = re.fullmatch(r"(\d{1,3})\.png", name)
+    if not m and name not in ("all.pdf", "all.zip"):
+        raise ViewError(f"Stage drawings have no '{name}' download.")
+    (d, prev, b), later = _blob(part_id, "stage_drawings", rev)
+    try:
+        data, fname = stage_drawings.make(d, prev, b, int(m[1]) if m else None, "png" if m else name)
+    except stage_parts.StageError as exc:
+        raise ViewError(str(exc)) from None
+    mark = f"{MARK} {_name(rev)}"
+    if later and name == "all.pdf":
+        data = _stamp_pdf(data, mark)
+    elif later and name == "all.zip":
+        buf = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as a, zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in a.namelist():
+                z.writestr(f"{mark}/{n}", _stamp_pdf(a.read(n), mark) if n.endswith(".pdf") else a.read(n))
+        data = buf.getvalue()
+    stem, ext = fname.rsplit(".", 1)
+    return data, {"pdf": "application/pdf", "zip": "application/zip", "png": "image/png"}[ext], f"{stem}_{_name(rev)}{'_' + MARK if later else ''}.{ext}"
+
+
+def file(part_id: int, rev: int, kind: str, die: str | None = None) -> tuple[bytes, str, str]:
+    """(content, media type, file name) of a kept tool design: png, html (3D viewer), step, stl or pdf (drawing set)."""
+    from . import outputs3d, render3d, tool_design, tool_drawings
+    if kind not in FILES and kind != "png":
+        raise ViewError(f"A tool design has no '{kind}' download.")
+    (d, prev, designs), later = _blob(part_id, "tool_design", rev)
     k, des = next(((k, x) for k, x in designs if die in (None, "", x["key"])), (None, None))
     if des is None:
         raise ViewError(f"There is no die '{die}' in this tool design.")

@@ -2272,10 +2272,10 @@ def parts_sheet_layout_file(part_id: int, kind: str):
 @app.get("/api/parts/{part_id}/stage-drawings")
 def parts_stage_drawings(part_id: int):
     """Every stage (stage dies) or station (progressive) of a press part: what goes in, what comes out, weights, scrap, sizes to check."""
-    from . import stage_parts
+    from . import apart, stage_parts
     try:
-        return stage_parts.public(stage_parts.for_part(part_id)[2])
-    except (stage_parts.StageError, register.RegisterError, register.ToolNotApplicable) as exc:
+        return stage_parts.kept(part_id) or apart.call("stage_parts", "made", part_id)
+    except (stage_parts.StageError, register.RegisterError) as exc:
         raise HTTPException(400, str(exc)) from None
 
 
@@ -3079,6 +3079,18 @@ def part_step_design_file(part_id: int, rev: int, kind: str, die: Optional[str] 
     return Response(data, media_type=media, headers={"Content-Disposition": f'{disp}; filename="{name}"'})
 
 
+@app.get("/api/parts/{part_id}/steps/stage_drawings/{rev}/file/{name}")
+def part_step_stage_file(part_id: int, rev: int, name: str):
+    """all.pdf, all.zip or the picture of a stage (1.png) of an earlier revision of the stage drawings; OBSOLETE in its name and pages."""
+    from . import step_view
+    register.part_detail(part_id, with_rm=False)
+    try:
+        data, media, fname = step_view.stage_file(part_id, rev, name)
+    except step_view.ViewError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return Response(data, media_type=media, headers={"Content-Disposition": f'{"inline" if media == "image/png" else "attachment"}; filename="{fname}"'})
+
+
 @app.get("/api/parts/{part_id}/revisions.pdf")
 def part_revisions_pdf(part_id: int):
     """The Revisions tab as a PDF: steps, revisions, risks (red), set revisions."""
@@ -3559,7 +3571,7 @@ def part_suppliers_remove(part_id: int, link_id: int):
     return suppliers.unlink(part_id, link_id)
 
 
-_STEP_PATH = re.compile(r"^/api/parts/(\d+)/(design-analysis|sheet-layout|crack-check|simulation|tool-design|rm-cost|tool-cost|"
+_STEP_PATH = re.compile(r"^/api/parts/(\d+)/(design-analysis|sheet-layout|stage-drawings|crack-check|simulation|tool-design|rm-cost|tool-cost|"
                         r"fea/fix|correction|forging/fill|cavities|machine|piece-cost)$")
 
 

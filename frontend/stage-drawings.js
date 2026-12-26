@@ -3,7 +3,7 @@
 window.StageDrawings = (function () {
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const n1 = (v, d = 1) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const block = () => '<div id="sgBox"><p class="note">Making the stages of this part…</p></div>';
+  const block = () => '<div id="sgBox" data-making><p class="note">Making the stages of this part. The first time can take a minute; after that they open at once.</p></div>';
 
   function view(p, file, type, name, text) {
     const src = encodeURIComponent(`/api/parts/${p.id}/stage-drawings/${file}`);
@@ -41,6 +41,7 @@ window.StageDrawings = (function () {
     try {
       const b = await window.DTC.api(`/api/parts/${p.id}/stage-drawings`);
       if (document.getElementById("sgBox") !== box) return;               // another part was opened meanwhile
+      delete box.dataset.making;
       const prog = b.mode === "progressive", t = b.total, st = b.strip;
       box.innerHTML = `<div class="card"><h3 class="block-title" style="margin-top:0">Stage drawings · ${prog ? "Progressive" : "Stage type"}</h3>
         <p>${b.stages.length} ${prog ? "stations" : "stages"} · in ${n1(t.in_g)} g = part ${n1(t.out_g)} g + scrap ${n1(t.scrap_g)} g · tolerance ${esc(b.tol_class)}, the same as the final part.</p>
@@ -52,6 +53,7 @@ window.StageDrawings = (function () {
           <p class="downloads">${get(p, "strip.pdf", "Strip by station (PDF)")} ${get(p, "strip.dxf", "Strip by station (DXF)")} ${view(p, "strip.dxf", "dxf", "strip by station", "View 2D")}</p></div>` : ""}
         ${b.stages.map((s) => stage(p, s)).join("")}`;
     } catch (err) {
+      delete box.dataset.making;
       box.innerHTML = `<div class="card"><p class="note"><b>${esc(err.message)}</b></p></div>`;
     }
   }
