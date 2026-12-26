@@ -252,3 +252,34 @@ def test_a_change_of_the_dies_is_a_strip_layout_revision(tray):
     assert "Blanking + Piercing" in str(one)
     assert client.put(f"/api/parts/{tray}", json={"sheet_inputs": {"club": "off"}}).status_code == 200
     assert str(num()) != str(one) and "Blanking + Piercing" not in str(num())
+
+
+def test_a_thicker_shoe_keeps_clean_slots_and_the_check_meshes_no_needles():
+    """26 Dec 2026, 45 slots: the steel added under the shoe was cut from points rounded to 0.001 mm (a hair-thin step round every slot),
+    and each round slot end had 16 flats of 0.7 mm over the whole height: flat and needle elements, no result in 5 minutes, false stress."""
+    import math
+
+    from shapely.geometry import LineString
+
+    from backend.app import die_support, fea, tool_design
+    p = tool_design.Plate(300.0, 200.0, 40.0)
+    for i in range(5):                                               # turned by odd angles: no point falls on a round 0.001 mm
+        a, x, y = 0.3 + 0.37 * i, 60.1234 + 45 * i, 100.0567
+        slot = LineString([(x - 25 * math.cos(a), y - 25 * math.sin(a)), (x + 25 * math.cos(a), y + 25 * math.sin(a))]).buffer(4.0, 16)
+        p.opening([list(q) for q in slot.exterior.coords][:-1], "Slug escape")
+    shoe = p.comp("Bottom shoe (die set)", [(0, 0, 0)], material="C45 / S50C")
+    v0, n0 = shoe.shape.Volume(), len(shoe.shape.Faces())
+    des = {"components": [shoe], "notes": [], "shut_height": 300.0}
+    out = die_support.apply_design(des, {"rev": 1, "bands": [[10, 40], [160, 190]], "axis": "x", "shoe_mm": 120.0, "parallel_h_mm": 80.0})
+    c = die_support.shoe_of(out)
+    assert c.size[2] == 120 and c.shape.isValid()
+    assert c.shape.Volume() == pytest.approx(3 * v0, rel=1e-5)       # the slots go right through the added steel
+    assert min(e.Length() for e in c.shape.Edges()) > 0.3 and len(c.shape.Faces()) == n0
+
+    shape, note = fea._fea_shape(c, 5.0)
+    assert "5 opening(s) were taken with fewer flats" in note
+    assert 0.98 * c.shape.Volume() < shape.Volume() < c.shape.Volume()                    # a little less steel: the safe side
+    assert shape.cut(c.shape).Volume() < 1 and len(shape.Faces()) < 0.5 * n0
+    assert min(e.Length() for e in shape.Edges()) > 1.0
+    plain = tool_design.Plate(300.0, 200.0, 40.0).comp("Bottom shoe (die set)", [(0, 0, 0)])
+    assert fea._fea_shape(plain, 5.0) == (plain.shape, "")

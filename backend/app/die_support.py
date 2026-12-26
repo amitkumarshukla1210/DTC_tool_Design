@@ -300,6 +300,25 @@ def shoe_of(des: dict):
     return next((c for c in des["components"] if c.name.lower().startswith(SHOE)), None)
 
 
+def _through(shape, pts: list, depth: float):
+    """The tool that carries an opening of the shoe on through the steel added under it, made from the opening's own edges on the
+    shoe's bottom face (None = no such edges there). The listed points are rounded to 0.001 mm for the drawing: cut from them (26 Dec
+    2026, 45 slots), the added steel met the shoe in a 0.001 mm step round every slot, with edges of no length; the strength check
+    then meshed flat elements along the slot walls, CalculiX did not settle and the coarser mesh showed false stress (174 MPa)."""
+    import cadquery as cq
+    want = (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))
+    z = shape.BoundingBox().zmin
+    for f in shape.Faces():
+        b = f.BoundingBox()
+        if f.geomType() != "PLANE" or b.zmax - z > 1e-4:
+            continue
+        for w in f.innerWires():
+            b = w.BoundingBox()
+            if max(abs(u - v) for u, v in zip(want, (b.xmin, b.xmax, b.ymin, b.ymax))) < 0.01:
+                return cq.Solid.extrudeLinear(w, [], cq.Vector(0, 0, depth + 0.01)).translate(cq.Vector(0, 0, -z))
+    return None
+
+
 def apply_design(des: dict, sup: dict | None, R: dict | None = None) -> dict:
     """The die design with its stored correction: the bottom shoe made thicker downwards (nothing above it moves) and the
     parallels under it; shut height and notes follow; item numbers made again (made parts first)."""
@@ -320,7 +339,7 @@ def apply_design(des: dict, sup: dict | None, R: dict | None = None) -> dict:
             if o.get("clamp"):
                 continue
             if "deep from the top" not in str(o.get("label", "")):
-                slab = slab.cut(_prism(o["pts"], -0.01, extra + 0.02).val())
+                slab = slab.cut(_through(c.shape, o["pts"], extra) or _prism(o["pts"], -0.01, extra + 0.02).val())
         for h in c.holes or []:
             if h.get("kind") == "thru" and h.get("depth") is None:
                 slab = slab.cut(cq.Workplane("XY").workplane(offset=-0.01).center(h["x"], h["y"]).circle(h["d"] / 2)
