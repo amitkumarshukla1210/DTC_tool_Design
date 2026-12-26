@@ -1692,6 +1692,10 @@ def _sheet_inputs(v, where):
         if v["mode"] not in ("progressive", "multi_stage"):
             raise RegisterError(f"{where}: die type must be progressive or multi_stage.")
         out["mode"] = v["mode"]
+    if v.get("club") not in (None, "", "auto"):                      # clubbing of stage dies: suggested, can be switched off
+        if v["club"] != "off":
+            raise RegisterError(f"{where}: clubbing must be auto or off.")
+        out["club"] = "off"
     if v.get("operations") is not None:
         codes = {r["code"] for r in mould_db.tables()["sheet_operations"]}
         bad = [c for c in v["operations"] if c not in codes]
@@ -2009,7 +2013,16 @@ def _strip_rows(part_id: int, d: dict, blank: dict, t: float, part_volume_mm3: f
 
 def sheet_tools_result(part_id: int) -> dict:
     """Sheet-metal tools I for the part's current revision (roadmap stage 9); kept per state of the part (stage 77o)."""
-    return _kept_live("sheet_tools", part_id, (), lambda: _sheet_context(part_id)[4])
+    return _kept_live("sheet_tools", part_id, (), lambda: _sheet_tools_live(part_id))
+
+
+def _sheet_tools_live(part_id: int) -> dict:
+    from . import die_club
+    try:
+        return _layout(part_id)[4]
+    except (ToolNotApplicable, ValueError):                         # no flat pattern: the dies without bend lines
+        res = _sheet_context(part_id)[4]
+        return res | die_club.annotate(res, None)
 
 
 def _layout(part_id: int):
@@ -2019,7 +2032,8 @@ def _layout(part_id: int):
     fp = sheet_layout.for_sequence(sheet_layout.flat_pattern(shape, rev["geometry"], blank, t), [o["code"] for o in res["operations"]])
     sl = sheet_layout.strip_layout(fp, t, len(res["operations"]), float(rev["geometry"].get("volume_mm3") or 0) / t or None,
                                    [o["code"] for o in res["operations"]], res["mode"])
-    return d, rev, fp, sl, res
+    from . import die_club
+    return d, rev, fp, sl, res | die_club.annotate(res, sl)         # which operations share a die, and why
 
 
 def sheet_layout_result(part_id: int) -> dict:
@@ -4333,7 +4347,7 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
         sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]),
                                        float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None,
                                        [o["code"] for o in res["operations"]], res["mode"])
-        plan = {p["key"]: p for p in die_cost.plan(res, {"strip": sl})}
+        plan = {p["key"]: p for p in die_cost.plan_of(tr["dies"], res, {"strip": sl})}
         fp_prog = sheet_layout.turned(fp) if sl["best"]["feed"] == "along the blank width" else fp   # progressive: as the strip feeds
         out = []
         press = tool_design.press_shape(shape) if fp.get("drawn") else shape      # long side of the part along the die
@@ -4401,6 +4415,9 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
                         des = tool_design.die_design(d, flat, res["features"]["t"], info, lines, sl["best"]["values"])
                         des["notes"] = [f"Piercing die after the draw: {exc} Designed on the flat pattern: the die designer adds the "
                                         "nest for the drawn shape."] + list(des.get("notes") or [])
+                elif set(die["ops"]) == {"blank", "pierce"} and not info.get("progressive") and fp.get("holes"):
+                    from . import die_compound                    # clubbing rule: blanking and piercing in one stroke
+                    des = die_compound.compound_die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
                 elif die["ops"] == ["cam_pierce"]:            # stage 78d: holes in the drawn wall, after the draw
                     des = tool_design.cam_pierce_die_design(d, press, res["features"]["t"], info, lines)
                 elif die["ops"] == ["bend"] and tool_design.u_shape(fp) and not fp.get("prior"):      # flanges bent before stand in a U die's way

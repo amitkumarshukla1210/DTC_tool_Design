@@ -1,7 +1,7 @@
 """Progressive die vs stage dies, and tool / mould life in the part cost (roadmap stage 41).
 
     comparison   for a sheet-metal part: the live tool cost of both die types (progressive: one die, all stations on one
-                 press; multi-stage: one die per operation, each on its own press), the same RM cost, and the Cost formulas
+                 press; multi-stage: the stage dies (clubbed, die_club), each on its own press), the same RM cost, and the Cost formulas
                  of scope "sheet_compare": hit time and operators per die type, process cost, rejection, overhead, profit,
                  packing, presses needed for the volume, tool life per die type, tools over the programme, tool CAPEX and
                  amortisation = die set cost ÷ parts per die set → part cost per piece of each die type.

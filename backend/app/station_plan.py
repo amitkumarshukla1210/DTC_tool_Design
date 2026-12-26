@@ -78,11 +78,8 @@ def web(fp: dict, fl: list[dict] | None = None) -> Polygon:
     return w
 
 
-def bend_groups(fp: dict, fl: list[dict] | None = None) -> list[list[int]]:
-    """Bends formed together, in forming order (outer flanges first)."""
-    fl = flanges(fp) if fl is None else fl
-    if not fl:
-        return []
+def bend_levels(fl: list[dict]) -> dict:
+    """{bend: level}: 1 = on the web, higher = its line lies on another bend's flange, so it is formed before that one."""
     # a bend whose line lies on another bend's flange is the outer one: formed before that one
     inner = {}
     for f in fl:
@@ -97,6 +94,15 @@ def bend_groups(fp: dict, fl: list[dict] | None = None) -> list[list[int]]:
         return level[i]
     for f in fl:
         depth(f["i"])
+    return level
+
+
+def bend_groups(fp: dict, fl: list[dict] | None = None) -> list[list[int]]:
+    """Bends formed together, in forming order (outer flanges first). Stage dies: die_club joins groups of one direction."""
+    fl = flanges(fp) if fl is None else fl
+    if not fl:
+        return []
+    level = bend_levels(fl)
     groups = []
     for lv in sorted(set(level.values()), reverse=True):        # the deepest (outer) first
         for orient in ("x", "y"):

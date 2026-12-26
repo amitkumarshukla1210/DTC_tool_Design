@@ -191,6 +191,8 @@ def strip_layout(fp: dict, t: float, ops: int, net_area: float | None = None, co
                 "bend_rows": [{"i": f["i"], "span_mm": round(f["span"][1] - f["span"][0], 2), "flange_mm": round(f["length_mm"], 2),
                                **({"tab": True} if fp["bends"][f["i"]].get("region") else {})}
                               for f in station_plan.flanges(fp)]}
+        from . import die_club
+        out["club_facts"] = die_club.facts(fp)                    # what the clubbing rule of the stage dies needs
     return out
 
 
@@ -335,6 +337,12 @@ def pack_pdf(fp: dict, sl: dict, res: dict, part: dict, rev: str) -> bytes:
         story.append(Table(rows))
     story += [Spacer(1, 3 * mm), _table([["#", "Operation", "Force (t)", "Stage weight (g)"]] +
               [[str(o["n"]), o["name"], f"{o['force_t']:.1f}", f"{o['stage_weight_g']:.1f}"] for o in res["operations"]], theme, [15 * mm, 80 * mm, 30 * mm, 40 * mm])]
+    if res.get("stage_dies") and res["mode"] != "progressive":
+        story += [Spacer(1, 3 * mm), Paragraph("4 · Dies: which operations are made together", h2),
+                  _table([["Die", "Force × safety (t)", "Press"]] + [[Paragraph(d["name"], note), f"{d['design_force_t']:.1f}", d["press"]["machine_id"] or "none large enough"]
+                                                                     for d in res["stage_dies"]], theme, [120 * mm, 40 * mm, 40 * mm]), Spacer(1, 2 * mm),
+                  _table([["Together?", "Result", "Why"]] + [[Paragraph(c["what"], note), c["result"], Paragraph(c["why"], note)] for c in res.get("clubbing") or []],
+                         theme, [60 * mm, 30 * mm, 140 * mm])]
     story.append(Paragraph("Bend and draw stages are shown as the flat blank: the sketches are not formed-shape drawings.", note))
     from . import drawing_data, drawing_style
     rel, hist = drawing_data.meta_of(part)          # stage 31: logo, release date, approved by, projection, revision history

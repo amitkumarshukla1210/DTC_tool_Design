@@ -201,7 +201,7 @@ def _env(part_id: int) -> tuple[str, dict, str, dict]:
         env |= {k: float(v) for k, v in (res.get("features") or {}).items() if isinstance(v, (int, float))}
         env |= {k: float(v) for k, v in (res.get("values") or {}).items() if isinstance(v, (int, float))}
         env |= {k: float(v) for k, v in (res.get("material_values") or {}).items() if isinstance(v, (int, float))}
-        env |= {"force_t": float(res.get("total_force_t") if prog else max((o["force_t"] for o in ops), default=0)),
+        env |= {"force_t": float(res.get("total_force_t") if prog else max((o["force_t"] for o in res.get("stage_dies") or ops), default=0)),
                 "total_force_t": float(res.get("total_force_t") or 0), "progressive": 1.0 if prog else 0.0}
         return pt, env | win, "stage forces, draw ratio and springback of the sheet-metal tools and the sheet material", d
     _, rev, res = register._simulate(part_id)

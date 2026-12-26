@@ -42,8 +42,9 @@ CUTS = {"blank": ("blank_perimeter", "1"), "pierce": ("hole_perimeter", "hole_co
         "cam_pierce": ("cam_hole_perimeter", "cam_hole_count")}
 
 
-def plan(sheet: dict, layout: dict | None) -> list[dict]:
-    """The dies of the part: one per operation (multi-stage) or one progressive die."""
+def plan(sheet: dict, layout: dict | None, clubbed: bool = True, told: list | None = None) -> list[dict]:
+    """The dies of the part: stage dies (operations that can be made together share one die, die_club) or one progressive die.
+    clubbed=False: one die per operation, as before the clubbing rule; told: gets what was clubbed and why."""
     ops = sheet["operations"]
     if not ops:
         raise ToolCostError("The part has no sheet operation: set the operations in order (Sheet-metal tools) first.")
@@ -91,17 +92,26 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
                           "force_t": o["force_t"] * len(g) / n_b, "bends": g} for g in groups]
         else:
             rows.append(o)
-    dies, seen = [], {}
-    for i, o in enumerate(rows, start=1):
+    seen: dict = {}
+    for k, o in enumerate(rows):
         seen[o["code"]] = seen.get(o["code"], 0) + 1
-        key = o["code"] + (str(seen[o["code"]]) if seen[o["code"]] > 1 else "")
+        rows[k] = o | {"key": o["code"] + (str(seen[o["code"]]) if seen[o["code"]] > 1 else "")}
+    if clubbed:                       # a clubbed die gets the joined keys: what was stored for a single die never applies to it
+        from . import die_club
+        rows, why = die_club.club(rows, sheet, strip)
+        if told is not None:
+            told += why
+    dies = []
+    for i, o in enumerate(rows, start=1):
+        key = o["key"]
         # blank and formed part compared long side with long side (they may lie either way round)
         bl, bw = sorted((feat["blank_l"], feat["blank_w"]), reverse=True)
         pl_, pw_ = sorted((feat.get("part_l") or 0, feat.get("part_w") or 0), reverse=True)
         work_l, work_w = max(bl, pl_), max(bw, pw_)
         if o["code"] == "pierce" and feat.get("pierce_drawn"):        # the trimmed part lies in this die, not the blank
             work_l, work_w = pl_, pw_
-        dies.append({"key": key, "name": f"Die {i}: {o['name']}", "ops": o.get("codes") or [o["code"]], "op_names": [o["name"]],
+        dies.append({"key": key, "name": f"Die {i}: {o['name']}", "ops": o.get("codes") or [o["code"]],
+                     "op_names": o.get("op_names") or [o["name"]], "clubbed": o.get("clubbed") or 1,
                      "force_t": o["force_t"], "work_l": work_l, "work_w": work_w, "stations": 1,
                      "pitch": feat["blank_l"], "strip_w": feat["blank_w"], "progressive": 0,
                      "bend_info": bends_of(o.get("codes") or [o["code"]], o.get("bends")),
@@ -109,6 +119,16 @@ def plan(sheet: dict, layout: dict | None) -> list[dict]:
                      "work_note": f"blank / part envelope {work_l:.1f} × {work_w:.1f} mm"}
                     | ({"bends": o["bends"]} if o.get("bends") is not None else {}))
     return dies
+
+
+def plan_of(stored: list[dict], sheet: dict, layout: dict | None) -> list[dict]:
+    """The plan a stored tool cost was made with: dies stored before the clubbing rule (one per operation) keep their own bends."""
+    now = plan(sheet, layout)
+    if [p["name"] for p in now] != [d["name"] for d in stored]:
+        old = plan(sheet, layout, clubbed=False)
+        if [p["name"] for p in old] == [d["name"] for d in stored]:
+            return old
+    return now
 
 
 class _DieRun(_Run):
@@ -280,8 +300,28 @@ def _sum(t: Trace, nid: str, label: str, nodes: list[str], unit: str, money: boo
 
 
 def run(inp: ToolInput, sheet: dict, layout: dict | None, sources: dict | None = None) -> dict:
-    """Every die of a sheet-metal part, each fully costed, and the die set total. `inp` holds the part values."""
-    dies = plan(sheet, layout)
+    """Every die of a sheet-metal part, each fully costed, and the die set total. `inp` holds the part values.
+    club = what the clubbing rule joined, and the die set cost without it (die_club)."""
+    told: list = []
+    dies = plan(sheet, layout, told=told)
+    out = _run_dies(inp, sheet, dies, sources)
+    if sheet["mode"] != "progressive":
+        out["club"] = {"rows": told, "dies": len(dies), "dies_before": len(dies), "value_inr": out["value_inr"]}
+        apart = plan(sheet, layout, clubbed=False)
+        if len(apart) > len(dies):
+            # like with like: an FEA correction of a single die that the clubbed set has not (yet) is left out
+            typed, now = sheet.get("typed") or {}, {d["key"] for d in dies}
+            ds = typed.get("die_support") or {}
+            same = ds | {k: {a: b for a, b in (ds.get(k) or {}).items() if a in now} for k in ("dies", "concepts") if ds.get(k)}
+            try:
+                before = _run_dies(inp, sheet | {"typed": typed | {"die_support": same}} if ds else sheet, apart, sources)["value_inr"]
+                out["club"] |= {"dies_before": len(apart), "before_inr": before, "saving_inr": before - out["value_inr"]}
+            except (ToolCostError, ValueError):                       # only the comparison is missing
+                out["club"] |= {"dies_before": len(apart)}
+    return out
+
+
+def _run_dies(inp: ToolInput, sheet: dict, dies: list[dict], sources: dict | None = None) -> dict:
     # stage 78a: the FEA correction stored on the part (parallels under the bottom shoe, a thicker shoe) of each die
     support = (((sheet.get("typed") or {}).get("die_support") or {}).get("dies") or {})
     concepts = (((sheet.get("typed") or {}).get("die_support") or {}).get("concepts") or {})
@@ -315,7 +355,7 @@ def run(inp: ToolInput, sheet: dict, layout: dict | None, sources: dict | None =
                          "value": r["value"], "value_inr": r["value_inr"], "capex": r["capex"], "capex_inr": r["capex_inr"],
                          "force_t": r["trial"]["force_t"], "press": r["trial"]["machine"], "force_node": p + r["trial"]["force_node"],
                          "machine_node": p + "trial:machine", "base": r["base"], "die_plate": r["die_plate"],
-                         "weight_node": p + "tool_weight", "work_note": die["work_note"], "support": die.get("support"),
+                         "weight_node": p + "tool_weight", "work_note": die["work_note"], "support": die.get("support"), "bends": die.get("bends"),
                          "groups": [g | {"node": p + g["node"]} for g in r["groups"]]})
     total = _sum(t, "calc:tool_cost", "Die set: tool cost of all dies", [d["node"] for d in out_dies], cur,
                  description="Σ tool cost of every die (each: steel + standard parts + processes + design + try-out, "

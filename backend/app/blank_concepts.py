@@ -242,10 +242,13 @@ def _shear_rate(part_id: int) -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
     res = register.sheet_tools_result(part_id)
-    n = len(res.get("operations") or [])
+    dies = res.get("stage_dies") or res.get("operations") or []
+    n = len(dies)
+    # a die that only blanks is gone with the shear line; a compound die keeps its piercing stroke
+    gone = 0 if any(len(x.get("ops") or []) > 1 and "blank" in x["ops"] for x in dies) else 1
     prog = res.get("mode") == "progressive"
     return {"rate": val, "currency": cur, "rate_item": row["rate_item"], "is_example": ex,
-            "strokes_before": 1 if prog else n, "strokes_after": 1 if prog else max(n - 1, 1)}
+            "strokes_before": 1 if prog else n, "strokes_after": 1 if prog else max(n - gone, 1)}
 
 
 def plan(part_id: int) -> dict:

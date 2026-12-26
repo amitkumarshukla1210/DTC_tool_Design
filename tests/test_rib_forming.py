@@ -91,13 +91,13 @@ def _add(tmp_path, shape, code, process):
 
 
 def test_ribbed_panel_dies(tmp_path):
-    """Stage dies: blank, pierce, rib forming, one bending die per flange direction - not one per rib wall."""
+    """Stage dies: blank + pierce, rib forming, one bending die for the four flanges - not one per rib wall."""
     pid = _add(tmp_path, ribbed_panel(), "RIB-M", "sheet_metal_multistage")
     st = client.get(f"/api/parts/{pid}/sheet-tools").json()
     assert st["features"]["ribs"] == 3 and st["features"]["bends"] == 4 and st["features"]["hole_count"] == 4
     assert [o["code"] for o in st["operations"]] == ["blank", "pierce", "form", "bend"]
     tr = client.get(f"/api/parts/{pid}/tool-cost/trace").json()
-    assert [d["ops"] for d in tr["dies"]] == [["blank"], ["pierce"], ["form"], ["bend"], ["bend"]]
+    assert [d["ops"] for d in tr["dies"]] == [["blank", "pierce"], ["form"], ["bend"]]           # clubbed (die_club)
     form = [ln for ln in tr["lines"] if ln.get("die_key") == "form"]
     assert {"Rib forming punch", "Rib forming die insert"} <= {ln["element"] for ln in form}
     assert next(ln for ln in form if ln["element"] == "Rib forming punch")["quantity"] == 3

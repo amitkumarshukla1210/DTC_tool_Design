@@ -88,29 +88,43 @@ def test_flat_shape_keeps_the_metal_and_unfolds(kind):
     assert a == pytest.approx(b, abs=0.1)
 
 
-_MADE: list = []
+_MADE: dict = {}
+
+
+def _stages(code, **inputs):
+    """The stages of the tray, worked out once for the tests that only look at them (every test has its own data folder)."""
+    if code not in _MADE:
+        pid = _part(tray(), STAGE, code)
+        if inputs:
+            assert client.put(f"/api/parts/{pid}", json={"sheet_inputs": inputs}).status_code == 200
+        t0 = time.time()
+        d, rev, b = stage_parts.for_part(pid)
+        _MADE[code] = (register.sheet_tools_result(pid)["features"], d, rev, b, time.time() - t0)
+    return _MADE[code]
 
 
 @pytest.fixture
 def made():
-    """The stages of the tray, worked out once for the tests that only look at them (every test has its own data folder)."""
-    if not _MADE:
-        pid = _part(tray(), STAGE, "LIPTRAY")
-        t0 = time.time()
-        d, rev, b = stage_parts.for_part(pid)
-        _MADE.append((register.sheet_tools_result(pid)["features"], d, rev, b, time.time() - t0))
-    return _MADE[0]
+    return _stages("LIPTRAY")
+
+
+@pytest.fixture
+def apart():
+    """One die for each operation and bend direction (clubbing switched off): every shape in between."""
+    return _stages("LIPAPART", club="off")
 
 
 def test_no_drawing_and_no_trimming_die(made):
     f, _d, _rev, b, _s = made
     codes = [s["codes"] for s in b["stages"]]
-    assert codes == [["blank"], ["pierce"], ["form", "bend"], ["bend"], ["bend"]]           # tabs with the lips, then the walls
+    assert codes == [["blank", "pierce"], ["form", "bend"], ["bend"]]       # clubbed (die_club): tabs with the lips, then all four walls
     assert not f["drawn"] and f["draw_depth"] == 0 and f["bends"] == 6
 
 
-def test_every_stage_shows_only_what_is_made_by_then(made):
+def test_every_stage_shows_only_what_is_made_by_then(apart):
+    made = apart
     _pid, _d, _rev, b, _s = made
+    assert [s["codes"] for s in b["stages"]] == [["blank"], ["pierce"], ["form", "bend"], ["bend"], ["bend"]]
     out = [o for _i, o in b["solids"]]
     rho = b["stages"][-1]["output"]["weight_g"] / out[-1].Volume()
     assert out[0].BoundingBox().zlen == pytest.approx(1, abs=0.01) and out[1].BoundingBox().zlen == pytest.approx(1, abs=0.01)
@@ -124,8 +138,8 @@ def test_every_stage_shows_only_what_is_made_by_then(made):
     assert made[4] < 60
 
 
-def test_sizes_are_measured_from_the_walls(made):
-    b = made[3]
+def test_sizes_are_measured_from_the_walls(apart):
+    b = apart[3]
     last = {z["label"]: z["nominal"] for z in b["stages"][-1]["sizes"]}
     inside = sorted(v for k, v in last.items() if "flange height inside" in k)
     assert 11 in [round(v, 1) for v in inside] and 19 in [round(v, 1) for v in inside]
@@ -138,8 +152,19 @@ def test_sizes_are_measured_from_the_walls(made):
     assert [p[0] for p in plain] == pytest.approx([17, 187], abs=0.05) and min(plain[0][1], 124 - plain[0][1]) == pytest.approx(17, abs=0.05)
 
 
-def test_strip_skeleton_in_3d_drawing_and_dxf(made, tmp_path):
-    _pid, d, rev, b, _s = made
+def test_clubbed_stages_make_the_same_part(made, apart):
+    """Blank with its holes in one stroke, and all walls in one stroke: same weights, same scrap, same finished part."""
+    b, a = made[3], apart[3]
+    out, one = [o for _i, o in b["solids"]], [o for _i, o in a["solids"]]
+    assert [round(out[k].Volume(), 1) for k in (0, 1, 2)] == [round(one[k].Volume(), 1) for k in (1, 2, 4)]
+    assert b["total"] == a["total"] and b["total"]["balanced"]
+    assert b["stages"][0]["scrap_g"] == pytest.approx(a["stages"][0]["scrap_g"] + a["stages"][1]["scrap_g"], abs=0.02)
+    assert "skeleton" in b["stages"][0]["scrap"] and "slugs" in b["stages"][0]["scrap"]
+    assert b["skeleton"]["solid"].Volume() == pytest.approx(a["skeleton"]["solid"].Volume(), rel=1e-6)       # the slugs are not skeleton
+
+
+def test_strip_skeleton_in_3d_drawing_and_dxf(apart, tmp_path):
+    _pid, d, rev, b, _s = apart
     s, k = b["stages"][0], b["skeleton"]
     blank = b["solids"][0][1]
     rho = s["output"]["weight_g"] / blank.Volume()
@@ -159,7 +184,7 @@ def test_strip_skeleton_in_3d_drawing_and_dxf(made, tmp_path):
 
 def test_the_dies_can_be_designed():
     designs = [des for _, des in register.tool_designs(_part(tray(), STAGE, "LIPDIES"))[2]]
-    assert len(designs) == 5
+    assert len(designs) == 3                                                       # 5 before the clubbing rule
     for des in designs:
         bad = [r for r in des.get("review") or [] if not r["ok"]]
         assert not bad, (des["name"], bad)

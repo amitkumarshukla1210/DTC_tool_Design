@@ -815,7 +815,8 @@ def build(shape, fp: dict, res: dict, dies: list[dict], sl: dict, cls: str | Non
             oname = "Part with formed edges" if sh.lips and sh.lips == sh.ribs else "Part with pressed ribs and formed edges" if sh.lips else NAMES["form"]
             oname += " and tabs" if r["bends"] else ""
         if "blank" in r["codes"] and not prog:
-            skeleton = {"no": n, "pitch_mm": pitch, "width_mm": width, "outline": fp["outline"]} | _skeleton(new, pitch, width, t, row or {})
+            whole = sh.at(dict(st, bends=set(), pierced=False)) if st["pierced"] else new        # compound die: the slugs are not skeleton
+            skeleton = {"no": n, "pitch_mm": pitch, "width_mm": width, "outline": fp["outline"]} | _skeleton(whole, pitch, width, t, row or {})
         cell = prog and (n == 1 or (flat_prog and n < len(rows)))
         z = _cell_sizes(sh, new, strip, st, cls) if cell else sizes(sh, new, st, cls)
         table = None
@@ -969,9 +970,10 @@ def for_part(part_id: int) -> tuple:
         except Exception as exc:                          # noqa: BLE001 - no operation yet: said in plain words
             raise StageError(str(exc)) from None
         got = (d, rev, build(shape, fp, res, dies, sl))
-        press = {o["code"]: (o.get("press") or {}).get("machine_id") or "" for o in res["operations"]} if res["mode"] != "progressive" else {}
-        for s in got[2]["stages"]:                             # by operation: one bending operation can be several dies
-            s["press"] = next((press[c] for c in s["codes"] if c in press), "")
+        press = {x["key"]: (x["press"] or {}).get("machine_id") or "" for x in res.get("stage_dies") or []} if res["mode"] != "progressive" else {}
+        for s in got[2]["stages"]:                             # by die: its whole force, not the force of one of its operations
+            s["press"] = press.get(s["key"], "")
+        got[2]["clubbing"] = res.get("clubbing") or []
         if register._live_key(part_id) == key:                # nothing changed while the stages were made
             _keep(key, got)
             saved_files.disk_put("stage_solids", key, got)

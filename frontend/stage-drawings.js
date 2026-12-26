@@ -37,6 +37,7 @@ window.StageDrawings = (function () {
       <div class="sg-flow"><div>
         <div class="table-wrap"><table class="cost-table" data-nofilter><tbody>${io("Goes in", s.input)}${io("Comes out", s.output)}
           <tr><td><b>Scrap</b></td><td>${esc(s.scrap)}</td><td></td><td class="num">${n1(s.scrap_g)} g</td></tr></tbody></table></div>
+        ${s.press ? `<p class="note">Press ${esc(s.press)}${s.force_t ? ` · force ${n1(s.force_t)} t` : ""}</p>` : ""}
         ${s.note ? `<p class="note">${esc(s.note)}</p>` : ""}
         <p class="downloads">${view(p, `${s.no}.pdf`, "pdf", s.title, "Drawing + inspection sheet (PDF)")} ${view(p, `${s.no}.dxf`, "dxf", s.title, "2D CAD (DXF)")}
           ${view(p, `${s.no}.step`, "step", s.title, "3D part of this stage (STEP)")} ${view(p, `${s.no}.input.step`, "step", `${s.title} goes in`, "3D of what goes in (STEP)")}</p>

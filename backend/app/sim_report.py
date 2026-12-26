@@ -135,8 +135,10 @@ def _risk(res: dict, fp: dict):
 
 
 def stages(res: dict) -> list[dict]:
-    return [{"code": o["code"], "name": o["name"], "force_t": o["force_t"],
-             "press": (o.get("press") or {}).get("machine_id") or ((res.get("press") or {}).get("all stations") or {}).get("machine_id") or "-"}
+    dies = res.get("stage_dies") or [] if res.get("mode") != "progressive" else []
+    of = lambda c: next((d for d in dies if c in d["ops"]), None)  # noqa: E731
+    return [{"code": o["code"], "name": o["name"], "force_t": o["force_t"], "die": f"Die {of(o['code'])['no']}" if of(o["code"]) else "",
+             "press": of(o["code"])["press"].get("machine_id") or "-" if of(o["code"]) else (o.get("press") or {}).get("machine_id") or ((res.get("press") or {}).get("all stations") or {}).get("machine_id") or "-"}
             for o in res["operations"]]
 
 
@@ -217,7 +219,7 @@ def video(res: dict, fp: dict, part: dict, fps: int = 15, size=(960, 540)) -> tu
     progress = 0.0
     for k, st in enumerate(stages(res), start=1):
         model = full if pierced or not fp["holes"] else blank
-        label = f"Stage {k}: {st['name']} · {st['force_t']:.1f} t · press {st['press']}"
+        label = f"{'Stage ' + str(k) if not st['die'] else st['die']}: {st['name']} · {st['force_t']:.1f} t · press {st['press']}"
         if st["code"] == "blank":
             add(_strip_items(fp, t) + blank.items(0.0), label, "Blank cut from the strip", n=fps // 2)
             add(blank.items(0.0), label, f"Blank {fp['length_mm']:.1f} × {fp['width_mm']:.1f} mm", n=fps // 2)
@@ -302,7 +304,7 @@ def pdf(res: dict, fp: dict, part: dict, rev: str) -> bytes:
     rows = [rows[0]] + [[Paragraph(a, st["s"]), Paragraph(b_, st["s"])] for a, b_ in rows[1:]]
     story += [Paragraph("Part and blank", st["h2"]), _left(_table(rows, theme, [70 * mm, 112 * mm]))]
     story += [Paragraph("Stages", st["h2"]),
-              _left(_table([["#", "Operation", "Force (t)", "Press"]] + [[str(i), s["name"], f"{s['force_t']:.1f}", s["press"]]
+              _left(_table([["#", "Operation", "Force (t)", "Die · press"]] + [[str(i), s["name"], f"{s['force_t']:.1f}", " · ".join(x for x in (s["die"], s["press"]) if x)]
                                                                      for i, s in enumerate(stages(res), start=1)],
                            theme, [10 * mm, 80 * mm, 30 * mm, 62 * mm]))]
     pics = stage_pictures(res, fp)

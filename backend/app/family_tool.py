@@ -305,11 +305,24 @@ def run(family: dict, country: str | None = None) -> dict:
     return _shares(out, family, members)
 
 
+def _same_club(plans: list[list[dict]], lead: dict, same_shot: bool) -> bool:
+    """True when the clubbed dies of the parts pair up: the same operations at every position and, for one stroke, a press for the sum."""
+    from .sheet_tools import press_for
+    if len({tuple(tuple(d["ops"]) for d in p) for p in plans}) > 1:
+        return False
+    sf = float(lead["cap"]["sheet"].get("safety_factor") or 1.0)
+    return not same_shot or all(press_for(sum(d["force_t"] for d in row) * sf)["machine_id"] for row in zip(*plans) if row[0]["clubbed"] > 1)
+
+
 def _run_sheet(family, members, lead, upd, sources, fam) -> dict:
-    plans = []
-    for m in members:
-        cap = m["cap"]
-        plans.append(die_cost.plan(cap["sheet"], cap["layout"]))
+    plans = [die_cost.plan(m["cap"]["sheet"], m["cap"]["layout"]) for m in members]
+    runs = {m["k"]: m["r"] for m in members}
+    if any(d["clubbed"] > 1 for p in plans for d in p) and not _same_club(plans, lead, family["mode"] == "same_shot"):
+        # dies are paired by position: a clubbed die of one part never meets a single-operation die of another part
+        plans = [die_cost.plan(m["cap"]["sheet"], m["cap"]["layout"], clubbed=False) for m in members]
+        for m in members:
+            sheet = m["cap"]["sheet"] | {"typed": (m["cap"]["sheet"].get("typed") or {}) | {"club": "off"}}
+            runs[m["k"]] = die_cost.run(m["inp"], sheet, m["cap"]["layout"], m["sources"])
     rules = mould_db.sizing_rules("sheet_metal")
     same = family["mode"] == "same_shot"
     if same and SHEET_GAP not in rules:
@@ -336,7 +349,7 @@ def _run_sheet(family, members, lead, upd, sources, fam) -> dict:
                 "ops": sorted({o for _, d in here for o in d["ops"]}), "op_names": ld["op_names"]}
         unit_members = []
         for m, d in here:
-            lines = [ln for ln in m["r"]["lines"] if ln.get("die_key") == d["key"]]
+            lines = [ln for ln in runs[m["k"]]["lines"] if ln.get("die_key") == d["key"]]
             pre = m["prefix"]
             unit_members.append({"label": m["label"], "part_id": m["part_id"], "prefix": pre, "k": m["k"],
                                  "lines": [ln | {"nodes": {a: (pre + b if b else b) for a, b in ln["nodes"].items()}} for ln in lines]})
@@ -345,8 +358,8 @@ def _run_sheet(family, members, lead, upd, sources, fam) -> dict:
         inp = lead["inp"].model_copy(update=upd)
         runner = _FamilyDie(inp, sources, die, lm["cap"]["sheet"], sub_fam)
         for m, d in here:   # the nodes of the part's own die at this position
-            sub = {"nodes": {nid: n for nid, n in m["r"]["nodes"].items() if nid.startswith(f"{d['key']}:")},
-                   "rates_used": m["r"]["rates_used"]}
+            sub = {"nodes": {nid: n for nid, n in runs[m["k"]]["nodes"].items() if nid.startswith(f"{d['key']}:")},
+                   "rates_used": runs[m["k"]]["rates_used"]}
             die_cost._embed(runner.trace, sub, m["prefix"])
         try:
             r = runner.run()

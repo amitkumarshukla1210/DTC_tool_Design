@@ -347,7 +347,7 @@ _BUILDS: dict = {}
 
 # Stage 77p: a kept analysis stays valid over a software update. Raise ANALYSIS_FORMAT only when an update changes
 # what the analysis works out or how it is kept, so every part is worked out again once after that update.
-ANALYSIS_FORMAT = 1
+ANALYSIS_FORMAT = 2
 
 # Tables of the master data database that no design rule reads: the rate library (money is the tool cost tab, not the
 # design; an update adds the new month's rates) and the app's own settings.
@@ -549,6 +549,7 @@ def _round_rows(rf) -> list:
 def _sheet(part_id, shape, out):
     from . import crack_check, sheet_layout, station_plan
     d, rev, _shape, blank, res = register._sheet_context(part_id)
+    res |= {k: v for k, v in register.sheet_tools_result(part_id).items() if k in ("stage_dies", "clubbing", "design_force_t")}     # die_club
     f = res["features"]
     t = f["t"]
     sf = sheet_shape_features(shape, t)
@@ -629,6 +630,19 @@ def _sheet(part_id, shape, out):
         _row(f"{o['n']}. {o['name']}", _r(o["force_t"], 2), "t", o.get("force_formula") or "") for o in res["operations"]] + [
         _row("Die type", res["mode"], "", f"recommended {res['recommended']} · {res['sequence_source']}"),
         _row("Design force", _r(res["design_force_t"], 2), "t", _design_force_calc(res))]})
+    if res["mode"] != "progressive" and res.get("stage_dies"):
+        out["sections"].append({"key": "clubbing", "title": "Dies: which operations are made together", "rows": [
+            _row(d["name"], _r(d["design_force_t"], 1), "t", f"{d['force_t']:.1f} t × {res['safety_factor']:g} on {d['press'].get('machine_id') or 'no press large enough'}",
+                 None if d["press"].get("machine_id") else "bad") for d in res["stage_dies"]] + [
+            _row(c["what"], c["result"], "", c["why"]) for c in res.get("clubbing") or []]})
+        from . import die_club
+        cp = master_data.parameters("sheet_metal")
+        out["logic"].append({"key": "clubbing", "title": "Clubbing rule: operations made together in one stage die",
+                             "note": "Blanking + piercing share one compound die when the walls round the holes are strong enough. Bends that go the same way share one die "
+                                     "when their flanges do not touch. Never together: opposite bends, a bend on another bend's flange, piercing after a draw, a draw with "
+                                     "anything else. The force of the club × safety must fit a press, and its hour rate must be below the presses of the separate dies.",
+                             "rows": [{"label": k, "formula": desc, "value": cp.get(k, v), "unit": u, "source": "Master data → Parameters (sheet_metal)",
+                                       "is_example": True, "node": None, "kind": "input"} for k, (v, u, desc) in die_club.PARAMETERS.items()]})
     out["logic"].append(_steps_group("sheet_rules", "Sheet rules (formability and die type)",
                                      "Worked out in order from the part's features and the material row.", res["steps"],
                                      "Mould & die database → Sheet rules"))
@@ -658,6 +672,10 @@ def _design_force_calc(res: dict) -> str:
     if res["mode"] == "progressive":
         return (f"all stations together: total {' + '.join(formula._num(round(o['force_t'], 2)) for o in ops)} = "
                 f"{formula._num(round(res['total_force_t'], 2))} t × safety factor {sf:g} = {_r(res['design_force_t'], 2)} t")
+    dies = res.get("stage_dies") or []
+    if dies:
+        d = max(dies, key=lambda x: x["force_t"])
+        return (f"one press per die: largest {d['name']} {formula._num(round(d['force_t'], 2))} t × safety factor {sf:g} = {_r(res['design_force_t'], 2)} t")
     big = max(ops, key=lambda o: o["force_t"], default=None)
     if not big:
         return f"no operation × safety factor {sf:g}"

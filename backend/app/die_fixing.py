@@ -23,8 +23,9 @@ from .tool_design import Comp, Rules, _outline_at
 
 ISO_10243 = (25, 32, 38, 44, 51, 64, 76, 89, 102, 115, 127, 139, 152, 178, 203, 254, 305)          # free lengths of die springs, mm
 SIZES = (3, 4, 5, 6, 8, 10, 12, 16, 20)
-LOWER = ("Draw punch", "Trim post", "Cutting die plate", "Nest (part locator)", "Cam base", "U-bending die", "Forming die steel", "Lower forming", "Die insert")
-UPPER = ("Draw die", "Trim steel", "Punch holder plate", "U-bending punch", "Cam driver", "Wiping punch", "Notching punch", "Cut-off punch",
+LOWER = ("Draw punch", "Trim post", "Cutting die plate", "Nest (part locator)", "Cam base", "U-bending die", "Forming die steel", "Lower forming", "Die insert",
+         "Die plate (cutting post")
+UPPER = ("Draw die", "Trim steel", "Cutting ring", "Punch holder plate", "U-bending punch", "Cam driver", "Wiping punch", "Notching punch", "Cut-off punch",
          "Blanking punch", "Forming punch", "Bending punch")
 SPRUNG_UP = ("Stripper plate (spring", "Pressure pad (station", "Pressure pad (upper", "Knock-out pad")         # hang from the upper half
 SPRUNG_LOW = ("Pressure pad (ejector", "Stripper ring", "Blank holder", "Lifter rail")                          # stand on the lower half
@@ -369,7 +370,7 @@ def _travel(des, p, comps) -> float:
         if die is not None:
             return max(_bb(die, die.locs[0])[5] - b[5], 0) + 1
     if p.name.startswith("Knock-out pad"):
-        dies = [_bb(c, c.locs[0]) for c in comps if c.name.startswith(("Draw die", "Trim steel"))]
+        dies = [_bb(c, c.locs[0]) for c in comps if c.name.startswith(("Draw die", "Trim steel", "Cutting ring"))]
         mouth = next((m[2] for m in dies if m[0] < (b[0] + b[3]) / 2 < m[3]), None)
         if mouth is not None:
             return b[2] - mouth + 1

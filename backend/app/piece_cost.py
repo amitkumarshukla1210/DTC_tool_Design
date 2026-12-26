@@ -29,7 +29,7 @@ PIECE_TYPED = {"cycle_s": "Cycle time (s)", "cavities": "Cavities per tool", "se
 # Press speed rules of sheet-metal parts (Design rules rows of part type sheet_metal, EXAMPLE until you replace them).
 CYCLE_RULES = {
     "press_spm": (40, "1/min", "Press strokes per minute of a progressive die with automatic feed (part-cost cycle time, stage 42)"),
-    "press_spm_manual": (20, "1/min", "Press strokes per minute of single-stage dies fed by hand or robot (multi-stage: one stroke per operation)"),
+    "press_spm_manual": (20, "1/min", "Press strokes per minute of single-stage dies fed by hand or robot (multi-stage: one stroke per die)"),
     "press_spm_draw_factor": (0.6, "-", "Press speed factor for a drawn part (deeper draws run slower)"),
 }
 
@@ -61,24 +61,25 @@ def _cycle_rule(key: str) -> tuple[float, bool]:
     return v, bool(r.get("is_example"))
 
 
-def calculated_cycle(part_id: int, part_type: str) -> tuple[float | None, str, bool]:
+def calculated_cycle(part_id: int, part_type: str, dies: list | None = None) -> tuple[float | None, str, bool]:
     """The cycle time worked out for this part (s), where it comes from and whether it rests on EXAMPLE rules;
     (None, reason, False) when it cannot be worked out.
 
     Moulds, dies, EPS and blow tools: the cycle of the simulation (fill + cooling + open / eject, insert loading).
-    Sheet metal: strokes per part ÷ press speed (Design rules press_spm*), slower for drawn parts."""
+    Sheet metal: strokes per part ÷ press speed (Design rules press_spm*), slower for drawn parts. Stage dies: one stroke per die
+    (dies = the dies of the tool cost in use, else the dies planned now)."""
     from . import register
     try:
         if part_type == "sheet_metal":
             res = register.sheet_tools_result(part_id)
-            ops = res.get("operations") or []
-            prog = res.get("mode") == "progressive"
+            n_dies = len(dies or res.get("stage_dies") or res.get("operations") or [])
+            prog = dies[0]["key"] == "progressive" if dies else res.get("mode") == "progressive"
             drawn = float((res.get("features") or {}).get("draw_depth") or 0) > 0
             spm, ex1 = _cycle_rule("press_spm" if prog else "press_spm_manual")
-            strokes = 1 if prog else max(len(ops), 1)
+            strokes = 1 if prog else max(n_dies, 1)
             factor, ex2 = _cycle_rule("press_spm_draw_factor") if drawn else (1.0, False)
             return strokes * 60 / (spm * factor), (
-                f"Press speed rule: {strokes} stroke(s) per part ({'progressive die' if prog else 'one stroke per operation'}) at "
+                f"Press speed rule: {strokes} stroke(s) per part ({'progressive die' if prog else 'one stroke per die'}) at "
                 f"{spm * factor:g} strokes/min{' (drawn part)' if drawn else ''}: Master data → Design rules press_spm*"), ex1 or ex2
         _, rev, res = register._simulate(part_id)
         from . import process_basis                    # stage 78b: Simulation 2 (mould design's gates) when it was run
@@ -246,8 +247,21 @@ def run(part_id: int, country: str | None = None) -> dict:
     grade = params.get("operator_grade")
     if not grade:
         raise PieceError(f"Master data → Parameters has no 'operator_grade' for {part_type}.")
+    # stage dies: every die makes its stroke on its own press, so the hour rate is the average of those presses (before, all strokes
+    # were charged at the press of the first die); a production machine chosen by the user keeps that one press
+    dies = ((fam["trace"] if fam and fam["same_shot"] else tool_tr).get("dies") or []) if part_type == "sheet_metal" else []
+    presses = [x["press"] for x in dies if (x.get("press") or {}).get("machine_id")]
+    if len(presses) != len(dies) or (basis and (basis["machine"] or {}).get("machine_id")):
+        presses = []
     try:
-        mhr = graft(t, rate_engine.mhr(machine["machine_id"], country, as_of), "mhr:")
+        if len({x["machine_id"] for x in presses}) > 1:
+            each = [graft(t, rate_engine.mhr(x["machine_id"], country, as_of), f"mhr{i}:") for i, x in enumerate(presses, start=1)]
+            mhr = t.compute("in:mhr_dies", "MHR: average of the presses of the stage dies",
+                            f"({' + '.join(f'm{i}' for i in range(1, len(each) + 1))}) / {len(each)}", t.nodes[each[0]]["unit"], money=True,
+                            description=", ".join(f"{x['name'].split(':')[0]} {x['press']['machine_id']}" for x in dies),
+                            names={f"m{i}": n for i, n in enumerate(each, start=1)}) and "in:mhr_dies"
+        else:
+            mhr = graft(t, rate_engine.mhr(machine["machine_id"], country, as_of), "mhr:")
         lab = graft(t, rate_engine.labour_rate(grade, country, as_of), "lab:")
     except (rate_engine.EngineError, rates.RateError) as exc:
         raise PieceError(str(exc)) from None
@@ -304,11 +318,11 @@ def run(part_id: int, country: str | None = None) -> dict:
     elif "cycle_s" in typed:
         cycle = (typed["cycle_s"], "s", you, False)
     else:
-        calc, why, cycle_example = calculated_cycle(part_id, part_type)
+        calc, why, cycle_example = calculated_cycle(part_id, part_type, dies or None)
         if calc and fam and fam["same_shot"]:      # one shot makes every part: the longest cycle of the family
             for s_ in fam["trace"]["shares"]:
                 if s_["part_id"] != part_id:
-                    c2, w2, e2 = calculated_cycle(s_["part_id"], part_type)
+                    c2, w2, e2 = calculated_cycle(s_["part_id"], part_type, dies or None)
                     if c2 and c2 > calc:
                         calc, why, cycle_example = c2, f"longest cycle of family tool {fam['code']}: {s_['part_code']} · {w2}", e2
         if not calc:   # always the calculated cycle: the target of Parameters is not used for the part cost
@@ -384,6 +398,7 @@ def run(part_id: int, country: str | None = None) -> dict:
     out = t.to_dict(result)
     out |= {"part_type": part_type, "country": country, "currency": cur, "as_of": as_of, "value": t.value(result),
             "value_inr": t.value("result:inr"), "missing": missing, "machine": machine["machine_id"], "grade": grade,
+            "presses": [x["machine_id"] for x in presses],
             "revision": {"id": rev_id, "rev": d["rev"]}, "rm_version": rm["version"], "tool_version": tool["version"],
             "steps": [{"name": r["name"], "node": f"calc:{r['name']}", "is_result": bool(r["is_result"])} for r in order],
             "inputs": [{"variable": k, "node": v} for k, v in names.items()]}

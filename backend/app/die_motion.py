@@ -17,10 +17,10 @@ import cadquery as cq
 
 from .mould_seats import box_of, moved
 
-UPPER = ("Top shoe", "Draw die", "Trim steel", "Knock-out pad", "Pressure pad (upper)", "Punch holder", "Backing plate (punch)", "Stripper plate (spring)",
+UPPER = ("Top shoe", "Draw die", "Trim steel", "Cutting ring", "Knock-out pad", "Pressure pad (upper)", "Punch holder", "Backing plate (punch)", "Stripper plate (spring)",
          "Piercing punch", "Cam driver", "U-bending punch", "Wiping punch", "Pressure pad (station", "Bending punch", "Forming punch", "Blanking punch",
          "Notching punch", "Cut-off punch", "Pilot")
-SKIP = ("Guide", "Cushion", "Rail spring", "Socket", "Dowel", "Die spring", "Parallel", "Cam stripper", "Screw", "Stop bolt", "Knock-out rod", "Countersunk")
+SKIP = ("Guide", "Strip guide", "Cushion", "Rail spring", "Socket", "Dowel", "Die spring", "Parallel", "Cam stripper", "Screw", "Stop bolt", "Knock-out rod", "Countersunk")
 TOUCH = 2.0                            # mm³ of overlap that is only rounding of the solids
 
 
@@ -56,7 +56,7 @@ def rows(des: dict) -> list[dict]:
         return [r | {"check": f"Station {no}: {r['check']}"} for no, _name, sub in des["stations"] for r in rows(sub)
                 if not r["check"].startswith("Cams stand")]              # checked on the common die set
     comps = des.get("components") or []
-    ref = next((c for c in comps if c.kind == "ref" and c.name.startswith(("Drawn part", "Bent part", "Bent channel"))), None)
+    ref = next((c for c in comps if c.kind == "ref" and c.name.startswith(("Drawn part", "Bent part", "Bent channel", "Cut blank"))), None)
     if ref is None:
         return []
     part = _solids(ref)[0]
@@ -68,7 +68,8 @@ def rows(des: dict) -> list[dict]:
             continue
         (up if c.name.startswith(UPPER) else low).extend((c.name, s) for s in _solids(c))
     H = part.BoundingBox().zlen
-    steps = sorted({0.5, 0.25 * H, 0.5 * H, H, H + 10})
+    # a flat blank between straight cutting edges: the first step says it all (45 slots x 4 steps took more than a minute)
+    steps = [0.5] if ref.name.startswith("Cut blank") else sorted({0.5, 0.25 * H, 0.5 * H, H, H + 10})
     out = []
 
     def add(check, ok, detail):
@@ -78,12 +79,12 @@ def rows(des: dict) -> list[dict]:
     add("Closed: no steel in the metal", not hit, _say(hit) or "the part fits between the steels")
     lift = lambda s, h: moved(s, 0, 0, h)
     hit = _hits(up, part, lift, steps)
-    add("Upper half opens free of the part", not hit, _say(hit) or f"checked at {len(steps)} heights up to {H + 10:.0f} mm")
+    add("Upper half opens free of the part", not hit, _say(hit) or f"checked at {len(steps)} height(s) up to {steps[-1]:.0f} mm")
     drop = lambda s, h: moved(s, 0, 0, -h)
     hit = _hits(low, part, drop, steps)
     add("Part lifts off the lower half", not hit, _say(hit) or f"no undercut: checked at {len(steps)} heights up to {H + 10:.0f} mm")
     names = " | ".join(c.name for c in comps)
-    closes_over = any(c.name.startswith(("Draw die", "Trim steel")) for c in work)
+    closes_over = any(c.name.startswith(("Draw die", "Trim steel", "Cutting ring")) for c in work)
     if closes_over:
         ok = "Knock-out pad" in names
         add("Part pushed out of the upper die", ok, "spring knock-out pad" if ok else "nothing pushes the part out of the upper die: it goes up with it")
