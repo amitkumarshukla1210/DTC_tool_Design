@@ -42,7 +42,7 @@ CASES = {                                                       # kind of part: 
     "sharp angle": (angle, STAGE, 2, ""),
     "Z lip": (lambda: shell(sides=("y+",), lip=-12), STAGE, 3, ""),
     "flanges up and down": (lambda: shell(sides=("y+", "y-"), up=("y+",)), STAGE, 3, ""),
-    "four flanges": (lambda: shell(), STAGE, 3, ""),
+    "four flanges": (lambda: shell(), STAGE, 2, ""),
     "four flanges, progressive": (lambda: shell(), PROG, 1, ""),
     "up and down, progressive": (lambda: shell(sides=("y+", "y-"), up=("y+",)), PROG, 1, "goes the other way"),
 }

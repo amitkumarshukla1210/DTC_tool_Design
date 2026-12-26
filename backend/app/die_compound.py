@@ -91,7 +91,10 @@ def compound_die_design(part: dict, fp: dict, t: float, die: dict, lines: list, 
         notes.append("Designer review needed: no room for two dowels in the cutting post: set it in a pocket of the backing plate.")
     post = _prism(post_pts, z_post, top - z_post).val().cut(*cuts) if cuts else _prism(post_pts, z_post, top - z_post).val()
     comps.append(Comp("Die plate (cutting post, lower)", post.translate(cq.Vector(-b[0], -b[1], -z_post)), [(b[0], b[1], z_post)], material=die_mat, hardness=die_hard,
-                      color="hard", size=(b[2] - b[0], b[3] - b[1], top - z_post), drawing="solid",
+                      color="hard", size=(b[2] - b[0], b[3] - b[1], top - z_post),
+                      # drawn as a plate: its dowel holes here and the threads of its screws (die_fixing) stand in the hole table
+                      holes=[{"x": round(x - b[0], 3), "y": round(y - b[1], 3), "d": dd, "kind": "fit", "label": f"Ø{dd:g} {tol['fit_dowel']} dowel",
+                              "depth": 1.5 * dd, "top": False, "cb_d": None, "cb_h": None} for x, y in dowels],
                       openings=[{"pts": _move(post_pts, -b[0], -b[1]), "label": "Post profile = blank − clearance", "tol": tol["punch_tol"]}]
                       + [{"pts": _move(o, -b[0], -b[1]), "label": "Piercing die opening = hole + clearance", "tol": tol["die_opening_tol"]} for o in openings],
                       notes=[f"Blanking punch and piercing die in one block: outline = blank − {c:.3f} mm per side; openings = hole + {c:.3f} mm per side",

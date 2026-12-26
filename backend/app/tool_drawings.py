@@ -98,6 +98,11 @@ def _dt_size(c, value: float) -> str:
     return dims["overall"][key]["text"]
 
 
+def _shaped(c) -> bool:
+    """A plate cut to a profile (cutting post of a compound die): that profile is its edge, not the rectangle of its size."""
+    return any("profile =" in str(o.get("label", "")) for o in c.openings or [])
+
+
 def _plate_views(c, theme, W, H):
     """Vector views of a plate: top view with holes and openings, front view below, side view at the right."""
     from reportlab.graphics.shapes import Circle, Drawing, Line, PolyLine, Rect, String
@@ -108,7 +113,8 @@ def _plate_views(c, theme, W, H):
     d = Drawing(W, H)
     ox, oy = gap + 10, gap + T * sc + gap
     ink = theme["ink"]
-    d.add(Rect(ox, oy, L * sc, Wd * sc, fillColor=None, strokeColor=ink, strokeWidth=0.8))
+    if not _shaped(c):
+        d.add(Rect(ox, oy, L * sc, Wd * sc, fillColor=None, strokeColor=ink, strokeWidth=0.8))
     for o in c.openings:
         d.add(PolyLine([v for x, y in o["pts"] for v in (ox + x * sc, oy + y * sc)], strokeColor=ink, strokeWidth=0.6))
     for i, h in enumerate(c.holes, start=1):
@@ -471,7 +477,8 @@ def detail_dxf(part: dict, design: dict, stage: int, c, rev: str = "") -> bytes:
     L, W, H = c.size
     tol = drawing_style.tolerances(design.get("part_type", "sheet_metal"))
     if c.drawing == "plate":
-        msp.add_lwpolyline([(0, 0), (L, 0), (L, W), (0, W)], close=True, dxfattribs={"layer": "PART"})
+        if not _shaped(c):
+            msp.add_lwpolyline([(0, 0), (L, 0), (L, W), (0, W)], close=True, dxfattribs={"layer": "PART"})
         for o in c.openings:
             msp.add_lwpolyline([tuple(p) for p in o["pts"]], close=True, dxfattribs={"layer": "PART"})
         for i, h in enumerate(c.holes, start=1):
