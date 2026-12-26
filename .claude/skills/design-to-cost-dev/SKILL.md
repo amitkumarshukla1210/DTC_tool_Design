@@ -291,5 +291,7 @@ When a stage is merged, update this memory (stage list, State line) in `.claude/
    26 Dec 2026: turned-up slot edges are flattened by the same function (`_lipped`): such a tray is folded, not drawn. Never
    call `drawn_share` / `developed_blank` / `unfold` on the raw 3D: always on `flatten_ribs(shape, t)[0]`. Check with
    `tray(...)` in `tests/test_lipped_tray.py` (blank / pierce / form + tabs / bend / bend; one test runs every section).
+   Sizes: `geometry.box(shape)`; never `BoundBox._fromTopoDS(..., optimal=False)` and never `tessellate` the shape itself (use
+   `shape.copy()`): a mesh left on it makes `BoundingBox()` 0.1 mm off and the draw punch is no longer found.
 9. Latest full suite: 684 passed, 1 skipped (~50 min, with Gmsh + CalculiX). projects_db.engine() sets a new database up under a lock (a request + the output-pack watcher thread raced). Run a scratch server only on COPIES of
    master data (COSTING_DB_PATH / MASTER_DATA_PATH), never on `master_data/` itself.

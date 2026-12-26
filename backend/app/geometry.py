@@ -142,8 +142,8 @@ def _read_step(path: str) -> cq.Shape:
 
 
 def tessellate(shape: cq.Shape):
-    """Return (vertices, triangles) as plain Python lists."""
-    verts, tris = shape.tessellate(MESH_TOLERANCE, MESH_ANGULAR_TOLERANCE)
+    """Return (vertices, triangles) as plain Python lists. Always from a copy: a mesh left on the shape makes later sizes 0.1 mm off."""
+    verts, tris = shape.copy().tessellate(MESH_TOLERANCE, MESH_ANGULAR_TOLERANCE)
     return [v.toTuple() for v in verts], [tuple(t) for t in tris]
 
 
@@ -338,8 +338,22 @@ def box(shape):
     takes 3 - 4 s and a page asks for it many times."""
     b = shape.__dict__.get("_dtc_bounds")
     if b is None:
-        b = shape.__dict__["_dtc_bounds"] = shape.BoundingBox()
+        b = shape.__dict__["_dtc_bounds"] = _bounds(shape, exact=True)
     return b
+
+
+def _bounds(shape, exact: bool):
+    """Bounding box from the true faces, never from a mesh. CadQuery's own box reads the triangles once a picture was made of the
+    shape (some 0.1 mm off), and its quick box (optimal=False) puts such a mesh on the shape itself: the punch of a drawn part was
+    no longer found after that (26 Dec 2026)."""
+    from OCP.Bnd import Bnd_Box
+    from OCP.BRepBndLib import BRepBndLib
+    b = Bnd_Box()
+    if exact:
+        BRepBndLib.AddOptimal_s(shape.wrapped, b, False, True)
+    else:
+        BRepBndLib.Add_s(shape.wrapped, b, False)              # surely enough, not exact
+    return cq.BoundBox(b)
 
 
 def _sheet_faces(shape: cq.Shape, thickness: float) -> list:
@@ -464,7 +478,7 @@ def _see_through(shape, wire, n, keep: list, own) -> bool:
     # only the faces over, under and round this opening: looking at the whole part for every opening took 4 s with 45 slots
     if not keep:
         for f in shape.Faces():
-            b = cq.BoundBox._fromTopoDS(f.wrapped, optimal=False)
+            b = _bounds(f, exact=False)
             keep.append((f, [cq.Vector(x, y, z) for x in (b.xmin, b.xmax) for y in (b.ymin, b.ymax) for z in (b.zmin, b.zmax)]))
     u = n.cross(cq.Vector(1, 0, 0) if abs(n.x) < 0.7 else cq.Vector(0, 1, 0)).normalized()
     v, rim = n.cross(u), [wire.positionAt(i / 12) for i in range(12)]
@@ -760,7 +774,7 @@ def machining_features(shape: cq.Shape, hole_max_dia_mm: float = 20.0) -> dict:
             best, score = cand, sc
     out = {"round_share": round(score / total, 4), "sizes_mm": sorted(exact_bbox(shape).values(), reverse=True)}
     if best:
-        verts, _ = shape.tessellate(MESH_TOLERANCE, MESH_ANGULAR_TOLERANCE)
+        verts, _ = shape.copy().tessellate(MESH_TOLERANCE, MESH_ANGULAR_TOLERANCE)
         pts = [v.toTuple() for v in verts]
         along = [dot(sub(p, best["loc"]), best["d"]) for p in pts]
         radius = max(math.dist(off_axis(p, best["loc"], best["d"]), (0, 0, 0)) for p in pts)

@@ -240,7 +240,7 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
     The part (× 1 + shrink) is turned so its opening direction is +Z and its open side is down; the parting plane is the
     bottom of the part (middle = through the middle, blow moulds). cavity = upper block − part; core = lower block − part
     + whatever the part encloses above the parting plane."""
-    s = _orient(shape, axis)
+    s = _orient(shape.copy(), axis)             # the copy has no picture mesh: with one the part is measured 0.1 mm off and floats over the parting plane
     ops = [("orient", axis)]                    # stage 46: how the model was moved, to map design points back (to_model)
     if shrink:
         s = s.scale(1 + shrink)

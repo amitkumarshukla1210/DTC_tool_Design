@@ -114,3 +114,20 @@ def test_sprung_parts_travel_far_enough():
     t = _travel({}, pad, bend)
     assert t > _bb(pad, pad.locs[0])[2] - _bb(wipe, wipe.locs[0])[2]
     assert all(_gives(k) >= t - 0.5 for k in _springs(bend, pad))
+
+
+def test_a_picture_or_a_check_of_the_part_does_not_change_its_draw_die():
+    """A mesh on the shape (picture, STL, quick box) made it measure 0.1 mm off: no draw punch was found, the pad stood in the part."""
+    from backend.app.geometry import box, sheet_features
+    from backend.app.mould_design import split_core_cavity
+    solid = cup(60, 90, 1.0, 6, 8)
+    sheet_features(solid, 1.0), tool_design.flatten_ribs(solid, 1.0)
+    clean = solid.BoundingBox()
+    assert (clean.xlen, clean.zlen) == (pytest.approx(76, abs=1e-3), pytest.approx(90, abs=1e-3))           # the checks leave no mesh behind
+    before = split_core_cavity(solid, "z", 0.0, 200, 200, 30)["enclosed"].Volume()
+    from backend.app import geometry, render3d
+    render3d.mesh(solid, tol=0.5), geometry.tessellate(solid)
+    assert solid.BoundingBox().xlen == pytest.approx(76, abs=1e-3)                                          # nor does a picture
+    solid.tessellate(0.5)
+    assert box(solid).xlen == pytest.approx(76, abs=1e-3)
+    assert split_core_cavity(solid, "z", 0.0, 200, 200, 30)["enclosed"].Volume() == pytest.approx(before, rel=1e-6)

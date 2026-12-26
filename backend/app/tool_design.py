@@ -1886,7 +1886,8 @@ def _fill(shape, t, main, ribs, formed, lips, collars, none):
         # all openings in ONE cut / fuse / cut (stage 77g): one boolean per opening on the whole part took minutes on
         # a perforated panel (hundreds of formed holes) and the part page hung on "Loading the part..."
         n = main.normalAt()
-        bb = cq.BoundBox._fromTopoDS(shape.wrapped, optimal=False)      # only a length that is surely enough: the exact box takes 3 s here
+        from .geometry import _bounds
+        bb = _bounds(shape, exact=False)      # only a length that is surely enough: the exact box takes 3 s here
         through = lambda f, m, up, down: cq.Solid.extrudeLinear(f.translate(m * -down), m * (up + down))      # one prism, both ways
         big = 2 * max(bb.xlen, bb.ylen, bb.zlen) + 10
         info = dict(none)

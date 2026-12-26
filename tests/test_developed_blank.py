@@ -1,3 +1,5 @@
+import math
+
 import cadquery as cq
 import pytest
 from fastapi.testclient import TestClient
@@ -37,7 +39,10 @@ def test_u_channel_tray_and_flat_part():
     r = blank_of(u)
     assert (r["length"], r["width"]) == (pytest.approx(176, abs=1), pytest.approx(200, abs=0.1))
     tray = blank_of(cq.Workplane("XY").box(100, 80, 30).faces(">Z").shell(-2).val())
-    assert tray["chosen"].startswith("Tray") and (tray["length"], tray["width"]) == (156, 136)
+    # 26 Dec 2026: folded two ways = its unfolded outline, the one the strip and the dies use (before: mid-line L + 2·H = 156 × 136).
+    # Sharp inside corner, k-factor 0.33: flat floor 96 + 2 walls of 28 + 2 bends of 90° at 0.66 mm from the inside = 154.07
+    want = lambda a: a - 4 + 2 * 28 + 2 * math.pi / 2 * 0.33 * 2
+    assert tray["chosen"].startswith("Unfolded outline") and (tray["length"], tray["width"]) == (pytest.approx(want(100), abs=0.06), pytest.approx(want(80), abs=0.06))
     flat = blank_of(cq.Workplane("XY").box(100, 50, 2).val())
     assert flat["chosen"] == "Flat part" and (flat["length"], flat["width"]) == (100, 50)
 
