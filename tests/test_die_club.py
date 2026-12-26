@@ -212,7 +212,11 @@ def test_the_clubbed_dies_in_3d(tray):
     assert any("utting ring" in n for n in names) and sum(c.qty for c in designs[0]["components"] if "iercing punch" in c.name) == 3
     assert sum(c.qty for c in designs[1]["components"] if "iping punch" in c.name and c.kind == "made") == 4, [(c.name, c.qty, c.kind) for c in designs[1]["components"]]
     from backend.app import fea
-    assert [c.name for c in fea.targets(designs[0], "sheet_metal")][1].startswith("Die plate (cutting post")
+    post = fea.targets(designs[0], "sheet_metal")[1]
+    assert post.name.startswith("Die plate (cutting post")
+    # its outside profile is no opening: joined with the holes it had cut the whole post away and Gmsh found nothing to mesh
+    shape, _note = fea._fea_shape(post, 5.0)
+    assert shape.Volume() == pytest.approx(post.shape.Volume(), rel=0.02)
 
 
 def test_family_dies_pair_only_the_same_operations():

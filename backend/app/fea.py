@@ -987,7 +987,10 @@ def _fea_shape(c, min_web: float, nets: list | None = None, join_nets: bool = Fa
     taken out the shoe bent 1.92 mm instead of 2.22 mm, because the net carries load that then sat at the edge of the opening - not
     on the safe side. nets (a list) gets the number of openings of each net; join_nets: joined all the same, loose pieces taken
     out (_solve_one's last way, used only to show that a part is over a limit)."""
-    ops = [o for o in (getattr(c, "openings", None) or []) if "deep from the top" not in str(o.get("label", "")) and not o.get("clamp")]
+    # the outside profile of a punch or a cutting post is listed for its drawing: it is no opening (26 Dec 2026: joined with the slots of
+    # a compound die's post it cut the whole post away, and there was nothing left to mesh)
+    ops = [o for o in (getattr(c, "openings", None) or []) if not any(w in str(o.get("label", "")) for w in ("deep from the top", "profile"))
+           and not o.get("clamp")]
     if len(ops) < 2 or min_web <= 0:
         return c.shape, ""
     import cadquery as cq
