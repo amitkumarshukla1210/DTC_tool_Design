@@ -2045,7 +2045,8 @@ def _sheet_layout_live(part_id: int) -> dict:
     d, rev, fp, sl, res = _layout(part_id)
     return {"part_id": part_id, "rev": rev["rev"], "flat_pattern": fp, "strip": sl, "mode": res["mode"],
             "strip_rows": res.get("strip_rows") or [],
-            "operations": [o["code"] for o in res["operations"]], "recommended": res["recommended"]}
+            "operations": [o["code"] for o in res["operations"]], "recommended": res["recommended"],
+            "clubbed": [x["name"] for x in res.get("stage_dies") or []] if any(x["clubbed"] > 1 for x in res.get("stage_dies") or []) else []}
 
 
 def sheet_layout_file(part_id: int, kind: str) -> tuple[bytes, str]:

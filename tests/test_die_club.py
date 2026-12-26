@@ -239,3 +239,12 @@ def test_a_correction_of_a_single_die_never_reaches_the_clubbed_die(tray):
     one = run["dies"]
     assert run["club"]["before_inr"] < sum(d["value_inr"] for d in apart)                 # compared like with like: without that correction
     assert [d["key"] for d in one] == ["blank_pierce", "bend_bend2"] and not any(d["support"] for d in one)
+
+
+def test_a_change_of_the_dies_is_a_strip_layout_revision(tray):
+    from backend.app import step_revs
+    num = lambda: (register.sheet_layout_result(tray), step_revs._strip_layout(tray, "sheet_metal", {"rev_id": 1}))[1]  # noqa: E731
+    one = num()
+    assert "Blanking + Piercing" in str(one)
+    assert client.put(f"/api/parts/{tray}", json={"sheet_inputs": {"club": "off"}}).status_code == 200
+    assert str(num()) != str(one) and "Blanking + Piercing" not in str(num())
