@@ -2800,9 +2800,9 @@ Before, every operation and every bend direction had its own stage die: a folded
 ## Delete parts from the Parts list (27 Dec 2026)
 
 - **One part:** *Delete* in the Action column, type the part code.
-- **Several parts (admin only):** tick them (the box in the heading takes the whole page), *Delete selected*, type your own admin password once. One backup is made
-  before the first part. A part that is moulded into a part that stays is not deleted; it is listed with the reason. `POST /api/parts/delete-many`; the password is only
+- **Several parts (admin only):** tick them (the box in the heading takes the whole page), *Delete selected*, type your own admin password once. A part that is moulded into a part that stays is not deleted; it is listed with the reason. `POST /api/parts/delete-many`; the password is only
   compared, never stored or logged.
+- **Backup:** none when an admin deletes a part (owner's rule); any other user with *Delete parts* still gets a backup ZIP first. Deleting a project always makes one.
 - **You see what happens:** the message is always on the screen. While the backup runs the part shows *Deleting…*, also after the page was opened again.
 - **New pages after an update:** the browser asks for every page and script again (`Cache-Control: no-cache`), so an update no longer leaves old buttons.
 

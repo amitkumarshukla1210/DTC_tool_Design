@@ -1280,15 +1280,16 @@ def parts_get(part_id: int):
 
 @app.post("/api/parts/delete-many")
 def parts_delete_many(data: dict):
-    """Several parts at once: only an admin, who types their own password instead of each part code. One backup is made first."""
+    """Several parts at once: only an admin, who types their own password instead of each part code. No backup is made (owner's rule)."""
     auth.confirm_admin(str(data.get("password") or ""))
     return register.delete_parts(data.get("part_ids") or [])
 
 
 @app.delete("/api/parts/{part_id}")
 def parts_delete(part_id: int, confirm: str = ""):
-    """Delete a part from the register; `confirm` must be the part code. A backup ZIP is made first."""
-    return register.delete_part(part_id, confirm)
+    """Delete a part from the register; `confirm` must be the part code. A backup ZIP is made first, but not when an
+    admin deletes (owner's rule, 27 Dec 2026)."""
+    return register.delete_part(part_id, confirm, backup=not (auth.server_mode() and auth.has_role("admin")))
 
 
 @app.post("/api/parts/{part_id}/remove-from-bom")

@@ -277,7 +277,7 @@ def delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> di
     """Delete a part and its whole history (_delete_part). While it runs the parts list says "Deleting"."""
     with _DELETING_LOCK:
         if part_id in _DELETING:
-            raise RegisterError("This part is being deleted already: the backup is made first. Please wait.")
+            raise RegisterError("This part is being deleted already. Please wait.")
         _DELETING.add(part_id)
     try:
         return _delete_part(part_id, confirm_code, backup)
@@ -287,7 +287,7 @@ def delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> di
 
 
 def delete_parts(part_ids: list[int]) -> dict:
-    """Delete several parts with ONE backup before the first (the caller has checked the admin and the password). A part moulded
+    """Delete several parts (the caller has checked the admin and the password; owner's rule: no backup when an admin deletes). A part moulded
     into another selected part goes after it; a part that cannot be deleted stays and is listed with the reason."""
     try:
         ids = list(dict.fromkeys(int(i) for i in part_ids or []))
@@ -300,17 +300,15 @@ def delete_parts(part_ids: list[int]) -> dict:
         raise RegisterError("Select the parts to delete.")
     with _DELETING_LOCK:
         if _DELETING & set(ids):
-            raise RegisterError("Some of these parts are being deleted already: the backup is made first. Please wait.")
+            raise RegisterError("Some of these parts are being deleted already. Please wait.")
         _DELETING.update(ids)
     try:
-        from . import backup_tools
-        backup_file = backup_tools.make_backup(label=f"dtc-before-delete-{len(ids)}-parts").name
         deleted, left, why = [], ids, {}
         while left:
             again = []
             for i in left:
                 try:
-                    _delete_part(i, codes[i], backup=backup_file)
+                    _delete_part(i, codes[i], backup=False)
                     deleted.append(codes[i])
                     with _DELETING_LOCK:
                         _DELETING.discard(i)
@@ -329,15 +327,15 @@ def delete_parts(part_ids: list[int]) -> dict:
     text = f"{len(deleted)} part(s) and their whole history deleted: {', '.join(deleted)}." if deleted else "No part was deleted."
     if failed:
         text += " NOT deleted: " + " ".join(x["reason"] for x in failed)
-    return {"deleted": deleted, "failed": failed, "backup": backup_file, "message": f"{text} Backup: {backup_file}"}
+    return {"deleted": deleted, "failed": failed, "backup": "", "message": text}
 
 
-def _delete_part(part_id: int, confirm_code: str = "", backup: bool | str = True) -> dict:
+def _delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> dict:
     """Delete a part and its whole history: revisions, RM / tool / part cost versions, suppliers, BOM lines, tool CAPEX,
     output packs, simulation / FEA runs, tool drawings, step snapshots, saved files, learned BOM rows and its history
     records; its result packs (storage/Results/<code>) and every stored file no other part or record uses. You type the
-    part code to confirm; refused while it is moulded into another part; a backup ZIP is made first (DTC_Restore.bat
-    brings it back); one 'deleted' history record stays, so the deletion itself can be traced."""
+    part code to confirm; refused while it is moulded into another part; a backup ZIP is made first unless an admin deletes
+    (DTC_Restore.bat brings it back); one 'deleted' history record stays, so the deletion itself can be traced."""
     with db.engine().connect() as conn:
         p = conn.execute(select(db.parts).where(db.parts.c.id == part_id)).mappings().first()
         if not p:
@@ -350,8 +348,8 @@ def _delete_part(part_id: int, confirm_code: str = "", backup: bool | str = True
             .where((db.part_inserts.c.insert_part_id == part_id) & (db.part_inserts.c.part_id != part_id)))]
     if used:
         raise RegisterError(f"{p['part_code']} is moulded into {', '.join(used)}. Unlink it there first (Moulded-in inserts).")
-    backup_file = backup if isinstance(backup, str) else ""       # a name: the backup is made already (several parts at once)
-    if backup is True:
+    backup_file = ""
+    if backup:                                    # not when an admin deletes (owner's rule, 27 Dec 2026)
         from . import backup_tools
         backup_file = backup_tools.make_backup(label=f"dtc-before-delete-{p['part_code']}").name
     with db.engine().connect() as conn:

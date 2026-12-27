@@ -103,13 +103,13 @@ async function search() {
       <td class="calc num" title="${r.tool_capex_inr != null ? `Tool CAPEX ${fmt(r.tool_capex_inr, 0)} INR` : ""}">${r.tool_cost_inr != null ? fmt(r.tool_cost_inr, 0) : "—"}${mark(r.tool_is_example)}</td>
       <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td>${canDelete
         ? `<td><button type="button" class="btn btn-outline btn-danger small" data-del="${r.id}" data-code="${esc(r.part_code)}"
-            data-name="${esc(r.name)}" title="Delete this part and its whole history (a backup is made first)"${r.deleting ? " disabled" : ""}>${r.deleting ? "Deleting…" : "Delete"}</button></td>` : ""}</tr>`).join("")
+            data-name="${esc(r.name)}" title="Delete this part and its whole history${isAdmin ? "" : " (a backup is made first)"}"${r.deleting ? " disabled" : ""}>${r.deleting ? "Deleting…" : "Delete"}</button></td>` : ""}</tr>`).join("")
       : `<tr><td colspan="${13 + (canDelete ? 1 : 0) + (isAdmin ? 1 : 0)}" class="empty">No parts match. Import parts on the Import page.</td></tr>`) + "</tbody>";
   // a delete that still runs (its backup can take minutes), also after the page was opened again: look again until it is done
   const busy = res.rows.filter((r) => r.deleting).map((r) => r.part_code);
   clearTimeout(watchDelete);
   if (busy.length) {
-    if (!deletingHere) deleteNote(`Deleting ${busy.join(", ")}: a backup is made first. This can take some minutes with much data. You can keep working.`);
+    if (!deletingHere) deleteNote(`Deleting ${busy.join(", ")}. If a backup is made first, this can take some minutes. You can keep working.`);
     watchDelete = setTimeout(search, 5000);
     watched = busy;
   } else if (watched.length) {
@@ -138,12 +138,12 @@ function pickBar() {
   el.querySelector("span").textContent = `${picked.size} part(s) selected`;
 }
 
-// the admin sees which parts go, types the password once, and one backup is made for all
+// the admin sees which parts go and types the password once (no backup: owner's rule)
 function askDelete() {
   const d = document.createElement("dialog");
   d.className = "delete-ask";
   d.innerHTML = `<form><h3>Delete ${picked.size} part(s) and their whole history?</h3><p class="codes"></p>
-    <p>Revisions, costs, BOM lines, simulations, drawings and saved files are deleted. One backup is made first (DTC_Restore.bat brings it back).</p>
+    <p>Revisions, costs, BOM lines, simulations, drawings and saved files are deleted. <b>No backup is made: only an older backup can bring them back.</b></p>
     <label>Your admin password<input type="password" name="password" autocomplete="current-password" required></label>
     <p class="say" role="status"></p><div class="dialog-actions"><button type="button" class="btn btn-outline" data-no>Cancel</button>
     <span class="spacer"></span><button type="submit" class="btn btn-primary">Delete</button></div></form>`;
@@ -156,7 +156,7 @@ function askDelete() {
     e.preventDefault();
     const n = picked.size;
     go.disabled = true;
-    d.querySelector(".say").textContent = `Deleting ${n} part(s): one backup is made first. This can take some minutes with much data.`;
+    d.querySelector(".say").textContent = `Deleting ${n} part(s) …`;
     deletingHere++;
     try {
       const r = await api("/api/parts/delete-many", { method: "POST", body: JSON.stringify({ part_ids: [...picked.keys()], password: pw.value }) });
@@ -205,12 +205,12 @@ async function deletePart(btn) {
   const code = btn.dataset.code, name = btn.dataset.name;
   const typed = prompt(`Delete part ${code} · ${name} and its WHOLE history?\n\nIts revisions, RM / tool / part cost versions, suppliers, ` +
     `BOM lines, output packs, simulation and FEA runs, drawings, saved files and history are deleted.\n` +
-    `A backup ZIP is made first (DTC_Restore.bat brings it back).\n\nType the part code ${code} to confirm:`);
+    `${isAdmin ? "You are an admin: NO backup is made. Only an older backup can bring it back." : "A backup ZIP is made first (DTC_Restore.bat brings it back)."}\n\nType the part code ${code} to confirm:`);
   if (typed == null) return deleteNote(`${code} was not deleted: the box was closed without OK.`);
   btn.disabled = true;
   btn.textContent = "Deleting…";
   deletingHere++;
-  deleteNote(`Deleting ${code}: a backup is made first. This can take some minutes with much data. You can keep working.`);
+  deleteNote(isAdmin ? `Deleting ${code} …` : `Deleting ${code}: a backup is made first. This can take some minutes with much data. You can keep working.`);
   try {
     const r = await api(`/api/parts/${Number(btn.dataset.del)}?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" });
     picked.delete(Number(btn.dataset.del));

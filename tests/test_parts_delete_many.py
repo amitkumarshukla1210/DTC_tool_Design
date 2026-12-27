@@ -36,10 +36,10 @@ def _codes(c):
     return {r["part_code"]: r for r in c.get("/api/parts?limit=200").json()["rows"]}
 
 
-def test_an_admin_deletes_several_parts_with_the_password_and_one_backup(server, monkeypatch):  # noqa: F811
+def test_an_admin_deletes_several_parts_with_the_password_and_no_backup(server, monkeypatch):  # noqa: F811
     login(server, "admin")
-    ids, made, real = _parts(server, "MANY", 4), [], backup_tools.make_backup
-    monkeypatch.setattr(backup_tools, "make_backup", lambda *a, **k: made.append(k["label"]) or real(*a, **k))
+    ids, made = _parts(server, "MANY", 4), []
+    monkeypatch.setattr(backup_tools, "make_backup", lambda *a, **k: made.append(k["label"]))
     # MANY-01 is moulded into MANY-00 (both selected: works), MANY-03 into MANY-02 (only MANY-03 selected: stays, with the reason)
     with db.engine().begin() as conn:
         conn.execute(db.part_inserts.insert(), [{"part_id": ids[0], "insert_part_id": ids[1], "quantity": 1},
@@ -52,13 +52,26 @@ def test_an_admin_deletes_several_parts_with_the_password_and_one_backup(server,
     r = server.post("/api/parts/delete-many", json=ask | {"password": PW})
     assert r.status_code == 200, r.text
     out = r.json()
-    assert out["deleted"] == ["MANY-00", "MANY-01"] and made == ["dtc-before-delete-3-parts"]
+    assert out["deleted"] == ["MANY-00", "MANY-01"] and made == [] and out["backup"] == ""
     assert [x["part_code"] for x in out["failed"]] == ["MANY-03"] and "MANY-02" in out["failed"][0]["reason"] and "NOT deleted" in out["message"]
     assert set(_codes(server)) == {"MANY-02", "MANY-03"} and register.deleting() == set()
     with db.engine().connect() as conn:
         kept = " ".join(str(tuple(x)) for t in (db.history,) for x in conn.execute(t.select()))
-    assert out["backup"] in kept and PW not in kept                             # traced, never with the password
+    assert "MANY-00" in kept and "deleted" in kept and PW not in kept              # traced, never with the password
     assert server.post("/api/parts/delete-many", json={"part_ids": [], "password": PW}).status_code == 400
+
+
+def test_one_part_no_backup_for_an_admin_but_one_for_other_users(server, monkeypatch):  # noqa: F811
+    login(server, "admin")
+    ids, made, real = _parts(server, "ONE", 2), [], backup_tools.make_backup
+    make(server, "anna", "approver")
+    monkeypatch.setattr(backup_tools, "make_backup", lambda *a, **k: made.append(k["label"]) or real(*a, **k))
+    login(server, "admin")
+    r = server.delete(f"/api/parts/{ids[0]}?confirm=ONE-00")
+    assert r.status_code == 200 and r.json()["backup"] == "" and "Backup" not in r.json()["message"] and made == []
+    login(server, "anna")
+    r = server.delete(f"/api/parts/{ids[1]}?confirm=ONE-01")
+    assert r.status_code == 200 and "Backup:" in r.json()["message"] and made == ["dtc-before-delete-ONE-01"]
 
 
 def test_only_an_admin_may_delete_several_parts(server):  # noqa: F811

@@ -9,9 +9,10 @@ const check = (ok, what) => { if (!ok) fails.push(what); else console.log("ok   
 (async () => {
   const browser = await chromium.launch();
   const page = await browser.newPage({ viewport: { width: 1500, height: 800 } });
+  let asked = "";
   page.on("pageerror", (e) => fails.push("page error: " + e));
   let typed = "wrong";
-  page.on("dialog", (d) => (typed == null ? d.dismiss() : d.accept(typed)));
+  page.on("dialog", (d) => { asked = d.message(); return typed == null ? d.dismiss() : d.accept(typed); });
   await page.goto(base + "/login");
   await page.fill("input[name=username]", "admin");
   await page.fill("input[name=password]", pw);
@@ -33,6 +34,7 @@ const check = (ok, what) => { if (!ok) fails.push(what); else console.log("ok   
   const n = await note();
   check(n.seen && n.text.includes("type its code"), "a refused delete on the last row says why, on the screen");
   check(n.bg === "rgb(55, 65, 81)" && n.ink === "rgb(255, 255, 255)", "dark grey with white text");
+  check(asked.includes("NO backup"), "the box says that no backup is made for an admin");
   typed = null;
   await last().click();
   await says("box was closed");
@@ -42,7 +44,7 @@ const check = (ok, what) => { if (!ok) fails.push(what); else console.log("ok   
   typed = await last().getAttribute("data-code");
   await page.route("**/api/parts/*?confirm=*", async (r) => { await new Promise((k) => setTimeout(k, 1500)); await r.continue(); });
   await last().click();
-  await says("a backup is made first");
+  await says("Deleting ");
   check((await last().textContent()) === "Deleting…", "the button says Deleting…");
   await says("whole history deleted");
   await page.waitForFunction(() => document.querySelectorAll("tr[data-id]").length === 29);
