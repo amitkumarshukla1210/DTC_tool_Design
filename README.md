@@ -2804,6 +2804,8 @@ One rule (`die_forms.py`) for every sheet-metal part, stage dies and progressive
 - **Forming die:** every pressed rib, turned-up slot edge and collar gets its own forming punch and die insert. Their faces come from the part's 3D. They are screwed to
   the die set, and pressure pads hold the sheet flat round them. Features that stand up and features that hang down are both made.
 - **Every later die** gets room for them: pads, wiping punches, die steels, stripper and die plate are relieved, so the edges are not pressed flat again.
+- **BOM and tool cost:** the rows *Rib forming punch* and *Rib forming die insert* count every rib, turned-up edge and collar (`form_count`, `form_len`, `form_area`), the same as
+  the 3D design. A row you changed yourself stays as you typed it.
 - **Review:** new check *Every rib / turned-up edge formed*; the opening checks use the part with its real ribs and edges. A feature that could not be made fails the review.
 - **Sheet shown in a cutting die:** a hole is shown only when this die or one before it pierces it.
 - **One set of dies:** the tool design and the stage drawings both show the dies of the stored tool cost (`register.dies_in_use`). When today's rules give other dies, both

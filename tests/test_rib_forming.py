@@ -71,7 +71,7 @@ def test_progressive_forms_ribs_while_flat():
 
 
 def test_seed_is_shipped():
-    assert die_cost.seed_rib_forming() == {"added": 0}
+    assert die_cost.seed_rib_forming() == {"added": 0} and die_cost.seed_form_count() == {"changed": 0}
     op = next(r for r in mould_db.tables()["sheet_operations"] if r["code"] == "form")
     assert op["condition"] == "ribs > 0" and op["is_example"]
     els = {r["element"] for r in mould_db.tables()["bom_elements"] if r["operations"] == "form"}
@@ -100,7 +100,7 @@ def test_ribbed_panel_dies(tmp_path):
     assert [d["ops"] for d in tr["dies"]] == [["blank", "pierce"], ["form"], ["bend"]]           # clubbed (die_club)
     form = [ln for ln in tr["lines"] if ln.get("die_key") == "form"]
     assert {"Rib forming punch", "Rib forming die insert"} <= {ln["element"] for ln in form}
-    assert next(ln for ln in form if ln["element"] == "Rib forming punch")["quantity"] == 3
+    assert next(ln for ln in form if ln["element"] == "Rib forming punch")["quantity"] == 5         # 3 ribs and 2 collared holes (27 Dec 2026)
     des = client.get(f"/api/parts/{pid}/tool-design")
     assert des.status_code == 200, des.text
     rib_die = next(x for x in des.json()["tools"] if "Rib" in x["name"])

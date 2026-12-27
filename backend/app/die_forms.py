@@ -52,7 +52,7 @@ def read(shape, fp: dict, t: float) -> dict:
     from .stage_parts import _moved
     from .tool_design import flatten_ribs
     info = flatten_ribs(shape, t)[1]
-    n = max(int(info.get("ribs") or 0), len(info.get("forms") or []))
+    n = max(int(info.get("ribs") or 0) + int(info.get("collars") or 0), len(info.get("forms") or []))
     if not n:
         return {"items": [], "missed": 0, "flat": None, "t": t}
     if not fp.get("frame") or not info["forms"]:

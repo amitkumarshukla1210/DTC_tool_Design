@@ -63,6 +63,7 @@ def test_pressed_ribs_both_ways():
         good(des)
     want = form["form_want"]
     assert want == 5 and count(form, "Rib forming punch") == count(form, "Rib forming die insert") == want
+    assert bom(pid, "Rib forming punch") == bom(pid, "Rib forming die insert") == want        # the BOM pays for every steel of the design
     names = " ".join(c.name for c in form["components"])
     assert "punch (upper" in names and "punch (lower" in names                # ribs up, collars down
     assert ref(form).name.startswith("Formed part") and ref(form).shape.BoundingBox().zlen > 4
@@ -101,3 +102,18 @@ def test_stage_drawings_and_tool_design_show_the_same_dies(monkeypatch):
     assert client.post(f"/api/parts/{pid}/tool-cost", json={"by": "Amit"}).status_code in (200, 201)
     stored, stages = names()
     assert len(stored) == len(stages) == 3 and stage_parts.kept(pid)["dies_note"] == "" == register.dies_note(pid)
+
+
+def test_the_bom_counts_collars_and_leaves_your_own_rule_alone():
+    from backend.app import die_cost, mould_db
+    plain, both = (register.sheet_tools_result(_part(ribbed_panel(holes=h), STAGE, f"FORMCOUNT{h}"))["features"] for h in (False, True))
+    assert (plain["ribs"], plain["form_count"], both["ribs"], both["form_count"]) == (3, 3, 3, 5)
+    assert plain["form_area"] == plain["rib_area"] and both["form_area"] > both["rib_area"] and both["form_len"] > both["rib_len"]
+    d = mould_db.tables()
+    rows = {r["element"]: r for r in d["bom_elements"] if r["element"] in die_cost.RIB_COUNT_OLD}
+    rows["Rib forming punch"] |= die_cost.RIB_COUNT_OLD["Rib forming punch"]                    # as shipped before
+    rows["Rib forming die insert"] |= {"quantity_rule": "op_form * ribs + 1"}                   # typed by the user
+    mould_db.write(d)
+    assert die_cost.seed_form_count() == {"changed": 1}
+    rows = {r["element"]: r["quantity_rule"] for r in mould_db.tables()["bom_elements"] if r["element"] in die_cost.RIB_COUNT_OLD}
+    assert rows == {"Rib forming punch": "op_form * form_count", "Rib forming die insert": "op_form * ribs + 1"}

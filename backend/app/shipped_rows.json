@@ -1,6 +1,6 @@
 {
 "note": "Fingerprints of every master-data row ever shipped; see upgrade_tools.py. Rebuild: python -m backend.app.upgrade_tools fingerprints",
-"commits": 103,
+"commits": 104,
 "rows": [
 "0027269340db376d",
 "0029129f6121bfa3",
@@ -1631,6 +1631,7 @@
 "5603e642bde44ea2",
 "561051e17fc5b96b",
 "56113be869aa7e15",
+"561925054cccca5c",
 "561de712ab01fc9f",
 "561e3deed1df18fc",
 "561fd2c2a2fc42db",
@@ -2668,6 +2669,7 @@
 "8dab7fe5aca56d16",
 "8db3eaa40d79dd51",
 "8dc0992a4d56d2b7",
+"8dc49605033a4a33",
 "8dd38c47b17f5ae5",
 "8de59fbbf4023228",
 "8de740332d6cf6c4",

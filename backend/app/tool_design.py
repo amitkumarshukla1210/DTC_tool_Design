@@ -1817,7 +1817,7 @@ def flatten_ribs(shape, t: float):
     if hit is not None and hit[0] is shape and hit[1] == t:
         _RIBS.move_to_end(id(shape))
         return hit[2]
-    none = {"ribs": 0, "rib_len": 0.0, "rib_area": 0.0, "rib_h": 0.0, "lips": 0, "forms": [], "lip_h": 0.0, "form_h": 0.0, "lip_sizes": []}
+    none = {"ribs": 0, "rib_len": 0.0, "rib_area": 0.0, "rib_h": 0.0, "collars": 0, "collar_len": 0.0, "collar_area": 0.0, "lips": 0, "forms": [], "lip_h": 0.0, "form_h": 0.0, "lip_sizes": []}
     res = (shape, none)
     faces = _sheet_faces(shape, t) if shape is not None and len(shape.Solids()) == 1 else []
     if faces:
@@ -1973,6 +1973,10 @@ def _fill(shape, t, main, ribs, formed, lips, collars, none):
                 patches.append(cq.Solid.extrudeLinear(f, n * -t))        # the sheet under the rib, one thickness thick
                 if is_rib or any(w is h[0] for h in collars):
                     info["forms"] = info["forms"] + [(f, n)]
+                if not is_rib and any(w is h[0] for h in collars):      # its own punch and insert in the forming die
+                    info["collars"] += 1
+                    info["collar_len"] += w.Length()
+                    info["collar_area"] += f0.Area()
                 if not is_rib:                   # the formed hole as the pierced hole it starts from
                     c, d = next(h[2] for h in formed if h[0] is w)
                     at = c - n * (c - f0.Center()).dot(n)
@@ -1983,7 +1987,7 @@ def _fill(shape, t, main, ribs, formed, lips, collars, none):
                 info["rib_len"] += w.Length()
                 info["rib_area"] += f0.Area()
                 info["rib_h"] = max(info["rib_h"], max(vs) - min(vs) - t)
-            # a formed hole is no rib (its place and Ø are pierced, its edge is dimpled): it is shown formed, the forming cost is not raised
+            # a formed hole is no rib (its place and Ø are pierced, its edge is dimpled): counted apart, as a collar
             info["form_h"] = max([info["rib_h"]] + [h - t for *_, h in collars])
             info["lip_h"] = max([0.0] + [h - t for *_, h in collars])
             for x in lips:
