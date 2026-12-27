@@ -1000,7 +1000,7 @@ version shipped: `backend/app/shipped_rows.json` holds a fingerprint of every ro
 
 **First move to PostgreSQL.** When the rates are still in the file, `DTC_Move_Projects.bat` moves them first (step 1), then the projects (step 2). It asks for
 the PostgreSQL user (`postgres`) and its password; the password does not show and is not saved. It makes a database and a login of the app's own
-(`design_to_cost`, UTF-8, random password; `backend/app/pg_setup.py`), backs up, copies and compares every row, and only then writes
+(`dtc_tool_design`, UTF-8, random password, marked as its own: a database or login of another program is never used or changed; `backend/app/pg_setup.py`), backs up, copies and compares every row, and only then writes
 `DTC_Data\keys\costing_database_url`. The files stay unchanged. No server, a wrong password or a failed copy changes nothing. On the way back it asks for the rates too.
 Tests: `tests/test_move_rates_pg.py` (starts its own server with a password).
 

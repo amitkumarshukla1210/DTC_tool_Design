@@ -66,7 +66,7 @@ def test_rates_and_projects_move_in_one_run_and_come_back(laptop, capfd, monkeyp
     assert "STEP 1 of 2" in out and "STEP 2 of 2" in out and "every row compared: the same" in out and "DONE" in out
     assert files(k) == before and k.projects_switch().exists()
     url = k.pg_url()
-    assert url.startswith("postgresql://design_to_cost:")
+    assert url.startswith("postgresql://dtc_tool_design")
     # the password of postgres is nowhere, the app's own only in its key file
     own = url.split(":")[2].split("@")[0]
     assert PW not in out and own not in out
@@ -95,6 +95,35 @@ def test_rates_and_projects_move_in_one_run_and_come_back(laptop, capfd, monkeyp
     monkeypatch.setattr(k, "yes", lambda q, default=True: default)
     assert k.main(["move-projects"]) == 0
     assert "already" in capfd.readouterr().out and not k.pg_url()
+
+
+def _admin(server, db="postgres", **kw):
+    import psycopg
+    return psycopg.connect(**({"host": "127.0.0.1", "port": server, "user": "postgres", "password": PW, "dbname": db, "autocommit": True} | kw))
+
+
+@pytest.mark.parametrize("name", ["design_to_cost", "dtc_tool_design"])
+def test_a_database_and_login_of_another_program_are_never_touched(laptop, server, capfd, name):
+    """Owner's laptop, 27 Dec 2026: "permission denied for database design_to_cost" - a database of that name was there already, not made by the kit."""
+    with _admin(server) as c:
+        for x in ("DATABASE", "ROLE"):
+            c.execute(f"DROP {x} IF EXISTS {name}")
+        c.execute(f"CREATE ROLE {name} LOGIN PASSWORD 'their own'")
+        c.execute(f"CREATE DATABASE {name} ENCODING 'UTF8' TEMPLATE template0")
+    with _admin(server, name) as c:
+        c.execute("CREATE TABLE theirs (v int)")
+        c.execute("INSERT INTO theirs VALUES (7)")
+    try:
+        assert laptop.main(["move-projects"]) == 0, capfd.readouterr().out
+        assert laptop.projects_switch().exists() and not laptop.pg_url().endswith("/" + name)
+        with _admin(server, name) as c:
+            assert c.execute("SELECT v FROM theirs").fetchall() == [(7,)]
+            assert c.execute("SELECT count(*) FROM information_schema.schemata WHERE schema_name IN ('costing', 'projects')").fetchone()[0] == 0
+        _admin(server, name, user=name, password="their own").close()                # its login still works with its own password
+    finally:
+        with _admin(server) as c:
+            c.execute(f"DROP DATABASE {name}")
+            c.execute(f"DROP ROLE {name}")
 
 
 def test_a_wrong_password_changes_nothing(laptop, capfd):
