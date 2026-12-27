@@ -242,7 +242,7 @@ What the later stages added (details in README):
 - Audit (PR 45; last re-run 12 Dec 2026 after stage 77c: 27 cases, 1,886 calls, 26 min, 0 findings): `python scripts/audit_e2e.py` drives the whole tool; FEA: iterative solver + `fea_max_elements` (a fine mould mesh had needed 6 GB) + `fea_mesh_per_circle` (core pins one element thick had bent 1.7 mm); plastic cooling: rod or plate (`thick_is_rod`) and the saving of coring thick sections (`cycle_cored_s`, part cost `core_out`); report `docs/audit_e2e_report.md`.
   Run it before every release. Many costs still use EXAMPLE rates (Master data → checklist) until I replace them.
 - 27 Dec 2026: Parts list fits its frame (`.parts-list`); Status = type of part + stage + revision (`part_stage.py`, stored step revisions only; a new stage or part type
-  goes there too); `DTC_Move_Projects.bat` moves the rates first when they are in the file (`pg_setup.py`, `move_rates()`, own login design_to_cost, tests/test_move_rates_pg.py).
+  goes there too); `DTC_Move_Projects.bat` moves the rates first when they are in the file (`pg_setup.py`, `move_rates()`, own marked login dtc_tool_design, tests/test_move_rates_pg.py).
   Month per part (`register.cost_month`: chosen, else the month of the 3D upload) drives every cost; only the picture opens the part page. Master data, Rates and their data
   need `see_master_data` (admin; `auth.SECRET_PATHS`).
 

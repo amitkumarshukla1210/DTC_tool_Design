@@ -371,7 +371,8 @@ def pg_copy(action: str, file: Path, app: Path | None = None, url: str = "") -> 
         if "holds no tables" in why:
             raise NoTables("There are no rates and master data on PostgreSQL yet.")
         raise KitError(f"The rates and master data on PostgreSQL could not be copied: {why}\n"
-                       "Check that the PostgreSQL service is running, then try again.")
+                       + ("Your data is still where it was." if "permission denied" in why or "InsufficientPrivilege" in why else
+                          "Check that the PostgreSQL service is running, then try again."))
 
 
 def zip_parts(target: Path, parts: dict[str, Path], app: Path | None = None, empty_pg_ok: bool = False) -> Path:
@@ -1003,7 +1004,7 @@ def move_rates() -> bool:
         raise KitError("PostgreSQL did not accept the password. Nothing was changed." if got["error"] == "PASSWORD" else
                        f"PostgreSQL could not be used: {got['error']}\nNothing was changed.")
     if got["tables"]:
-        say("There is a database design_to_cost with data on this PostgreSQL already (from an earlier move or another installation).")
+        say(f"There is a database {got['name']} with data on this PostgreSQL already (from an earlier move or another installation).")
         if not yes("Replace the rates and master data in it with those of this laptop?", False):
             say("Nothing was changed.")
             return False
