@@ -109,13 +109,14 @@ def _fill(c, labels: tuple) -> bool:
     """Close the largest opening of part c with one of the labels (the blank's): steel put back over its whole height."""
     import cadquery as cq
 
-    from .tool_design import _prism
+    from .tool_design import _offset, _prism
     ops = [o for o in (c.openings or []) if o.get("label") in labels]
     if not ops:
         return False
     big = max(ops, key=lambda o: _area(o["pts"]))
     H = float(c.size[2])
-    c.shape = c.shape.fuse(_prism(big["pts"], 0.0, H).val()).clean()
+    # 0.05 mm over: the listed points are rounded, a plug cut from them leaves hair-thin gaps round it that no mesh can follow
+    c.shape = c.shape.fuse(_prism(_offset(big["pts"], 0.05), 0.0, H).val()).clean()
     if not isinstance(c.shape, cq.Shape):
         c.shape = cq.Shape.cast(c.shape.wrapped)
     c.openings = [o for o in c.openings if o is not big]
@@ -242,10 +243,13 @@ def _shear_rate(part_id: int) -> dict:
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}
     res = register.sheet_tools_result(part_id)
-    n = len(res.get("operations") or [])
+    dies = res.get("stage_dies") or res.get("operations") or []
+    n = len(dies)
+    # a die that only blanks is gone with the shear line; a compound die keeps its piercing stroke
+    gone = 0 if any(len(x.get("ops") or []) > 1 and "blank" in x["ops"] for x in dies) else 1
     prog = res.get("mode") == "progressive"
     return {"rate": val, "currency": cur, "rate_item": row["rate_item"], "is_example": ex,
-            "strokes_before": 1 if prog else n, "strokes_after": 1 if prog else max(n - 1, 1)}
+            "strokes_before": 1 if prog else n, "strokes_after": 1 if prog else max(n - gone, 1)}
 
 
 def plan(part_id: int) -> dict:

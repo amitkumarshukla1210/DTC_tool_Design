@@ -73,7 +73,7 @@ PIECE_ITEMS = {
 COMPARE_ITEMS = {
     "rm_cost": "Net RM cost per part (live RM cost of the current revision; the same for both die types)",
     "progressive": "1 for the progressive die, 0 for the stage (multi-stage) dies",
-    "presses": "Presses the part runs on: 1 for a progressive die, one per operation for stage dies",
+    "presses": "Presses the part runs on: 1 for a progressive die, one per die for stage dies",
     "presses_mhr": "Σ machine hour rate of those presses (each picked by the force of its die, full MHR trace)",
     "labour_rate": "Labour rate of Parameters → operator_grade (full labour-rate trace)",
     "tool_cost": "Cost of one die set of this die type (live tool cost), in the producing country's currency",

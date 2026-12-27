@@ -205,7 +205,8 @@ def loose_blocks(comps, d: float, notes: list) -> None:
     lower = [("Backing plate (die)", "Backing block"), ("Die plate", "Die block")]
     shoe, blocks = _by(comps, "Bottom shoe"), []
     for c in [x for x in comps if x.kind == "made" and x.drawing == "plate" and len(x.locs) == 1 and len(x.shape.Solids()) > 1]:
-        parts = sorted(c.shape.Solids(), key=lambda q: -q.Volume())
+        # the piece with the corner screws stays the plate: the one that reaches farthest out, not always the heaviest one
+        parts = sorted(c.shape.Solids(), key=lambda q: (-round(q.BoundingBox().xlen * q.BoundingBox().ylen), -q.Volume()))
         c.shape = parts[0]
         name = next((b for a, b in lower if c.name == a), None)
         big = [q for q in parts[1:] if q.BoundingBox().xlen > 2 * d and q.BoundingBox().ylen > 2 * d and q.Volume() > 1000]

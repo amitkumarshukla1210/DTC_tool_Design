@@ -126,6 +126,8 @@ def _strip_layout(part_id, pt, ctx):
     num = {"blank_l_mm": fp.get("length_mm"), "blank_w_mm": fp.get("width_mm"), "mode": got.get("mode")}
     if fp.get("holes_after_draw"):              # the order changed what the blank is (no holes): said in the revision
         num["order"] = ", ".join(got.get("operations") or [])
+    if got.get("clubbed"):                      # which operations share a die is decided here: a change is a revision
+        num["dies"] = "; ".join(got["clubbed"])
     sig = _h([ctx["rev_id"], num])
     if probs:
         return _r("Watch", "; ".join(probs), sig, num)

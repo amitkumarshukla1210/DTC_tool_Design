@@ -987,8 +987,12 @@ def _fea_shape(c, min_web: float, nets: list | None = None, join_nets: bool = Fa
     taken out the shoe bent 1.92 mm instead of 2.22 mm, because the net carries load that then sat at the edge of the opening - not
     on the safe side. nets (a list) gets the number of openings of each net; join_nets: joined all the same, loose pieces taken
     out (_solve_one's last way, used only to show that a part is over a limit)."""
-    ops = [o for o in (getattr(c, "openings", None) or []) if "deep from the top" not in str(o.get("label", "")) and not o.get("clamp")]
-    if len(ops) < 2 or min_web <= 0:
+    # the outside profile of a punch or a cutting post is listed for its drawing: it is no opening (26 Dec 2026: joined with the slots of
+    # a compound die's post it cut the whole post away, and there was nothing left to mesh)
+    ops = [o for o in (getattr(c, "openings", None) or []) if not any(w in str(o.get("label", "")) for w in ("deep from the top", "profile"))
+           and not o.get("clamp")]
+    smooth = str(getattr(c, "name", "")).lower().startswith("bottom shoe")
+    if len(ops) < (1 if smooth else 2) or min_web <= 0:
         return c.shape, ""
     import cadquery as cq
     from shapely.geometry import Polygon
@@ -1005,11 +1009,32 @@ def _fea_shape(c, min_web: float, nets: list | None = None, join_nets: bool = Fa
     joined = unary_union(grown)
     groups = list(joined.geoms) if joined.geom_type == "MultiPolygon" else [joined]
     H = float(c.size[2]) if c.size else 1000.0
-    tools, merged = [], 0
+    tools, merged, plain = [], 0, 0
+
+    def through(ext):
+        return cq.Workplane("XY").workplane(offset=-1.0).polyline(ext).close().extrude(H + 2.0).val()
+
+    def simple(q):
+        """26 Dec 2026 (45 slug slots through a 120 mm shoe): each round slot end is drawn with 16 flats of 0.7 mm; over the height of
+        the shoe they became needle elements (40,000 of 154,000), CalculiX did not settle in 5 minutes and the needles showed false
+        stress. The outline with fewer flats, grown so that it holds the whole opening. Round holes are true cylinders already."""
+        from .tool_design import _circle_of
+        ring = [tuple(map(float, xy)) for xy in q.exterior.coords]
+        short = sum(math.dist(a, b) < min_web / 4 for a, b in zip(ring, ring[1:]))
+        if short < 4 or _circle_of(ring[:-1]):
+            return None
+        t = min_web / 20
+        r = q.simplify(t, preserve_topology=True).buffer(t + 0.05, join_style=2, mitre_limit=2)
+        return [tuple(map(float, xy)) for xy in r.exterior.coords][:-1] if r.geom_type == "Polygon" else None
+
     for g in groups:
         inside = [i for i, gr in enumerate(grown) if gr.intersects(g)]
         members = [grown[i] for i in inside]
         if len(members) < 2:
+            ext = simple(polys[inside[0]]) if smooth and inside else None
+            if ext:
+                tools.append(through(ext))
+                plain += 1
             continue
         # closing (grow, join, shrink back), then the outline made simple (its many short edges along the slot ends would
         # still need tiny elements) and grown by the same amount, so it holds every opening of the group (+0.05 mm: no face
@@ -1025,8 +1050,7 @@ def _fea_shape(c, min_web: float, nets: list | None = None, join_nets: bool = Fa
         region = opening
         for part in (region.geoms if region.geom_type == "MultiPolygon" else [region]):
             ext = [tuple(map(float, xy)) for xy in part.exterior.coords][:-1]
-            tool = cq.Workplane("XY").workplane(offset=-1.0).polyline(ext).close().extrude(H + 2.0)
-            tools.append(tool.val())             # steel the opening goes round is out too: held by nothing (join_nets only)
+            tools.append(through(ext))           # steel the opening goes round is out too: held by nothing (join_nets only)
         merged += len(members)
     if not tools:
         return c.shape, ""
@@ -1034,7 +1058,11 @@ def _fea_shape(c, min_web: float, nets: list | None = None, join_nets: bool = Fa
         shape = c.shape.cut(*tools).clean()
     except Exception:  # noqa: BLE001 - the plate as designed
         return c.shape, ""
-    return shape, (f"{merged} openings closer than {min_web:g} mm to each other were taken as {len(tools)} larger opening(s) in this "
+    few = (f"The round ends of {plain} opening(s) were taken with fewer flats, up to {min_web / 20 + 0.05:g} mm larger than in the tool "
+           "(on the safe side).") if plain else ""
+    if not merged:
+        return shape, few
+    return shape, (few + " " if few else "") + (f"{merged} openings closer than {min_web:g} mm to each other were taken as {len(tools) - plain} larger opening(s) in this "
                    "check (the thin webs between them left out): the plate is a little weaker here than in the tool, so the result is "
                    "on the safe side; the webs themselves are not checked here.")
 

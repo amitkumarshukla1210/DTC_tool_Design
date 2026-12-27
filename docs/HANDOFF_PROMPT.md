@@ -290,9 +290,12 @@ When a stage is merged, update this memory (stage list, State line) in `.claude/
    flanged on both strip sides (`station_plan.progressive(...)["flange_tab"]`) hangs on a tab at its carrier-side flange
    tip and forms that flange at the last station. Check with `ribbed_panel(ribs=True/False)` in `tests/test_rib_forming.py`
    (stage dies blank / pierce / form / 2 bend; progressive review 7 of 7, no clashes, tab > 0).
+   26 Dec 2026: clubbing (`die_club.club`, called only by `die_cost.plan`): the single source of which operations share a stage die; `register._layout`
+   adds `stage_dies` + `clubbing` to every sheet result. Use these, never one die per operation code. Compound die = `die_compound.py`; key of a clubbed die
+   = the joined keys. New limit = Parameters `club_*`. After a change here raise `design_analysis.ANALYSIS_FORMAT`.
    26 Dec 2026: turned-up slot edges are flattened by the same function (`_lipped`): such a tray is folded, not drawn. Never
    call `drawn_share` / `developed_blank` / `unfold` on the raw 3D: always on `flatten_ribs(shape, t)[0]`. Check with
-   `tray(...)` in `tests/test_lipped_tray.py` (blank / pierce / form + tabs / bend / bend; one test runs every section).
+   `tray(...)` in `tests/test_lipped_tray.py` (blank + pierce / form + tabs / bend; with `club: "off"` five dies; one test runs every section).
    Sizes: `geometry.box(shape)`; never `BoundBox._fromTopoDS(..., optimal=False)` and never `tessellate` the shape itself (use
    `shape.copy()`): a mesh left on it makes `BoundingBox()` 0.1 mm off and the draw punch is no longer found.
 9. Latest full suite: 684 passed, 1 skipped (~50 min, with Gmsh + CalculiX). projects_db.engine() sets a new database up under a lock (a request + the output-pack watcher thread raced). Run a scratch server only on COPIES of

@@ -141,7 +141,7 @@ def test_a_bent_part_with_notched_flanges_has_its_stages():
     assert all(f.Area() > 1000 for f in faces)
     pid = _part(shape, STAGE, "SBO")
     d, rev, b = stage_parts.for_part(pid)
-    assert [s["codes"] for s in b["stages"]] == [["blank"], ["pierce"], ["bend"]]
-    z = {x["label"]: (x["nominal"], x["qty"]) for x in b["stages"][2]["sizes"]}
+    assert [s["codes"] for s in b["stages"]] == [["blank", "pierce"], ["bend"]]          # blanking + piercing in one die
+    z = {x["label"]: (x["nominal"], x["qty"]) for x in b["stages"][1]["sizes"]}
     assert z["Hole Ø"] == (3, 4) and z["Opening width"] == (30, 39) and z["Bend 1: flange height inside (without the sheet thickness)"][0] == 13
     assert [z[f"Ø3 no. {i}: centre from the left edge"][0] for i in (1, 2, 3, 4)] == [20, 105, 195, 280]        # one was listed twice, another not at all

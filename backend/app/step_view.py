@@ -331,7 +331,7 @@ NUMBERS = {"stages": "Stages / stations", "in_g": "Goes in g", "out_g": "Part g"
            "of": "Parts to check", "over": "Parts over the limit", "max_defl_mm": "Largest deflection mm", "cycle_s": "Cycle time s", "clamp_t": "Clamp force t",
            "injection_bar": "Injection pressure bar", "corrections": "Corrections", "machine": "Machine", "machine_t": "Machine t", "gross_g": "Gross weight g",
            "net_g": "Net weight g", "rm_inr": "RM cost INR", "piece_inr": "Part cost INR per piece", "rm_version": "RM cost version", "tool_version": "Tool cost version", "tool_inr": "Tool cost INR",
-           "blank_l_mm": "Blank length mm", "blank_w_mm": "Blank width mm", "mode": "Die type", "checks": "Checks", "bad": "Not OK", "watch": "Watch",
+           "blank_l_mm": "Blank length mm", "blank_w_mm": "Blank width mm", "mode": "Die type", "dies": "Dies", "checks": "Checks", "bad": "Not OK", "watch": "Watch",
            "red": "Fail", "amber": "Watch", "green": "OK", "fill_pct": "Fill %", "limit_pct": "Limit %", "pack_rev": "Output pack", "items": "Outputs"}
 
 

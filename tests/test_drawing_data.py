@@ -26,7 +26,7 @@ def pdf_text(content: bytes) -> str:
 def die_plate(pid):
     data = client.get(f"/api/parts/{pid}/drawing-data").json()
     tool = data["tools"][0]
-    return data, tool, next(i for i in tool["items"] if i["name"] == "Die plate")
+    return data, tool, next(i for i in tool["items"] if i["name"].startswith("Die plate"))      # of the first die: blanking + piercing
 
 
 def test_general_tolerances_are_master_data():
@@ -55,7 +55,7 @@ def test_technical_data_defaults_change_and_drawings():
                  "Revision history", "Technical data changed"):
         assert need in text, need
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/parts/{pid}/tool-design.zip", params={"die": tool["key"]}).content))
-    dxf = next(n for n in z.namelist() if n.endswith("_Die_plate.dxf"))
+    dxf = next(n for n in z.namelist() if "_Die_plate" in n and n.endswith(".dxf"))
     texts = " ".join(t.dxf.text for t in ezdxf.read(io.StringIO(z.read(dxf).decode())).modelspace().query("TEXT"))
     assert "TiN coat cutting edges" in texts and "REVISION HISTORY" in texts and "NOT RELEASED" in texts and "ISO 2768-f" in texts
     bom = next(n for n in z.namelist() if n.endswith("_BOM.xlsx"))

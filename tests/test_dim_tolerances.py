@@ -54,7 +54,7 @@ def test_every_dimension_has_a_tolerance_from_the_design_rules_and_can_be_change
     text = pdf_text(client.get(f"/api/parts/{pid}/tool-design.pdf", params={"die": tool["key"]}).content)
     assert "±50 µm" in text and "H6 +" in text and "Tolerances in µm" in text and "Ø tol." in text
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/parts/{pid}/tool-design.zip", params={"die": tool["key"]}).content))
-    dxf = next(n for n in z.namelist() if n.endswith("_Die_plate.dxf"))
+    dxf = next(n for n in z.namelist() if "_Die_plate" in n and n.endswith(".dxf"))
     doc = ezdxf.read(io.StringIO(z.read(dxf).decode()))
     texts = " ".join(t.dxf.text for t in doc.modelspace().query("TEXT"))
     assert "H6 +" in texts and "6H" in texts

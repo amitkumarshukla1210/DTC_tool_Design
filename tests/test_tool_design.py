@@ -8,7 +8,7 @@ import ezdxf
 import pytest
 from fastapi.testclient import TestClient
 
-from backend.app import part_fix, sim_report, unfold
+from backend.app import part_fix, register, sim_report, unfold
 from backend.app.geometry import load_step
 from backend.app.main import app
 from tests.test_rm_cost import add_part, project
@@ -21,8 +21,23 @@ def bracket(code="TD"):
     return add_part(project(code), "example_bracket_revA.step", "Galvanised steel GI", "sheet_metal_multistage", f"{code}-1")
 
 
+def test_blanking_and_piercing_of_a_bracket_are_one_die():
+    pid = bracket("TD0")
+    tools = client.get(f"/api/parts/{pid}/tool-design").json()["tools"]
+    assert [t["key"] for t in tools] == ["blank_pierce", "bend"]
+    die = {c["name"]: c for c in tools[0]["components"]}
+    assert die["Die plate (cutting post, lower)"]["material"] == "D2 (1.2379)" and die["Piercing punch Ø8.50"]["qty"] == 6
+    # the drawing of the cutting post has its dowel holes and the threads of its screws in the hole table, and its own outline
+    post = next(c for c in register.tool_designs(pid)[2][0][1]["components"] if c.name.startswith("Die plate"))
+    labels = [h["label"] for h in post.holes]
+    assert post.drawing == "plate" and sum("dowel" in x for x in labels) == 2 and sum("tapped" in x for x in labels) >= 2
+    names = [n for n in zipfile.ZipFile(io.BytesIO(client.get(f"/api/parts/{pid}/tool-design.zip", params={"die": "blank_pierce"}).content)).namelist()]
+    assert any("_03_Die_plate" in n and n.endswith(".dxf") for n in names)
+
+
 def test_every_die_stage_is_designed_with_its_parts():
     pid = bracket("TD1")
+    assert client.put(f"/api/parts/{pid}", json={"sheet_inputs": {"club": "off"}}).status_code == 200      # one die per operation
     r = client.get(f"/api/parts/{pid}/tool-design")
     assert r.status_code == 200, r.text
     tools = r.json()["tools"]
@@ -39,6 +54,7 @@ def test_every_die_stage_is_designed_with_its_parts():
 
 def test_release_pack_has_3d_of_every_part_and_drawings():
     pid = bracket("TD2")
+    assert client.put(f"/api/parts/{pid}", json={"sheet_inputs": {"club": "off"}}).status_code == 200
     r = client.get(f"/api/parts/{pid}/tool-design.zip", params={"die": "blank"})
     assert r.status_code == 200, r.text
     z = zipfile.ZipFile(io.BytesIO(r.content))

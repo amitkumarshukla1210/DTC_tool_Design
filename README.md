@@ -2771,6 +2771,32 @@ Two heavy processes at most run side by side, below the priority of the pages. T
   that turns in under the web needs a cam or must be closed last.
 - Tests: `tests/test_die_motion.py`, `tests/test_clamping.py`, `tests/test_stage_drawings.py` (parts: `tests/press_parts.py`).
 
+## Clubbing rule: operations made together in one stage die (26 Dec 2026)
+Before, every operation and every bend direction had its own stage die: a folded tray needed five dies and five strokes. Now one rule
+(`die_club.py`) decides for every sheet-metal part on stage dies, and everything after it follows the same plan (`die_cost.plan`).
+
+| Operations | Together? |
+|---|---|
+| Blanking + piercing | Yes, one compound die, when the walls hole to edge and hole to hole are at least `club_wall_t_factor` × t and `club_wall_min_mm` |
+| Bends that go the same way, also on all four sides | Yes, one die, when the flanges do not touch in the flat sheet (`club_flange_gap_mm`, open corners) |
+| Rib / edge forming + tabs that are bent while the sheet is flat | Yes, one die |
+| Bends of opposite direction; a bend on another bend's flange | No |
+| Holes pierced after a draw; drawing, trimming, side piercing with anything else | No |
+
+- **Always checked:** the forces of the club added × press safety must fit a press, and that press must cost less per hour than the presses of the separate
+  dies together. Limits: Master data → Parameters `club_*` (EXAMPLE); `club_on` = 0 switches the rule off for all parts.
+- **Per part:** Strip layout → *Dies: which operations are made together* shows every die, its force and press, and the reason of every yes and no. The button
+  *One die for each operation* switches it off for the part (`sheet_inputs.club`).
+- **Compound die in 3D** (`die_compound.py`): cutting post below with the piercing openings, cutting ring, piercing punches and spring knock-out pad above, strip
+  stripper on springs. One bending die for walls on all sides: steels and punches end before the neighbour's corner, the pad is a frame.
+- **A clubbed die is a new die:** its key joins the old ones (`blank_pierce`, `bend_bend2`), so an FEA correction or a typed line of a single die never applies to it.
+  A stored tool cost keeps the dies it was made with until it is calculated again.
+- **Follows the rule:** design analysis, strip layout, stage drawings, forming report, tool design, FEA, tool BOM and cost (with dies and cost before / after), part
+  cost, progressive comparison, machine need, family dies (dies are paired only when the parts have the same operations at each position), output pack.
+- **Part cost of stage dies:** one stroke per die (before: one per operation, so two bending dies counted once), at the average hour rate of the dies' own presses
+  (before: every stroke at the press of the first die). A production machine chosen on the part keeps its own rate.
+- New BOM rows: *Knock-out pad*, *Die plate extra height*, *Stripper springs and stop bolts* (compound die, EXAMPLE). Tests: `tests/test_die_club.py`.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

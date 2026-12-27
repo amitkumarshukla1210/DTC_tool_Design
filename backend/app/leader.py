@@ -116,9 +116,11 @@ def machine_need(parts: dict) -> dict:
         if not vol:
             continue
         oee = (params.get("oee_pct") or 100) / 100
-        hours[tr["machine"]] += vol / pph / oee
-        info[tr["machine"]] = {"country": pc["country"], "as_of": pc["as_of"],
-                               "available_h": params["working_days"] * params["shifts_per_day"] * params["hours_per_shift"]}
+        presses = tr.get("presses") or [tr["machine"]]       # stage dies: the strokes are shared by the presses of the dies
+        for mid in presses:
+            hours[mid] += vol / pph / oee / len(presses)
+            info[mid] = {"country": pc["country"], "as_of": pc["as_of"],
+                         "available_h": params["working_days"] * params["shifts_per_day"] * params["hours_per_shift"]}
     out, total, example = [], 0.0, False
     for mid, h in sorted(hours.items()):
         i = info[mid]

@@ -318,6 +318,9 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
                              "tab's own window. Its edges also cut the tab free on three sides (lancing): keep it short and guided.")
             ww = max(ww, rules("tab_punch_min_mm", 0.5))
         ds_w = rules("forming_steel_w_mm")
+        for q in fl:                                             # the opposite flange is formed in the same stroke: half the web for each steel
+            if q["i"] in bend_ids and q["i"] != i and q["orient"] == o and q["side"] == -s and min(q["span"][1], f["span"][1]) > max(q["span"][0], f["span"][0]):
+                ds_w = min(ds_w, (abs(q["at"] - f["at"]) - dev / 2 - float(k["fp"]["bends"][q["i"]].get("developed_mm") or 0) / 2) / 2)
         sl = _slope(f, r_in, dev, t)
         reach = (sl["tip"] + 1) if sl else r_in + t * (1 + wc)   # how far the formed flange stands out from the bend edge
         if f.get("up", -1) > 0:
@@ -325,6 +328,21 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
                          "half, wiping punch in the lower half); the steels shown are for a downward bend. Stage dies turn the part over instead.")
         steel = _rect(u0, u1, v_e - s * ds_w, v_e + s * (sl["over"][-1][0] + gap if sl else 0.0), o)
         wiper = _rect(u0, u1, v_e + s * 0.5, v_e + s * sl["over"][-1][0], o) if sl else _rect(u0, u1, v_face, v_face + s * ww, o)
+        if not sl:                                               # bends along x and y in one die: the steels meet at the corners of the web
+            clear = Polygon(steel)
+            for x_k, other in k.setdefault("steels", []):
+                clear = clear.difference(other) if abs(x_k - x_st) < 1e-6 else clear
+            clear = max(_pieces(clear, 0.0), key=lambda g_: g_.area, default=None)
+            if clear is not None and clear.area > 0:
+                steel = _pts_of(clear)
+            for q in fl:                                          # and stop where the web ends at the bend of the other steel
+                if q["i"] in bend_ids and q["orient"] != o:
+                    dq, qv = float(k["fp"]["bends"][q["i"]].get("developed_mm") or 0), q["at"] + (k["oy"] if o == "y" else k["ox"] + x_st)
+                    e_, qu = qv - q["side"] * dq / 2, (k["ox"] + x_st) if o == "y" else k["oy"]
+                    zone = _rect(q["span"][0] + qu - 5, q["span"][1] + qu + 5, e_, e_ + q["side"] * (q["length_mm"] + dq + 5), q["orient"])
+                    rest = max(_pieces(Polygon(steel).difference(Polygon(zone)), 0.0), key=lambda g_: g_.area, default=None)
+                    steel = _pts_of(rest) if rest is not None else steel
+        k.setdefault("steels", []).append((x_st, Polygon(steel)))
         lip = (k.get("prior") or {}).get("lips", {}).get(i)
         straight = None
         if lip and lip["same_line"]:
@@ -441,8 +459,12 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
     for n_, pad in enumerate(_pieces(clamp_area), start=1):
         pts = _pts_of(pad)
         x0, y0, x1, y1 = pad.bounds
+        solid_ = _prism(_move(pts, -x0, -y0), 0, pad_top - pad_bot)
+        frame = [list(r_.coords) for r_ in pad.interiors if Polygon(r_).area > 100]           # bends all round: a frame along them, open over the web
+        for r_ in frame:
+            solid_ = solid_.cut(_prism(_move(r_, -x0, -y0), -1, pad_top - pad_bot + 2))
         comps.append(Comp(f"Pressure pad (station {no}" + (f", {n_})" if len(pads) > 1 else ")"),
-                          _prism(_move(pts, -x0, -y0), 0, pad_top - pad_bot).val(), [(x0, y0, pad_bot)], material=pm, hardness=ph,
+                          solid_.val(), [(x0, y0, pad_bot)], material=pm, hardness=ph,
                           color="plate", size=(x1 - x0, y1 - y0, pad_top - pad_bot), drawing="solid",
                           notes=["Spring loaded: clamps the web on the die steel before the wiping punch touches the flange",
                                  "Retained by stripper bolts in the punch holder"]))
@@ -453,6 +475,8 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
         n_sp = max(min(int(rules("pad_springs")), int(span // (sod + 5))), 1)      # springs side by side, not touching
         spots = [(x0 + span * (j + 0.5) / n_sp, c_.y) if long_ else (c_.x, y0 + span * (j + 0.5) / n_sp) for j in range(n_sp)]
         spots = [p for p in spots if pad.buffer(-0.2 * sod).contains(Point(p))] or [(c_.x, c_.y)]
+        if frame or len({f_["orient"] for f_ in fl if f_["i"] in bend_ids}) > 1:              # clamps along x and y: springs all round
+            spots = _spread(Polygon(pts).buffer(-(sod / 2 + 0.6)).intersection(pad.buffer(-0.2 * sod)), max(4, 2 * int(rules("pad_springs"))), sod + 6) or spots
         for (x, y) in spots:
             k["hp"].hole(x + DL / 2, y + DW / 2, sod + 1, "thru", f"Ø{sod + 1:g} spring pocket (pressure pad)")
         comps.append(Comp(f"Die spring Ø{sod:g} × {sl_:g} (pad, station {no})",
@@ -1493,8 +1517,8 @@ def review(des: dict, fp: dict, die: dict) -> list[dict]:
         add("Every hole pierced", n >= holes and holes > 0, f"{holes} hole(s) in the flat part, {n} piercing punch(es)")
     formed = bool(die.get("progressive")) and any(c.name.startswith("Cut-off punch") for c in comps)
     if ops & {"blank", "trim"} and not formed:
-        n = count("Blanking punch")
-        add("Outline cut", n >= 1, f"{n} blanking punch(es)")
+        n, post = count("Blanking punch"), count("Die plate (cutting post")
+        add("Outline cut", n + post >= 1, "cutting post and cutting ring (compound die)" if post else f"{n} blanking punch(es)")
     if formed:
         n, m = count("Notching punch"), count("Cut-off punch")
         add("Outline cut (notch + cut-off)", n >= 1 and m >= 1, f"{n} notching punch(es), {m} cut-off punch(es): the part rides on a "
@@ -2103,6 +2127,26 @@ def _flat_bottom(s, margin: float):
         return None
     p = p if p.geom_type == "Polygon" else max(p.geoms, key=lambda g: g.area)
     return [list(c) for c in p.exterior.coords] if min(p.bounds[2] - p.bounds[0], p.bounds[3] - p.bounds[1]) >= margin else None
+
+
+def _spread(room, want: int, gap: float) -> list:
+    """Places for springs inside an area, spread as far from each other as they can be."""
+    if room.is_empty:
+        return []
+    pts = []
+    for g in getattr(room, "geoms", [room]):
+        n = max(8, int(g.exterior.length / 15))
+        pts += [g.exterior.interpolate(i / n, normalized=True) for i in range(min(n, 200))]
+    c = room.centroid
+    pts.sort(key=lambda p: -p.distance(c))
+    got = []
+    while pts and len(got) < want:
+        best = pts[0] if not got else max(pts, key=lambda p: min(p.distance(q) for q in got))
+        if got and min(best.distance(q) for q in got) < gap:
+            break
+        got.append(best)
+        pts.remove(best)
+    return [(p.x, p.y) for p in got]
 
 
 def _pad_springs(rules, pts, z0: float, z1: float, name: str) -> Comp:

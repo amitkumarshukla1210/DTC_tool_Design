@@ -64,7 +64,7 @@ def test_every_calculation_ends_on_the_value_of_its_row():
     assert any("force" in r["label"].lower() and "×" in r["calc"] for r in worked)
     # the design force says how it comes from the stages
     force = next(r for s in a["sections"] for r in s["rows"] if r["name"] == "Design force")
-    assert force["note"].startswith("one stage per press: largest stage") and force["note"].endswith(f"= {force['value']:.2f} t")
+    assert force["note"].startswith("one press per die: largest Die ") and force["note"].endswith(f"= {force['value']:.2f} t")
     press = [r for r in groups["Force and machine"]["rows"] if r["label"].startswith("Press force needed")]
     assert press and all(r["calc"].startswith("die_force_t ") and "× safety 1.25" in r["calc"] for r in press)
 

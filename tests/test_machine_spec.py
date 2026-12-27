@@ -67,6 +67,6 @@ def test_press_check_for_a_die():
     pid = bracket("MS7")
     client.put(f"/api/parts/{pid}/machine", json={"spec": {"tonnage_t": 30, "bolster_l_mm": 1000, "bolster_w_mm": 600}})
     r = client.get(f"/api/parts/{pid}/machine-check").json()
-    assert len(r["tools"]) == 3
+    assert len(r["tools"]) == 2                             # blanking + piercing in one die, bending
     blank = [c for c in r["check"] if c["tool"].startswith("Die 1") and c["what"] == "Tonnage"][0]
     assert not blank["ok"]                                  # blanking needs about 62 t

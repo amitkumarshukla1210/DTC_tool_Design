@@ -1431,8 +1431,9 @@ function sheetBlock(p) {
     <div class="table-wrap"><table class="cost-table"><thead><tr><th>#</th><th>Operation</th><th class="num">Force (t)</th><th class="num">Stage weight (g)</th><th>Press</th></tr></thead><tbody>
     ${s.operations.map((o) => `<tr><td>${o.n}</td><td>${esc(o.name)}</td><td class="calc num">${fmt(o.force_t, 1)}</td><td class="calc num">${fmt(o.stage_weight_g, 1)}</td>
       <td>${o.press ? esc(o.press.machine_id || "none large enough") : ""}</td></tr>`).join("")}
-    <tr class="total"><td></td><td>Total × safety ${fmt(s.safety_factor, 2)}</td><td class="calc num">${fmt(s.design_force_t, 1)}</td><td></td>
+    <tr class="total"><td></td><td>${s.mode === "progressive" ? "Total" : "Largest die"} × safety ${fmt(s.safety_factor, 2)}</td><td class="calc num">${fmt(s.design_force_t, 1)}</td><td></td>
       <td>${pr ? esc(pr.machine_id ? `${pr.machine_id} (${fmt(pr.tonnage_t)} t)` : "none large enough") : ""}</td></tr></tbody></table></div>
+    ${clubBox(p)}
     ${s.blank?.options?.length ? `<h4>Blank (developed for the best material yield)</h4><div class="table-wrap"><table class="cost-table" data-nofilter>
       <thead><tr><th>Option</th><th class="num">Blank L × W (mm)</th><th class="num">Material yield</th><th>How</th></tr></thead><tbody>
       ${s.blank.options.map((o) => `<tr class="${o.name === s.blank.chosen ? "total" : ""}"><td>${o.name === s.blank.chosen ? "✔ " : ""}${esc(o.name)}</td>
@@ -1578,9 +1579,38 @@ function layoutBlock(p) {
       <a class="link" href="/api/parts/${p.id}/sheet-layout/tool-pack.pdf">Tool pack PDF</a></p>`;
 }
 
+// Clubbing of stage dies: which operations are made together in one die, which are not, and why; suggested, can be switched off
+function clubBox(p) {
+  const s = p.sheet;
+  if (s.mode === "progressive" || !s.stage_dies?.length) return "";
+  const off = p.sheet_inputs?.club === "off";
+  return `<h4>Dies: which operations are made together</h4>
+    <div class="table-wrap"><table class="cost-table" id="clubDies" data-nofilter><thead><tr><th>Die</th><th class="num">Force (t)</th><th class="num">With safety (t)</th><th>Press</th></tr></thead><tbody>
+    ${s.stage_dies.map((d) => `<tr><td><b>${esc(d.name)}</b></td><td class="calc num">${fmt(d.force_t, 1)}</td><td class="calc num">${fmt(d.design_force_t, 1)}</td>
+      <td>${esc(d.press.machine_id || "none large enough")}</td></tr>`).join("")}</tbody></table></div>
+    ${s.clubbing?.length ? `<div class="table-wrap"><table class="cost-table" id="clubWhy" data-nofilter><thead><tr><th>Operations</th><th>Result</th><th>Why</th></tr></thead><tbody>
+    ${s.clubbing.map((c) => `<tr><td>${esc(c.what)}</td><td><b>${esc(c.result)}</b></td><td>${esc(c.why)}</td></tr>`).join("")}</tbody></table></div>` : ""}
+    <p><button type="button" class="btn btn-outline small" data-club="${off ? "auto" : "off"}">${off ? "Make operations together (suggested)" : "One die for each operation"}</button>
+      <span class="note">${off ? "You chose one die for each operation." : "The software joins operations when the walls, the direction, the press and the press cost allow it."} The dies, drawings and costs follow.</span></p>
+    <p class="status" id="clubStatus"></p>`;
+}
+ROOT.addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-club]");
+  if (!b || !part) return;
+  b.disabled = true;
+  status($("clubStatus"), "Working out the dies…");
+  try {
+    await api(`/api/parts/${part.id}`, { method: "PUT", body: JSON.stringify({ sheet_inputs: { ...(part.sheet_inputs || {}), club: b.dataset.club } }) });
+    await openPart(part.id);
+  } catch (err) {
+    b.disabled = false;
+    status($("clubStatus"), err.message, "error");
+  }
+});
+
 // Die type, large and bold right after the strip layout (owner, 25 Dec 2026): the tool design, the stage drawings, the strip and
 // the costs follow it. One is suggested; the other can be chosen any time.
-const DIE_TYPES = { multi_stage: ["Stage type", "One die for each operation. The part is moved from die to die."],
+const DIE_TYPES = { multi_stage: ["Stage type", "Several dies. Operations that can be made together share one die."],
   progressive: ["Progressive", "One die with all stations. The strip moves one step at every stroke."] };
 function dieTypeBox(p) {
   const s = p.sheet, chosen = p.sheet_inputs?.mode;
@@ -1613,6 +1643,7 @@ ROOT.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = new FormData(e.target);
   const inputs = {};
+  if (part.sheet_inputs?.club) inputs.club = part.sheet_inputs.club;
   if (part.sheet_inputs?.mode) inputs.mode = part.sheet_inputs.mode;                // chosen with the Die type buttons
   for (const k of ["draw_depth_mm", "bend_radius_mm"]) if (f.get(k) !== "") inputs[k] = Number(f.get(k));
   // your sequence: the edited one, else the one saved before (unless Reset to suggested was clicked)
@@ -1694,7 +1725,9 @@ let bomChoices = null;
 function diesTable(tr) {
   const cur = tr.currency;
   const tv = (id, text) => (tr.nodes[id] ? `<button type="button" class="tv" data-tooltrace="${id}">${text}</button>` : text);
-  return `<h4 class="block-title">Dies suggested (${tr.mode === "progressive" ? "progressive die" : "one die per operation"})</h4>
+  return `<h4 class="block-title">Dies suggested (${tr.mode === "progressive" ? "progressive die" : `${tr.dies.length} stage dies`})</h4>
+    ${tr.club?.saving_inr != null ? `<p class="note"><b>${tr.club.dies} dies instead of ${tr.club.dies_before}</b>: tool cost ${rs(tr.club.value_inr, 0)} instead of ${rs(tr.club.before_inr, 0)},
+      saving ${rs(tr.club.saving_inr, 0)}. Which operations are made together, and why: Sheet-metal tools.</p>` : ""}
     <div class="table-wrap"><table class="cost-table" data-nofilter><thead><tr><th>Die</th><th>Operations</th><th>Die set</th><th>Die plate (mm)</th>
       <th>Press (force)</th><th class="num">Tool cost (${esc(cur)})</th><th>Download</th></tr></thead><tbody>
     ${tr.dies.map((d) => `<tr><td><b>${esc(d.name)}</b></td><td>${esc(d.op_names.join(", "))}</td>
@@ -1707,7 +1740,7 @@ function diesTable(tr) {
         <a class="link" href="/api/parts/${part.id}/tool-cost/export.xlsx?die=${encodeURIComponent(d.key)}">Excel</a></td></tr>`).join("")}
       <tr class="total"><td colspan="5">All dies</td><td class="calc num">${tv(tr.root, fmt(tr.value, 0))}</td>
       <td><a class="link" href="/api/parts/${part.id}/tool-cost/export.pdf">PDF</a> · <a class="link" href="/api/parts/${part.id}/tool-cost/export.xlsx">Excel</a></td></tr></tbody></table></div>
-    <p class="note">The die split follows the operations in order and the die type (Sheet-metal tools). Change them there; the dies follow.
+    <p class="note">The die split follows the operations in order, the die type and which operations are made together (Sheet-metal tools). Change them there; the dies follow.
       <b>Download stage-wise:</b> PDF / Excel of one die (its BOM with grade, make, part numbers), or of all dies (a page / sheet per die).
       Blank DXF, strip DXF and the tool pack PDF are under <i>Sheet-metal tools → Blank and strip layout</i>.</p>`;
 }
@@ -1965,7 +1998,8 @@ function simResultBox(p) {
   if (s.problem) return `<div class="card sim-result"><b>Forming simulation</b> · ${esc(s.problem)}</div>`;
   const b = s.blank || {};
   const chosen = (b.options || []).find((o) => o.name === b.chosen);
-  const presses = s.mode === "progressive" ? [s.press["all stations"]] : s.operations.map((o) => o.press);
+  const dies = s.mode !== "progressive" && s.stage_dies?.length ? s.stage_dies : s.operations;
+  const presses = s.mode === "progressive" ? [s.press["all stations"]] : dies.map((o) => o.press);
   const noPress = presses.some((x) => x && !x.machine_id);
   const issues = s.problems.map((x) => x.message);
   const comment = issues.join(" ");
@@ -1973,7 +2007,7 @@ function simResultBox(p) {
       <span class="badge ${issues.length ? "missing" : "status"}">${issues.length ? `${issues.length} correction(s) required` : "No corrections required"}</span>
     <ul class="sim-list">
       <li>Blank: <b>${esc(b.method || "")}</b> ${fmt(b.length, 1)} × ${fmt(b.width, 1)} mm${chosen ? ` · material yield <b>${fmt(chosen.yield_pct, 1)} %</b>` : ""}</li>
-      <li>Stages: ${s.operations.map((o) => `${esc(o.name)} ${fmt(o.force_t, 1)} t${o.press ? ` → ${esc(o.press.machine_id || "no press")}` : ""}`).join(" · ")}
+      <li>Stages: ${dies.map((o) => `${esc(o.name)} ${fmt(o.force_t, 1)} t${o.press ? ` → ${esc(o.press.machine_id || "no press")}` : ""}`).join(" · ")}
         ${s.mode === "progressive" ? ` · all stations ${fmt(s.design_force_t, 1)} t → ${esc(s.press["all stations"]?.machine_id || "no press")}` : ""}</li>
       <li>Formability checks: ${issues.length ? issues.map(esc).join("; ") : "all passed (bend radius, hole size and distance, draw ratio, springback)"}${noPress ? " · <b>no press large enough</b>" : ""}</li>
     </ul>
