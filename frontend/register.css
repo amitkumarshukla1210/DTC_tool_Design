@@ -53,6 +53,7 @@ fieldset.sub legend { font-size: 11.5px; font-weight: 700; text-transform: upper
   border: 1px solid var(--input-cell-border); border-radius: 6px; }
 .status { min-height: 1.3em; font-size: 13px; color: var(--grey); margin-top: 8px; }
 .status.error { color: var(--danger); }
+.status.run-error { background: #374151; color: #fff; border-radius: 6px; padding: 8px 12px; }
 .status.ok { color: var(--brand-dark); }
 .note { font-size: 12.5px; color: var(--grey); margin-top: 8px; }
 .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 10px; font-size: 12.5px; color: var(--grey); }

@@ -110,7 +110,7 @@ def _press_ok(rows: list[dict], sheet: dict) -> tuple[bool, str]:
     sf = float(sheet.get("safety_factor") or 1.0)
     force = sum(r["force_t"] for r in rows)
     big = press_for(force * sf)
-    text = f"{' + '.join(f'{r['force_t']:.1f}' for r in rows)} t × {sf:g} = {force * sf:.1f} t"
+    text = f"{' + '.join(format(r['force_t'], '.1f') for r in rows)} t × {sf:g} = {force * sf:.1f} t"
     if not big["machine_id"]:
         return False, f"{text}: no press takes it (largest {big['biggest_t']:g} t)"
     ids = [press_for(r["force_t"] * sf)["machine_id"] for r in rows]

@@ -801,7 +801,7 @@ def po_pack_pdf(des: dict, fea: dict | None = None) -> bytes:
                  ["3. Material", f"{s['material']}, thickness {s['foil_t_mm']:g} mm, width {dd['foil_w']:g} mm"],
                  ["4. Die structure", "Progressive draw type: " + " → ".join(x["name"] for x in des["stations"])],
                  ["   Die size", f"{dd['die_l']:g} × {dd['die_w']:g} mm, die set {d['base']['size_code']} ({dd['base_l']:g} × {dd['base_w']:g} mm), "
-                                f"die height in closed condition {dd["shut_h"]:g} mm, weight ≈ {dd.get("weight_kg") or 0:,.0f} kg; feed {d['die']['feed_mm']:g} mm; {int(d['die']['holes_per_stroke'])} holes per stroke"],
+                                f"die height in closed condition {dd['shut_h']:g} mm, weight ≈ {dd.get('weight_kg') or 0:,.0f} kg; feed {d['die']['feed_mm']:g} mm; {int(d['die']['holes_per_stroke'])} holes per stroke"],
                  ["   Cutting parts", "; ".join(sorted({f"{p['name']}: {p['material']} {p['hardness']}".strip() for p in des["parts"]
                                                         if p["material"] and p["shape"] != "plate" and not p["std"]}))],
                  ["5. Trial material", f"{prm('trials'):g} try-outs × {prm('trial_shots_each'):,.0f} strokes, foil supplied by the buyer"],

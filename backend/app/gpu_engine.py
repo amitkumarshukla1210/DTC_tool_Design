@@ -8,9 +8,9 @@ Modes
     gcloud   a Google Cloud GPU server (gpu_worker/server.py) at a URL, protected by an API key; with a service-account
              JSON the Start / Stop buttons switch the server's machine on and off
 
-Secrets (API key, password, service-account JSON) are kept only in config/gpu_settings.json and
-config/gpu_service_account.json on this laptop (both in .gitignore), never in GitHub or the project database; the page only
-ever shows the last 4 characters of the key.
+Secrets (API key, password, service-account JSON) are kept only in gpu_settings.json and gpu_service_account.json on this
+laptop, in DTC_Data/config (config/ of the app without the Windows kit), never in GitHub, a backup or the project database;
+the page only ever shows the last 4 characters of the key.
 
 Results: every job's ZIP is saved in the Results folder (storage folder → Results → <part code>) as <part code>_v1.zip,
 _v2.zip, ... - one more version per run, never overwritten."""
@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import time
 import urllib.error
@@ -40,19 +41,51 @@ class GpuError(RuntimeError):
 
 # ---------- settings (local file only) ----------
 
+CFG_FILE, SA_FILE = "gpu_settings.json", "gpu_service_account.json"
+
+
 def config_dir() -> Path:
-    return Path(os.environ.get("DTC_GPU_CONFIG_DIR") or ROOT / "config")
+    """DTC_GPU_CONFIG_DIR, else DTC_Data/config (Windows kit), else config/ of the app. The app folder itself is replaced by
+    every update: settings kept there were gone after it."""
+    if os.environ.get("DTC_GPU_CONFIG_DIR"):
+        return Path(os.environ["DTC_GPU_CONFIG_DIR"])
+    data = os.environ.get("DTC_DATA_FOLDER")
+    return Path(data) / "config" if data else ROOT / "config"
+
+
+def _bring_over() -> None:
+    """Settings saved by a version before Dec 2026: copied once into DTC_Data/config, from the app's config folder, else from the
+    newest DTC_Old version that has them. Done here and not by the kit, because the first update is run by the old kit."""
+    data = os.environ.get("DTC_DATA_FOLDER")
+    if os.environ.get("DTC_GPU_CONFIG_DIR") or not data or (config_dir() / CFG_FILE).exists():
+        return
+    when = lambda p: (re.findall(r"(\d{8}-\d{6})$", p.parent.name) or [""])[0]                # noqa: E731 - <app>-<date>-<time>
+    old = sorted((Path(data).parent / "DTC_Old").glob("*/config"), key=when, reverse=True)
+    src = next((d for d in [ROOT / "config", *old] if (d / CFG_FILE).exists() or (d / SA_FILE).exists()), None)
+    if src is None:
+        return
+    try:
+        config_dir().mkdir(parents=True, exist_ok=True)
+        for name in (SA_FILE, CFG_FILE):                    # the settings last: once they are there, nothing is copied again
+            if (src / name).exists() and not (config_dir() / name).exists():
+                tmp = config_dir() / f"{name}.{uuid.uuid4().hex}.tmp"
+                shutil.copyfile(src / name, tmp)
+                os.chmod(tmp, 0o600)
+                tmp.replace(config_dir() / name)
+    except OSError:                                         # tried again at the next call
+        pass
 
 
 def _cfg_path() -> Path:
-    return config_dir() / "gpu_settings.json"
+    return config_dir() / CFG_FILE
 
 
 def _sa_path() -> Path:
-    return config_dir() / "gpu_service_account.json"
+    return config_dir() / SA_FILE
 
 
 def load() -> dict:
+    _bring_over()
     try:
         d = json.loads(_cfg_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -125,6 +158,7 @@ def save_service_account(text: str) -> dict:
 
 
 def _service_account() -> dict | None:
+    _bring_over()
     try:
         return json.loads(_sa_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -446,15 +480,24 @@ def run_remote(part_id: int, progress=lambda pct, text: None, poll_s: float = 3,
 def run_job(part_id: int, progress=lambda pct, text: None, user=None, poll_s: float = 3) -> dict:
     """GPU engine first (when Ready); when it is not ready or the job fails, this laptop makes the pack as before. Either way
     the ZIP is saved as the next version in the Results folder. Returns {where, file, version, note}."""
-    note = ""
+    from . import sim_jobs
+    why = ""
     if load()["mode"] != "off":
         try:
             out = run_remote(part_id, progress, poll_s=poll_s)
             return {"where": "gpu", "file": out.name, "version": _vno(out), "note": ""}
         except GpuError as exc:
-            note = f"GPU engine not used ({exc}): made on this laptop."
-            progress(1, note)
-    return _run_local(part_id, progress, note, user)
+            why = f"GPU engine not used ({str(exc).rstrip('.')})"
+            progress(1, f"{why}. Now making it on this laptop.")
+    try:
+        # "made on this laptop" is said only with the finished pack (before, it was said here, also when the laptop then failed)
+        return _run_local(part_id, progress, f"{why}: made on this laptop." if why else "", user)
+    except sim_jobs.Stopped:
+        raise
+    except Exception as exc:
+        if not why:
+            raise
+        raise GpuError(f"Nothing was made. {why}. The laptop did not make it either: {exc}") from exc
 
 
 def _run_local(part_id: int, progress, note: str, user=None) -> dict:
@@ -468,7 +511,7 @@ def _run_local(part_id: int, progress, note: str, user=None) -> dict:
             break
         time.sleep(2)
     if cur.get("status") != "done" or not cur.get("zip_file_id"):
-        raise GpuError(f"The pack was not made: {cur.get('status')} {cur.get('step') or ''}")
+        raise GpuError(f"The pack was not made: {cur.get('status')} {cur.get('error') or cur.get('step') or ''}")
     from . import file_store
     data = output_pack.zip_bytes(part_id, p["id"]) if hasattr(output_pack, "zip_bytes") else _pack_zip(part_id, p["id"])
     code = register.part_detail(part_id, with_rm=False).get("part_code") or f"part{part_id}"

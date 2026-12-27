@@ -216,6 +216,32 @@ def test_wrong_key_or_failed_job_falls_back_to_this_laptop(live_worker, monkeypa
     assert gpu_engine.run_job(pid)["where"] == "laptop" and "not ready" in local[-1]
 
 
+def test_when_both_fail_both_reasons_are_shown_and_nothing_is_called_made(live_worker, monkeypatch):
+    """Bug 4 (Dec 2026): the status said "made on this laptop", but the laptop was Blocked and made nothing."""
+    from backend.app import output_pack, sim_jobs, step_revs
+    pid = _part()
+    client.put("/api/admin/gpu", json={"mode": "gcloud", "url": live_worker, "api_key": KEY})
+    _fake_pack(monkeypatch, fail=True)
+    monkeypatch.setattr(output_pack, "start", lambda *a, **k: (_ for _ in ()).throw(step_revs.Blocked({"message": "Blocked: FEA is Fail"})))
+    said = []
+    with pytest.raises(gpu_engine.GpuError) as e:
+        gpu_engine.run_job(pid, lambda p, t: said.append(t), poll_s=0.02)
+    assert "Gmsh crashed" in str(e.value) and "Blocked: FEA is Fail" in str(e.value)
+    assert not any("made on this laptop" in t.lower() for t in [*said, str(e.value)]), said
+    assert any("Now making it on this laptop" in t for t in said)
+    j = sim_jobs.wait(client.post(f"/api/parts/{pid}/run-job").json()["id"], 60)          # what the page gets
+    assert j["status"] == "failed" and "Gmsh crashed" in j["error"] and "Blocked: FEA is Fail" in j["error"]
+    assert gpu_engine.versions("GPU-1") == []
+
+
+def test_blocked_with_the_gpu_off_says_only_the_blocked_reason(monkeypatch):
+    from backend.app import output_pack, step_revs
+    pid = _part()
+    monkeypatch.setattr(output_pack, "start", lambda *a, **k: (_ for _ in ()).throw(step_revs.Blocked({"message": "Blocked: FEA is Fail"})))
+    with pytest.raises(step_revs.Blocked):
+        gpu_engine.run_job(pid)
+
+
 def test_mode_off_runs_on_this_laptop(monkeypatch):
     pid = _part()
     local = []
@@ -337,3 +363,24 @@ def test_real_job_on_the_worker():
                                     "fields": {"material": "Aluminium 6061-T6 bar", "process": "machined", "annual_volume": 5000}})
     z = zipfile.ZipFile(BytesIO(data))
     assert name.endswith(".zip") and len(z.namelist()) > 3
+
+
+def test_real_sheet_metal_job_makes_the_die_files(monkeypatch):
+    """Bug 2 (Dec 2026): a sheet-metal job on the GPU server. The files are looked at one by one: a pack is also "done" when its
+    die files could not be made. (Run on Python 3.10 too: that is what the server has.) Without the FEA, which has its own tests."""
+    import zipfile
+    from io import BytesIO
+
+    from backend.app import output_pack
+    monkeypatch.setitem(output_pack.CATALOGUE, "sheet_metal", [x for x in output_pack.CATALOGUE["sheet_metal"] if x["group"] != "fea"])
+    data, _ = gpu_job.run(ROOT / "samples" / "large_sheet_channel.step", {
+        "part_code": "GPU-SHEET-1", "file_name": "large_sheet_channel.step",
+        "fields": {"material": "CRCA IS 513 CR1 / D (DC01)", "process": "sheet_metal_multistage", "annual_volume": 100000}})
+    z = zipfile.ZipFile(BytesIO(data))
+    index = z.read(next(n for n in z.namelist() if n.endswith("00 Index.txt"))).decode()
+    bad = [ln.strip() for ln in index.splitlines() if "n/a" in ln or "failed" in ln]
+    assert not [b for b in bad if "part-fix" in b or "die" in b.lower() or "tool" in b.lower() or "stage" in b.lower()], bad
+    names = " ".join(z.namelist()).lower()
+    for ext in (".step", ".dxf", ".pdf", ".zip", ".xlsx"):
+        assert ext in names, ext
+    assert z.testzip() is None

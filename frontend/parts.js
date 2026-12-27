@@ -869,24 +869,44 @@ async function packLoad(p = part) {
     const o = await api(`/api/parts/${p.id}/output-packs`);
     if (part !== p || !$("packOut")) return;
     window.OutputPacks.swap($("packOut"), LIST ? window.OutputPacks.panelHtml(o) : window.OutputPacks.itemsHtml(o));      // keeps your scroll while the pack runs
+    packRunShow(p);
     resultsLoad(p);
     if (window.OutputPacks.busy(o.packs) || o.auto_in_s != null) packTimer = setTimeout(() => packLoad(p), 3000);
   } catch (err) { out.innerHTML = `<p class="status error">${esc(err.message)}</p>`; }
 }
-// GPU engine (Admin → GPU Settings): the same progress bar; the result ZIP is saved as the next version in the Results folder
-async function runJob(p, gpu) {
-  const st = $("runOut");
-  st.innerHTML = `<progress max="100" value="0" style="width:220px"></progress> <span></span>`;
-  const job = await api(`/api/parts/${p.id}/run-job`, { method: "POST" });
-  for (;;) {
-    const j = await api(`/api/parts/${p.id}/sim-jobs/${job.id}`);
-    if (st.querySelector("progress")) { st.querySelector("progress").value = j.pct || 0; st.querySelector("span").textContent = j.text || ""; }
-    if (j.status === "done") break;
-    if (j.status === "failed") throw new Error(j.error || "The job failed.");
-    await new Promise((r) => setTimeout(r, 2000));
+// GPU engine (Admin → GPU Settings): the same progress bar; the result ZIP is saved as the next version in the Results folder.
+// What the line says is kept per part, so it is still there when the panel is drawn again while the job runs.
+// (Named runPackJob: a second runJob further down took its place, and the click did nothing.)
+const packRuns = {};                     // part id -> { state: "running" | "ok" | "error", pct, text }
+function packRunShow(p = part) {
+  const st = $("runOut"), run = p && packRuns[p.id];
+  if (!st || !run || part !== p) return;
+  if (run.state === "running") {
+    st.className = "status";
+    st.innerHTML = `<progress max="100" value="${run.pct || 0}" style="width:220px"></progress> <span>${esc(run.text || "Starting")}</span>`;
+    if ($("pkStart")) $("pkStart").disabled = true;
+  } else {
+    st.textContent = run.text;
+    st.className = run.state === "error" ? "status run-error" : "status ok";
   }
-  await resultsLoad(p);
-  status(st, gpu.state === "ready" || gpu.state === "busy" ? "Made on the GPU engine (or on this laptop if it was not available): saved in the Results folder." : "Made on this laptop: saved in the Results folder.", "ok");
+}
+async function runPackJob(p) {
+  const show = (run) => { packRuns[p.id] = run; if (part && part.id === p.id) packRunShow(part); };
+  show({ state: "running", pct: 0, text: "Starting" });
+  try {
+    const job = await api(`/api/parts/${p.id}/run-job`, { method: "POST" });
+    let j = job;
+    while (j.status !== "done") {
+      if (j.status === "failed" || j.status === "stopped") throw new Error(j.error || j.text || "The job failed.");
+      show({ state: "running", pct: j.pct, text: j.text });
+      await new Promise((r) => setTimeout(r, 2000));
+      j = await api(`/api/parts/${p.id}/sim-jobs/${job.id}`);
+    }
+    const made = j.run_id || {};                                  // what gpu_engine.run_job gives back: where it was made
+    show({ state: "ok", text: `${made.where === "gpu" ? "Made on the GPU engine" : made.note || "Made on this laptop"}: saved in the Results folder${made.version ? ` as v${made.version}` : ""}.`.replace(".:", ":") });
+  } catch (err) {
+    show({ state: "error", text: err.message });
+  }
 }
 async function resultsLoad(p = part) {
   const el = $("resultsOut");
@@ -907,8 +927,8 @@ document.addEventListener("click", async (e) => {
     let gpu = null;
     try { gpu = await api("/api/gpu/status"); } catch (_) { gpu = null; }
     if (gpu && gpu.mode && gpu.mode !== "off") {         // GPU engine on: GPU when ready, else this laptop; ZIP as v1, v2, ...
-      try { await runJob(part, gpu); } catch (err) { status($("runOut"), err.message, "error"); }
-      t.disabled = false;
+      await runPackJob(part);
+      if ($("pkStart")) $("pkStart").disabled = false;       // looked up again: the panel may have been drawn again meanwhile
       packLoad();
       return;
     }

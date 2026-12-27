@@ -3173,6 +3173,11 @@ def _server_startup():
     if auth.server_mode():
         projects_db.engine()
         auth.bootstrap_admin()       # optional: first admin from DTC_ADMIN_PASSWORD; otherwise /setup asks for it
+    try:                                                         # GPU settings of an older version → DTC_Data/config, once
+        from . import gpu_engine
+        gpu_engine.load()
+    except Exception:  # noqa: BLE001 - never stops the app
+        pass
     try:                                                         # stage 60: fin dies of the old Fin dies page → fin parts
         from . import fin_part
         fin_part.move_saved_fin_dies()

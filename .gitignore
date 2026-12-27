@@ -16,4 +16,8 @@ config/gpu_settings.json
 config/gpu_settings.tmp
 config/gpu_service_account.json
 config/password_view.key
+# wherever they are (DTC_Data/config with the Windows kit)
+gpu_settings.json
+gpu_service_account.json
+gpu_*.tmp
 *.service-account.json
