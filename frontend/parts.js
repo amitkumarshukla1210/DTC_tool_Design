@@ -27,7 +27,7 @@ async function init() {
   const f = $("filters").elements;
   f.namedItem("project_id").innerHTML = options(projects.map((p) => ({ code: p.id, name: `${p.code} · ${p.name}` })), "", "All projects");
   f.namedItem("process").innerHTML = options(meta.processes, "", "All");
-  f.namedItem("status").innerHTML = options(meta.statuses, "", "All");
+  f.namedItem("stage").innerHTML = options(meta.stages, "", "All");
   f.namedItem("sourcing").innerHTML = options(meta.sourcing, "", "All");
   const url = new URLSearchParams(location.search);
   if (url.get("project")) f.namedItem("project_id").value = url.get("project");
@@ -96,7 +96,7 @@ async function search() {
       ? `<td class="pick"><input type="checkbox" data-pick="${r.id}" data-code="${esc(r.part_code)}" aria-label="Select ${esc(r.part_code)}"${picked.has(r.id) ? " checked" : ""}${r.deleting ? " disabled" : ""}></td>` : ""}<td>${thumb(r.thumbnail_file_id)}</td>
       <td><b>${esc(r.part_code)}</b></td><td>${esc(r.name)}${r.is_assembly ? ' <span class="badge assy">assembly</span>' : ""}</td>
       <td>${esc(r.rev ?? "")}</td><td>${esc(r.project_code)}</td><td>${esc(nameOf(meta.processes, r.process))}</td>
-      <td>${esc(r.material)}</td><td><span class="badge status">${esc(nameOf(meta.statuses, r.status))}</span></td>
+      <td>${esc(r.material)}</td><td title="${esc(r.at?.result ? `Result: ${r.at.result}` : "")}">${r.at ? `<small class="at-group">${esc(r.at.group)}</small> ${esc(r.at.stage)} <span class="at-rev">- Rev${esc(r.at.rev)}</span>` : ""}</td>
       <td>${esc(nameOf(meta.sourcing, r.sourcing))}</td>
       <td class="calc num">${r.geometry?.volume_cm3 != null ? fmt(r.geometry.volume_cm3, 2) : "—"}</td>
       <td class="calc num">${r.rm_cost_inr != null ? fmt(r.rm_cost_inr, 2) : "—"}${mark(r.rm_is_example)}</td>

@@ -333,3 +333,10 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .delete-ask input { display: block; width: 100%; margin-top: 4px; }
 .delete-ask .say:not(:empty) { background: #374151; color: #fff; border-radius: 6px; padding: 8px 12px; }
 .delete-note .btn { color: #fff; border-color: #fff; background: transparent; }
+/* the parts list fits its frame with the tick and Action columns: headings on two lines, less space between the columns */
+.parts-list th { white-space: normal; padding: 8px 6px; vertical-align: bottom; line-height: 1.25; }
+.parts-list td { padding: 6px; }
+.parts-list td:nth-child(n + 4) { overflow-wrap: anywhere; }
+.parts-list td .btn, .parts-list td .badge, .parts-list td.num { overflow-wrap: normal; white-space: nowrap; }
+.parts-list .at-rev { white-space: nowrap; }
+.parts-list .at-group { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--grey); }

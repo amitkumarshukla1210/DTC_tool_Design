@@ -956,8 +956,8 @@ def _part_query():
 
 def search(q="", project_id=None, process="", status="", sourcing="", rev="", file_missing=None,
            target_min=None, target_max=None, rm_min=None, rm_max=None, rm_missing=None, tool_min=None, tool_max=None,
-           tool_missing=None, sort="part_code", limit=50, offset=0) -> dict:
-    from . import scope
+           tool_missing=None, sort="part_code", limit=50, offset=0, stage="") -> dict:
+    from . import part_stage, scope
     query, r = _part_query()
     conds = []
     g = scope.groups()
@@ -998,6 +998,10 @@ def search(q="", project_id=None, process="", status="", sourcing="", rev="", fi
                           db.parts.c.process.in_(tool_procs), db.parts.c.sourcing.in_(made)))
     if conds:
         query = query.where(and_(*conds))
+    if stage:                                  # the stage is worked out from the stored revisions, not a column
+        with db.engine().connect() as conn:
+            every = [dict(x) for x in conn.execute(query).mappings()]
+        query = query.where(db.parts.c.id.in_([i for i, x in part_stage.reached(every).items() if x["key"] == stage]))
     sort_cols = {"rm_cost": db.parts.c.rm_cost_inr.desc(), "tool_cost": db.parts.c.tool_cost_inr.desc(), "part_code": db.parts.c.part_code, "name": db.parts.c.name, "updated": db.parts.c.updated_at.desc(),
                  "status": db.parts.c.status, "process": db.parts.c.process}
     with db.engine().connect() as conn:
@@ -1006,9 +1010,9 @@ def search(q="", project_id=None, process="", status="", sourcing="", rev="", fi
                             .limit(min(int(limit), 500)).offset(int(offset))).mappings().all()
         example = _rm_example_parts(conn, [x["id"] for x in rows])
         tool_example = _tool_example_parts(conn, [x["id"] for x in rows])
-    going = deleting()
+    going, at = deleting(), part_stage.reached([dict(x) for x in rows])
     return {"total": total, "rows": [_plain(x) | {"rm_is_example": x["id"] in example, "tool_is_example": x["id"] in tool_example,
-                                                  "deleting": x["id"] in going}
+                                                  "deleting": x["id"] in going, "at": at[x["id"]]}
                                      for x in rows], "example_warning": EXAMPLE_WARNING}
 
 
@@ -4185,7 +4189,7 @@ def export_parts_excel(**filters) -> bytes:
     cols = ["part_code", "name", "project_code", "rev", "material", "process", "sourcing", "status", "annual_volume",
             "programme_life_years", "target_piece_cost_inr", "unit_price", "price_currency", "price_source", "price_month",
             "volume_cm3", "bbox_mm", "file", "country", "net_rm_cost_inr", "tool_country", "tool_cost_per_tool_inr",
-            "tool_capex_inr", "updated_at"]
+            "tool_capex_inr", "updated_at", "part_group", "stage"]
     if any(r["rm_is_example"] or r["tool_is_example"] for r in rows):
         _excel_banner(ws, len(cols))
     ws.append(cols)
@@ -4200,7 +4204,7 @@ def export_parts_excel(**filters) -> bytes:
                    r["status"], r["annual_volume"], r["programme_life_years"], r["target_piece_cost_inr"],
                    r["unit_price"], r["price_currency"], r["price_source"], r["price_month"], g.get("volume_cm3"), f"{b.get('length')} x {b.get('width')} x {b.get('height')}" if b else "",
                    "yes" if r["file_id"] else "File missing", r["country"], r["rm_cost_inr"], r["tool_country"],
-                   r["tool_cost_inr"], r["tool_capex_inr"], r["updated_at"]])
+                   r["tool_cost_inr"], r["tool_capex_inr"], r["updated_at"], r["at"]["group"], r["at"]["text"]])
         if r["rm_is_example"] or r["tool_is_example"]:
             for cell in ws[ws.max_row]:
                 cell.fill = EXAMPLE_FILL

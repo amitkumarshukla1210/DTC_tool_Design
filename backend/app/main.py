@@ -595,9 +595,11 @@ def _material_tree() -> list[dict]:
 @app.get("/api/register-meta")
 def register_meta():
     """Choices for the register pages, all from master data."""
+    from . import part_stage
     return {
         "processes": list(register_setup.processes().values()),
         "statuses": register_setup.statuses(),
+        "stages": part_stage.stages(),                  # Status of the parts list: how far the part is in the process flow
         "sourcing": list(register_setup.sourcing().values()),
         "materials": [m["material"] for m in master_data.tables()["Materials"]],
         # main material (Materials → material type) → sub materials (grades), with their codes (stage 53)
@@ -1255,10 +1257,10 @@ def parts_search(q: str = "", project_id: Optional[int] = None, process: str = "
                  rev: str = "", file_missing: Optional[str] = None, target_min: Optional[float] = None,
                  target_max: Optional[float] = None, rm_min: Optional[float] = None, rm_max: Optional[float] = None,
                  rm_missing: Optional[str] = None, tool_min: Optional[float] = None, tool_max: Optional[float] = None,
-                 tool_missing: Optional[str] = None, sort: str = "part_code", limit: int = 50, offset: int = 0):
+                 tool_missing: Optional[str] = None, sort: str = "part_code", limit: int = 50, offset: int = 0, stage: str = ""):
     return register.search(**_filters(q, project_id, process, status, sourcing, rev, file_missing, target_min, target_max,
                                       rm_min, rm_max, rm_missing, tool_min, tool_max, tool_missing),
-                           sort=sort, limit=limit, offset=offset)
+                           sort=sort, limit=limit, offset=offset, stage=stage)
 
 
 @app.get("/api/parts/export.xlsx")
@@ -1266,10 +1268,10 @@ def parts_export(q: str = "", project_id: Optional[int] = None, process: str = "
                  rev: str = "", file_missing: Optional[str] = None, target_min: Optional[float] = None,
                  target_max: Optional[float] = None, rm_min: Optional[float] = None, rm_max: Optional[float] = None,
                  rm_missing: Optional[str] = None, tool_min: Optional[float] = None, tool_max: Optional[float] = None,
-                 tool_missing: Optional[str] = None):
+                 tool_missing: Optional[str] = None, stage: str = ""):
     return _xlsx(register.export_parts_excel(**_filters(q, project_id, process, status, sourcing, rev, file_missing,
                                                          target_min, target_max, rm_min, rm_max, rm_missing,
-                                                         tool_min, tool_max, tool_missing)),
+                                                         tool_min, tool_max, tool_missing), stage=stage),
                  "part_register.xlsx")
 
 
