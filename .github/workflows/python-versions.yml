@@ -1,0 +1,24 @@
+name: Python 3.10 and 3.12
+
+# The GPU server runs Python 3.10 (Ubuntu 22.04), the laptop 3.12: every file must be readable by both.
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Compile every file of the app and the GPU worker
+        run: python -m compileall -q backend gpu_worker

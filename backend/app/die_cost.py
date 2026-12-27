@@ -163,8 +163,9 @@ class _DieRun(_Run):
                             "rules": rules, "die": {"die_l": die_l, "die_w": die_w, "die_h": max(hmin, hfac * self.feat["t"])},
                             "warnings": [], "sizing_rules_are_examples": any(r["is_example"] for r in rules.values())}
         big = sets[-1]
+        cams = f"with cams on {self.die['set_l']:.0f} × {self.die['set_w']:.0f} mm " if self.die.get("set_l") else ""
         raise ValueError(f"{self.die['name']}: no die set in Mould bases (sheet_metal) takes a die plate of "
-                         f"{die_l:.0f} × {die_w:.0f} mm {f"with cams on {self.die['set_l']:.0f} × {self.die['set_w']:.0f} mm " if self.die.get("set_l") else ""}(largest usable area {big['max_insert_length_mm']:g} × "
+                         f"{die_l:.0f} × {die_w:.0f} mm {cams}(largest usable area {big['max_insert_length_mm']:g} × "
                          f"{big['max_insert_width_mm']:g} mm). Add a bigger die set.")
 
     def base_label(self) -> str:

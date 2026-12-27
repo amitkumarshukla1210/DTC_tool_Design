@@ -14,8 +14,8 @@ You can choose one of two remote engines:
 In both cases the engine **switches itself off** 10 minutes after you close the app, or after 30 minutes without a job.
 It never stops in the middle of a job.
 
-> **Keep secrets safe.** The API key, password and service-account file are saved only on your laptop (in the app's
-> `config` folder). They are never sent to GitHub. Do not email or share them.
+> **Keep secrets safe.** The API key, password and service-account file are saved only on your laptop (in
+> `DTC_Data\config`, so an update keeps them). They are never sent to GitHub and are in no backup. Do not email or share them.
 
 ---
 

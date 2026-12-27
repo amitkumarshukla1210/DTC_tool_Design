@@ -567,7 +567,8 @@ def stage_dxf(d, rev, b, n) -> bytes:
         tol = "reference" if z["tol"] is None else f"+/-{z['tol']:g}  ({z['min']:g} to {z['max']:g})"
         unit = "deg" if z["unit"] == "°" else "mm"
         label = z["label"].replace("Ø", "%%c")
-        msp.add_text(f"{z['no']}. {label}{f'  x{z["qty"]}' if z['qty'] > 1 else ''}: {z['nominal']:g} {unit}  {tol}", dxfattribs={"layer": "TEXT", "height": h}).set_placement((0, y))
+        qty = f"  x{z['qty']}" if z["qty"] > 1 else ""
+        msp.add_text(f"{z['no']}. {label}{qty}: {z['nominal']:g} {unit}  {tol}", dxfattribs={"layer": "TEXT", "height": h}).set_placement((0, y))
     _dxf_frame(doc, msp, s["title"], d, rev.get("rev", ""), [("Material", b["material"] or "-"), ("In / out / scrap g", f"{s['input']['weight_g']:g} / {s['output']['weight_g']:g} / {s['scrap_g']:g}")],
                "sheet_metal")
     return _dxf_bytes(doc)

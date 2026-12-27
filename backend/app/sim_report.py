@@ -235,7 +235,7 @@ def video(res: dict, fp: dict, part: dict, fps: int = 15, size=(960, 540)) -> tu
                 progress = i / steps
                 line2 = ((f"{hot[0]['status'].upper()}: {hot[0]['item']} {hot[0]['util_pct']:g} % of the limit - " + hot[0]["message"])[:110]
                          if hot else " ; ".join(c["message"] for c in probs if c["check"] == "bend_radius")[:110] if bad else
-                         f"{len(fp['bends'])} bend(s) to {', '.join(f'{b['angle_deg']:g}°' for b in fp['bends'])}")
+                         f"{len(fp['bends'])} bend(s) to {', '.join(format(b['angle_deg'], 'g') + '°' for b in fp['bends'])}")
                 add(model.items(progress, risk), label, line2, bad=bad, az=-50 + 20 * progress)
         else:
             add(model.items(progress, risk if progress else None), label, "", n=fps // 2)
