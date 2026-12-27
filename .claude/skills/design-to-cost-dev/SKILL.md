@@ -296,5 +296,8 @@ When a stage is merged, update this memory (stage list, State line) in `.claude/
    `tray(...)` in `tests/test_lipped_tray.py` (blank + pierce / form + tabs / bend; with `club: "off"` five dies; one test runs every section).
    Sizes: `geometry.box(shape)`; never `BoundBox._fromTopoDS(..., optimal=False)` and never `tessellate` the shape itself (use
    `shape.copy()`): a mesh left on it makes `BoundingBox()` 0.1 mm off and the draw punch is no longer found.
+   27 Dec 2026: ribs, turned-up edges and collars have one rule, `die_forms.py`: `read()` (features, `fp["formed"]`), `tool()` (punch + insert + pad),
+   `rooms()` + `relieve()` in every later die, `on_sheet()` for the reference part, `checks()` for the review. A new die type or station must call them.
+   The dies shown anywhere come from `register.dies_in_use`, never from `die_cost.plan` directly. Check with `tests/test_die_forms.py`.
 9. Latest full suite: 684 passed, 1 skipped (~50 min, with Gmsh + CalculiX). projects_db.engine() sets a new database up under a lock (a request + the output-pack watcher thread raced). Run a scratch server only on COPIES of
    master data (COSTING_DB_PATH / MASTER_DATA_PATH), never on `master_data/` itself.

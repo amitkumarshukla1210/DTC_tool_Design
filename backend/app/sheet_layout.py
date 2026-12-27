@@ -365,5 +365,8 @@ def turned(fp: dict) -> dict:
         out["bends"] = [dict(b, line=[rot(p) for p in b["line"]], far_side=rot(b["far_side"]),
                              **{k: [rot(p) for p in b[k]] for k in ("own", "region") if b.get(k)}) if b.get("line") else dict(b)
                         for b in fp["bends"]]
+    if fp.get("formed"):
+        from . import die_forms
+        out["formed"] = die_forms.turned(fp["formed"], L)
     out["turned"] = True
     return out

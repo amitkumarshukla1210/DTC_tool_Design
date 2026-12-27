@@ -956,7 +956,7 @@ def picture(part_id: int, n: int) -> bytes:
 
 def for_part(part_id: int) -> tuple:
     """(part, revision, build) of the current data; the last three parts are kept in memory, and on disk for the next start."""
-    from . import die_cost, register, saved_files
+    from . import register, saved_files
     key = register._live_key(part_id)
     with _LOCK:
         got = _KEPT.get(key) or saved_files.disk_get("stage_solids", key)
@@ -966,14 +966,18 @@ def for_part(part_id: int) -> tuple:
         d, rev, shape, _blank, _res = register._sheet_context(part_id)
         d, rev, fp, sl, res = register._layout(part_id)
         try:
-            dies = die_cost.plan(res, {"strip": sl})
+            use = register.dies_in_use(part_id, res, {"strip": sl})
+            dies = use["dies"]
         except Exception as exc:                          # noqa: BLE001 - no operation yet: said in plain words
             raise StageError(str(exc)) from None
         got = (d, rev, build(shape, fp, res, dies, sl))
         press = {x["key"]: (x["press"] or {}).get("machine_id") or "" for x in res.get("stage_dies") or []} if res["mode"] != "progressive" else {}
+        if use["dies"] and [x["name"] for x in use["dies"]] == [x["name"] for x in use["stored"]]:       # the presses of the tool cost shown
+            press = {x["key"]: (x.get("press") or {}).get("machine_id") or press.get(x["key"], "") for x in use["stored"]} if res["mode"] != "progressive" else {}
         for s in got[2]["stages"]:                             # by die: its whole force, not the force of one of its operations
             s["press"] = press.get(s["key"], "")
-        got[2]["clubbing"] = res.get("clubbing") or []
+        got[2]["dies_note"] = use["note"]
+        got[2]["clubbing"] = [] if use["note"] else res.get("clubbing") or []
         if register._live_key(part_id) == key:                # nothing changed while the stages were made
             _keep(key, got)
             saved_files.disk_put("stage_solids", key, got)

@@ -104,7 +104,7 @@ def test_ribbed_panel_dies(tmp_path):
     des = client.get(f"/api/parts/{pid}/tool-design")
     assert des.status_code == 200, des.text
     rib_die = next(x for x in des.json()["tools"] if "Rib" in x["name"])
-    assert any("Rib / bead forming" in n for n in rib_die["notes"])
+    assert any(n.startswith("Ribs, beads and turned-up edges: 5 feature(s)") for n in rib_die["notes"])      # made now, not left to the designer (27 Dec 2026)
     a = client.get(f"/api/parts/{pid}/design-analysis").json()
     rows = {r["name"]: r for s in a["sections"] for r in s["rows"]}
     assert rows["Bends (folds)"]["value"] == 4 and rows["Pressed ribs / beads / embosses"]["value"] == 3

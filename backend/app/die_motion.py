@@ -19,7 +19,7 @@ from .mould_seats import box_of, moved
 
 UPPER = ("Top shoe", "Draw die", "Trim steel", "Cutting ring", "Knock-out pad", "Pressure pad (upper)", "Punch holder", "Backing plate (punch)", "Stripper plate (spring)",
          "Piercing punch", "Cam driver", "U-bending punch", "Wiping punch", "Pressure pad (station", "Bending punch", "Forming punch", "Blanking punch",
-         "Notching punch", "Cut-off punch", "Pilot")
+         "Notching punch", "Cut-off punch", "Pilot", "Rib forming punch (upper", "Rib forming die insert (upper", "Pressure pad (rib forming")
 SKIP = ("Guide", "Strip guide", "Cushion", "Rail spring", "Socket", "Dowel", "Die spring", "Parallel", "Cam stripper", "Screw", "Stop bolt", "Knock-out rod", "Countersunk")
 TOUCH = 2.0                            # mm³ of overlap that is only rounding of the solids
 
@@ -36,14 +36,27 @@ def _meet(a, b) -> float:
 
 
 def _hits(steels: list, part, move, steps: list) -> list:
-    """[(name, step, volume)] where a steel is in the part; move(solid, step) moves the steel."""
-    out = []
-    for name, s in steels:
-        for h in steps:
-            v = _meet(move(s, h), part)
+    """[(name, step, volume)] where a steel is in the part; move(step) = how far the steel goes up. The boxes are measured once."""
+    out, q, seen = [], box_of(part), set()
+    boxes = [box_of(s) for _n, s in steels]
+    for h in steps:
+        up = move(h)
+        near = [i for i, p in enumerate(boxes) if i not in seen and not any(
+            a > b - 1e-6 for a, b in ((p[0], q[3]), (q[0], p[3]), (p[1], q[4]), (q[1], p[4]), (p[2] + up, q[5]), (q[2], p[5] + up)))]
+        # the forming steels together first: one cut, not one per rib (a part with 39 slots took 40 s); in halves, then one by one, only where that finds metal
+        ribs = [i for i in near if steels[i][0].startswith("Rib forming")]
+        groups, free = [ribs] if len(ribs) > 1 else [], set()
+        while groups:                                          # a group with metal in it is halved
+            g = groups.pop()
+            if part.intersect(*[moved(steels[i][1], 0, 0, up) for i in g]).Volume() <= TOUCH:
+                free |= set(g)
+            elif len(g) > 3:
+                groups += [g[:len(g) // 2], g[len(g) // 2:]]
+        for i in (i for i in near if i not in free):
+            v = moved(steels[i][1], 0, 0, up).intersect(part).Volume()
             if v > TOUCH:
-                out.append((name, h, v))
-                break
+                out.append((steels[i][0], h, v))
+                seen.add(i)
     return out
 
 
@@ -56,17 +69,17 @@ def rows(des: dict) -> list[dict]:
         return [r | {"check": f"Station {no}: {r['check']}"} for no, _name, sub in des["stations"] for r in rows(sub)
                 if not r["check"].startswith("Cams stand")]              # checked on the common die set
     comps = des.get("components") or []
-    ref = next((c for c in comps if c.kind == "ref" and c.name.startswith(("Drawn part", "Bent part", "Bent channel", "Cut blank"))), None)
+    ref = next((c for c in comps if c.kind == "ref" and c.name.startswith(("Drawn part", "Bent part", "Bent channel", "Cut blank", "Formed part"))), None)
     if ref is None:
         return []
     part = _solids(ref)[0]
-    work = [c for c in comps if c.kind != "ref" and not c.name.startswith(SKIP) and c.qty <= 4]
+    work = [c for c in comps if c.kind != "ref" and not c.name.startswith(SKIP) and (c.qty <= 4 or c.name.startswith("Rib forming"))]
     cams = des.get("cams") or []
     up, low = [], []
     for c in work:
         if c.name.startswith("Cam piercing punch"):
             continue
-        (up if c.name.startswith(UPPER) else low).extend((c.name, s) for s in _solids(c))
+        (up if c.name.startswith(UPPER) else low).extend((c.name, s) for s in _solids(c)[:1 if c.name.startswith("Rib forming") else None])     # the same steel at the same feature: one says it for all
     H = part.BoundingBox().zlen
     # a flat blank between straight cutting edges: the first step says it all (45 slots x 4 steps took more than a minute)
     steps = [0.5] if ref.name.startswith("Cut blank") else sorted({0.5, 0.25 * H, 0.5 * H, H, H + 10})
@@ -74,13 +87,13 @@ def rows(des: dict) -> list[dict]:
 
     def add(check, ok, detail):
         out.append({"check": check, "ok": bool(ok), "detail": detail})
-    stay = lambda s, h: s
+    stay = lambda h: 0.0
     hit = _hits(up + low, part, stay, [0])
     add("Closed: no steel in the metal", not hit, _say(hit) or "the part fits between the steels")
-    lift = lambda s, h: moved(s, 0, 0, h)
+    lift = lambda h: h
     hit = _hits(up, part, lift, steps)
     add("Upper half opens free of the part", not hit, _say(hit) or f"checked at {len(steps)} height(s) up to {steps[-1]:.0f} mm")
-    drop = lambda s, h: moved(s, 0, 0, -h)
+    drop = lambda h: -h
     hit = _hits(low, part, drop, steps)
     add("Part lifts off the lower half", not hit, _say(hit) or f"no undercut: checked at {len(steps)} heights up to {H + 10:.0f} mm")
     names = " | ".join(c.name for c in comps)

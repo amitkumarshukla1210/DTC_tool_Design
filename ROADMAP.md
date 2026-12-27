@@ -276,3 +276,4 @@ Stages are built in this order unless you change it. Each stage starts with ques
 | FEA decision per line (25 Dec 2026) | Each failed FEA line is decided: Do correction or Go with risk with a reason; every line must be decided. Only corrected lines are calculated again. |
 | Design loop table (25 Dec 2026) | Removed: the step revisions replaced it. The button Release tool design stays. |
 | Go with risk (stage 78d) | Allowed at every failed check, only with a reason and an allowed role; always visible downstream (design, BOM, cost, output pack, Dashboard) until a later revision passes. |
+| Forming steels (27 Dec 2026) | Every rib, turned-up edge and collar has a punch and a die insert in the forming die and room in every later die; holes are shown only once pierced; stage drawings and tool design show the same dies, with one warning when the tool cost is older. |

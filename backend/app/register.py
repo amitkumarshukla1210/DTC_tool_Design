@@ -20,6 +20,7 @@ import hashlib
 import io
 import json
 import math
+import re
 import shutil
 import threading
 import uuid
@@ -4334,6 +4335,40 @@ def _tool_designs_build(part_id: int, key: str | None = None) -> tuple[dict, dic
     return d, rev, designs
 
 
+def dies_in_use(part_id: int, sheet: dict, layout: dict | None, tr: dict | None = None) -> dict:
+    """The one set of dies that the tool cost, the tool design and the stage drawings show: {dies, stored, note}. They are the dies of
+    the stored tool cost; note = one clear sentence when today's rules or operations give other dies, until the cost is calculated again."""
+    from . import die_cost
+    now = die_cost.plan(sheet, layout)
+    if tr is None:
+        tr = tool_trace(part_id) if tool_versions(part_id) else {}
+    stored = tr.get("dies") or []
+    if not tr.get("stored") or not stored or [p["name"] for p in now] == [d["name"] for d in stored]:
+        return {"dies": now, "stored": stored, "note": ""}
+    dies = die_cost.plan_of(stored, sheet, layout)
+    same = [p["name"] for p in dies] == [d["name"] for d in stored]
+    say = lambda rows: f"{len(rows)} {'die' if len(rows) == 1 else 'dies'} (" + "; ".join(re.sub(r"^Die \d+: ", "", x["name"]) for x in rows) + ")"
+    note = (f"The dies are not up to date. Tool cost version {tr.get('version')} was made with {say(stored)}; today's rules give {say(now)}. "
+            + ("The tool design and the stage drawings still show the dies of that tool cost. " if same else
+               "The stage drawings show today's dies, the tool design still shows the dies of that tool cost: do not release them together. ")
+            + "Calculate the tool cost again (tab Tool / mould cost) to use today's dies everywhere.")
+    return {"dies": dies, "stored": stored, "note": note}
+
+
+def dies_note(part_id: int) -> str:
+    """The sentence of dies_in_use for the pages; "" for a part without press dies."""
+    if not tool_versions(part_id) or not tool_trace(part_id).get("dies"):
+        return ""
+
+    def make():
+        try:
+            _d, _rev, _fp, sl, res = _layout(part_id)
+            return dies_in_use(part_id, res, {"strip": sl})["note"]
+        except Exception:                          # noqa: BLE001 - the tool cost tab says what is wrong with the part's inputs
+            return ""
+    return _kept_live("dies_note", part_id, (), make)
+
+
 def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict, list]:
     """(part, revision, [(stage no, design)]) - every die stage of a sheet-metal part or the mould of a moulded part,
     designed in 3D from the current revision and the stored (else live) tool cost."""
@@ -4348,18 +4383,25 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
         sl = sheet_layout.strip_layout(fp, res["features"]["t"], len(res["operations"]),
                                        float(rev["geometry"].get("volume_mm3") or 0) / res["features"]["t"] or None,
                                        [o["code"] for o in res["operations"]], res["mode"])
-        plan = {p["key"]: p for p in die_cost.plan_of(tr["dies"], res, {"strip": sl})}
+        plan = {p["key"]: p for p in dies_in_use(part_id, res, {"strip": sl}, tr)["dies"]}
+        codes = [o["code"] for o in res["operations"]]
+        if "form" in codes and not fp.get("drawn"):     # ribs, beads, turned-up edges: their metal, for the forming steels and the room in later dies
+            from . import die_forms
+            fp = fp | {"formed": die_forms.read(shape, fp, res["features"]["t"])}
         fp_prog = sheet_layout.turned(fp) if sl["best"]["feed"] == "along the blank width" else fp   # progressive: as the strip feeds
         out = []
         press = tool_design.press_shape(shape) if fp.get("drawn") else shape      # long side of the part along the die
         from . import station_plan
         formed_bends = []                   # bends made by the dies before this one
         open_part = None                    # the drawing die found no punch region: the trim die need not look again
+        made_before: list = []              # operations of the dies before this one: what the sheet looks like when it is laid in
         for k, die in enumerate(tr["dies"], start=1):
             if key and die["key"] != key:
                 formed_bends += plan.get(die["key"], {}).get("bends") or []
+                made_before += die["ops"]
                 continue
             info = die | {f: plan.get(die["key"], {}).get(f) for f in ("progressive", "stations", "pitch", "strip_w", "bends")}
+            info["made_before"] = list(made_before)
             lines = [x for x in tr["lines"] if x.get("die_key") == die["key"]]
             fp_die = fp
             if info.get("progressive"):
@@ -4368,6 +4410,9 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
                 own = [i for i in info["bends"] if i < len(fp["bends"])]
                 fp, fp_die = fp | {"bends": [fp["bends"][i] for i in own], "prior": [fp["bends"][i] for i in formed_bends if i < len(fp["bends"])]}, fp
                 formed_bends += own
+            if fp.get("formed"):
+                fp = fp | {"formed": fp["formed"] | {"before": "form" in made_before}}
+            made_before += die["ops"]
             if set(die["ops"]) & {"bend"} and station_plan.goes_up(fp.get("bends") or []) and not fp.get("drawn"):
                 fp = station_plan.face_down(fp)                      # the steels push down: the part lies with its other face up
             try:
@@ -4421,7 +4466,7 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
                     des = die_compound.compound_die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
                 elif die["ops"] == ["cam_pierce"]:            # stage 78d: holes in the drawn wall, after the draw
                     des = tool_design.cam_pierce_die_design(d, press, res["features"]["t"], info, lines)
-                elif die["ops"] == ["bend"] and tool_design.u_shape(fp) and not fp.get("prior"):      # flanges bent before stand in a U die's way
+                elif die["ops"] == ["bend"] and tool_design.u_shape(fp) and not fp.get("prior") and not ("form" in made_before[:-1] and (fp.get("formed") or {}).get("items")):      # flanges bent, ribs and edges formed before stand in a U die's way
                     des = tool_design.u_die_design(d, fp, res["features"]["t"], info, lines)
                 else:
                     des = tool_design.die_design(d, fp, res["features"]["t"], info, lines, sl["best"]["values"])
@@ -4520,7 +4565,7 @@ def tool_design_summary(part_id: int) -> dict:
     d, rev, designs = tool_designs(part_id)
     return {"part_id": part_id, "rev": rev["rev"], "kept": tool_design_kept(part_id), "state": state,
             "design_rev": max((int(des.get("design_rev") or 0) for _, des in designs), default=0),
-            "changes": tool_design_changes(d), "tools": [
+            "changes": tool_design_changes(d), "dies_note": dies_note(part_id), "tools": [
         {"stage": k, "key": des["key"], "name": des["name"], "notes": des["notes"], "review": des.get("review"), "shut_height": des["shut_height"],
          "die_set": des["die_set"], "rules_are_examples": des["rules_are_examples"], "internals": _internals(des),
          "systems": des.get("systems"), "gates": [{k: v for k, v in g.items() if k != "cell"} for g in des.get("gates") or []],
