@@ -153,6 +153,26 @@ def app_dir() -> Path:
     return BASE / (cfg().get("app_folder") or "Tool_part_cost_estimator")
 
 
+GPU_FILES = ("gpu_settings.json", "gpu_service_account.json")
+
+
+def keep_gpu_settings() -> None:
+    """GPU settings (Admin -> GPU Settings: URL, API key, service account) live in DTC_Data\\config. Before they were in the
+    app folder's config\\, which every update moved to DTC_Old: copy them from there once (newest first), never overwrite."""
+    dest = DATA / "config"
+    if any((dest / f).exists() for f in GPU_FILES):
+        return
+    olds = sorted((d for d in OLD.glob("*") if d.is_dir()), key=lambda d: d.stat().st_mtime, reverse=True) if OLD.exists() else []
+    for src in [app_dir() / "config"] + [d / "config" for d in olds]:
+        found = [src / f for f in GPU_FILES if (src / f).exists()]
+        if found:
+            dest.mkdir(parents=True, exist_ok=True)
+            for f in found:
+                shutil.copy2(f, dest / f.name)
+            say(f"GPU settings kept: copied from {src} to {dest}")
+            return
+
+
 def storage_dir() -> Path:
     s = cfg().get("storage_folder", "").strip()
     return Path(s) if s else DATA / "storage"
@@ -174,6 +194,7 @@ def app_env() -> dict:
         "DTC_PASSWORD_KEY_FILE": str(DATA / "keys" / "password_view.key"),   # admin sees passwords; kept over updates, not in backups
         "DTC_KEEP_BACKUPS": str(keep_backups()),
         "DTC_KIT_MANAGER": str(BASE / "dtc_manager.py"),
+        "DTC_GPU_CONFIG_DIR": str(DATA / "config"),  # GPU settings and key: outside the app folder, kept by every update
         "DTC_PORT": str(port()),
         "DTC_AUTO_RATES": "1",                    # stage 52: new month -> new approved country rates at app start
         "DTC_MODE": "server",                       # logins always on (the first start asks for the first admin)
@@ -800,6 +821,7 @@ def cmd_update(args) -> None:
                 d.parent.rmdir()                                   # the empty outer folder of a double-unzipped ZIP
     move(new_app, current)
     shutil.rmtree(staging, ignore_errors=True)
+    keep_gpu_settings()
     if staging.exists():
         say(f"NOTE: {staging.name} could not be deleted (OneDrive or an antivirus holds a file in it): DTC_Cleanup.bat removes it later.")
 
@@ -866,6 +888,7 @@ def cmd_start(args) -> None:
     app = app_dir()
     if not is_app(app) or not venv_python().exists() or not (DATA / "master_data").exists():
         raise KitError("The app is not installed in this folder yet: run DTC_Update.bat first.")
+    keep_gpu_settings()
     url = f"http://127.0.0.1:{port()}"
     if running():
         say(f"The app is already running: opening {url}")
