@@ -22,7 +22,7 @@ This file and the DTC_*.bat files live in the folder ABOVE the app (the "base fo
     python dtc_manager.py cleanup    delete leftovers: unpacked updates (_dtc_new_*), extra app copies without data,
                                      old version ZIPs, old versions not needed for rollback (asks first; DTC_Data is never touched)
     python dtc_manager.py fea        strength check: install Gmsh, show where CalculiX (ccx.exe) goes
-    python dtc_manager.py move-projects   the projects onto the PostgreSQL server of the rates, or back into the file
+    python dtc_manager.py move-projects   the rates and the projects onto a PostgreSQL server, or back into the files
     python dtc_manager.py country-rates   country rate book: one Excel per country, 24 months, with sources (monthly)
 """
 
@@ -125,6 +125,14 @@ def ask(question: str, default: str = "") -> str:
     except EOFError:
         return default
     return a or default
+
+
+def ask_hidden(question: str) -> str:
+    """A password: nothing shows while it is typed, and it is never kept."""
+    if not sys.stdin or not sys.stdin.isatty():
+        return ""
+    import getpass
+    return getpass.getpass(f"{question} ")
 
 
 def yes(question: str, default: bool = True) -> bool:
@@ -349,13 +357,13 @@ def wait_for_pg(seconds: int = 60) -> None:
             time.sleep(1)
 
 
-def pg_copy(action: str, file: Path, app: Path | None = None) -> None:
+def pg_copy(action: str, file: Path, app: Path | None = None, url: str = "") -> None:
     """to-file: the PostgreSQL tables into a file; to-pg: a file into PostgreSQL (all or nothing). Both are checked row by row."""
     app = next((a for a in (app, app_dir()) if a and (a / COPY_TOOL).exists()), None)
     if not app or not venv_python().exists():
         raise KitError("Your rates and master data are on PostgreSQL, but the installed app has no tool to copy them. "
                        "Run DTC_Update.bat, then try again.")
-    env = {**app_env(), "COSTING_DATABASE_URL": pg_url()}       # the address holds a password: never on the command line
+    env = {**app_env(), "COSTING_DATABASE_URL": url or pg_url()}       # the address holds a password: never on the command line
     r = subprocess.run([str(venv_python()), str(COPY_TOOL), action, "--file", str(file)], cwd=app, env=env, capture_output=True,
                        text=True, encoding="utf-8", errors="replace")
     if r.returncode:
@@ -955,13 +963,91 @@ def cmd_restore(args) -> None:
     say(f"RESTORED. What was there before is in {safety}" if safety else "RESTORED.")
 
 
+def pg_admin(action: str, who: dict) -> dict:
+    """backend/app/pg_setup.py with the PostgreSQL user the person typed; the password goes through the environment only."""
+    r = subprocess.run([str(venv_python()), "-m", "backend.app.pg_setup", action], cwd=app_dir(),
+                       env={**os.environ, "PYTHONUTF8": "1", "DTC_PG_ADMIN": json.dumps(who)}, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    try:
+        return json.loads((r.stdout or "").strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return {"error": "the setup tool gave no answer"}
+
+
+def move_rates() -> bool:
+    """Step 1 of the move: the rates and master data onto PostgreSQL. The address is kept only when every row was compared.
+    Before 27 Dec 2026 the kit had no such step: DTC_Move_Projects.bat stopped with "move them first"."""
+    if not (app_dir() / "backend" / "app" / "pg_setup.py").exists() or not venv_python().exists():
+        raise KitError("The installed app has no tool to set PostgreSQL up. Run DTC_Update.bat, then try again.")
+    file = DATA / "master_data" / COSTING_FILE
+    if not file.exists():
+        raise KitError(f"There is no rates file to move ({file}).")
+    say("STEP 1 of 2: your rates and master data go to PostgreSQL first (your projects follow in step 2).")
+    host = ask("Computer PostgreSQL runs on (Enter = this laptop):", "127.0.0.1")
+    port_ = ask("Its port (Enter = 5432):", "5432")
+    try:
+        socket.create_connection((host, int(port_)), 5).close()
+    except (OSError, ValueError):
+        raise KitError(f"No PostgreSQL answers at {host}, port {port_}. Nothing was changed.\n"
+                       "- Is it installed? If not: get the Windows installer from https://www.postgresql.org/download/windows/ , install it, and "
+                       "remember the password you choose for the user postgres.\n"
+                       "- Is it installed already? Open the Windows app 'Services' and start the service whose name begins with postgresql.\n"
+                       "Then run DTC_Move_Projects.bat again.") from None
+    user = ask("PostgreSQL user (Enter = postgres):", "postgres")
+    for left in (2, 1, 0):
+        who = {"host": host, "port": port_, "user": user, "password": ask_hidden(f"Password of {user} (it does not show while you type; it is not saved):")}
+        got = pg_admin("state", who)
+        if got.get("error") != "PASSWORD":
+            break
+        say("PostgreSQL did not accept this password." + (" Try again." if left else ""))
+    if got.get("error"):
+        raise KitError("PostgreSQL did not accept the password. Nothing was changed." if got["error"] == "PASSWORD" else
+                       f"PostgreSQL could not be used: {got['error']}\nNothing was changed.")
+    if got["tables"]:
+        say("There is a database design_to_cost with data on this PostgreSQL already (from an earlier move or another installation).")
+        if not yes("Replace the rates and master data in it with those of this laptop?", False):
+            say("Nothing was changed.")
+            return False
+    elif not yes("Move the rates and master data to PostgreSQL now?", True):
+        say("Nothing was changed.")
+        return False
+    backup("dtc-before-rates-move", ("master_data",))
+    new = pg_admin("create", who)
+    if new.get("error"):
+        raise KitError(f"The database could not be made: {new['error']}\nYour rates are still in the file.")
+    say("Copying the rates and master data, then comparing every row ...")
+    pg_copy("to-pg", file, url=new["url"])
+    key = DATA / "keys" / "costing_database_url"
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.write_text(new["url"] + "\n", encoding="utf-8")
+    say("Rates and master data: moved, every row compared, the same. The file stays where it is, unchanged.")
+    return True
+
+
+def rates_back() -> None:
+    """The rates and master data from PostgreSQL into the file again."""
+    file, key = DATA / "master_data" / COSTING_FILE, DATA / "keys" / "costing_database_url"
+    new = file.with_name("costing_db-from-postgresql.sqlite")
+    pg_copy("to-file", new)
+    if file.exists():
+        old = file.with_name(f"costing_db-before-{stamp()}.sqlite")
+        file.replace(old)
+        say(f"The older rates file is kept as {old.name}.")
+    new.replace(file)
+    key.unlink()
+    say("Your rates and master data are in the file again.")
+
+
 def cmd_move_projects(_args) -> None:
-    """The projects from the file onto the PostgreSQL server of the rates, or back into the file."""
+    """The rates and the projects from the files onto a PostgreSQL server, or back into the files."""
     need_stopped()
-    if not pg_url():
-        raise KitError("Your rates are not on PostgreSQL yet (no address in DTC_Data\\keys\\costing_database_url): move them first.")
     if not is_app(app_dir()):
         raise KitError("The app is not installed in this folder yet: run DTC_Update.bat first.")
+    if not pg_url():
+        projects_address()                              # projects there but the address lost: says so, and stops
+        if not move_rates():
+            return
+        say("")
+        say("STEP 2 of 2: your projects.")
     wait_for_pg(10)
     file = DATA / "data" / PROJECTS_FILE
     if projects_switch().exists():
@@ -978,7 +1064,10 @@ def cmd_move_projects(_args) -> None:
             say(f"The older file is kept as {old.name}.")
         new.replace(file)
         projects_switch().unlink()
-        say("DONE. Your projects are in the file again. Start the app with DTC_Start.bat.")
+        say("Your projects are in the file again.")
+        if (DATA / "keys" / "costing_database_url").exists() and yes("Move the rates and master data back into the file too?", False):
+            rates_back()
+        say("DONE. Start the app with DTC_Start.bat.")
         return
     if not file.exists():
         raise KitError(f"There is no projects file to move ({file}).")

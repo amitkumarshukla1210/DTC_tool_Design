@@ -133,7 +133,8 @@ def test_the_parts_list_in_a_real_browser(running, tmp_path):  # noqa: F811
         pytest.skip("node is needed for the browser check")
     c = httpx.Client(base_url=running, timeout=300)
     login(c)
-    _parts(c, "ROW", 30)
+    ids = _parts(c, "ROW", 30)
+    assert c.put(f"/api/parts/{ids[0]}", json={"name": "TL221PPTCR180_131_long_name", "material": "PA6 GF30"}).status_code == 200
     r = subprocess.run([node, str(ROOT / "tests" / "js" / "parts_delete_check.js"), running, PW, str(tmp_path)], cwd=ROOT, capture_output=True,
                        text=True, timeout=300)
     print(r.stdout, r.stderr)

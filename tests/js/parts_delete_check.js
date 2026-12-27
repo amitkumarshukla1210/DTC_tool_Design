@@ -28,6 +28,14 @@ const check = (ok, what) => { if (!ok) fails.push(what); else console.log("ok   
   const last = () => page.locator("button[data-del]").last();
   check((await rows()) === 30, "30 parts in the list");
 
+  // the whole table fits its frame, the Delete button is not cut off (owner's picture, 27 Dec 2026)
+  for (const w of [1280, 1366, 1640, 1920]) {
+    await page.setViewportSize({ width: w, height: 800 });
+    const t = await page.$eval(".table-wrap", (e) => [e.scrollWidth, e.clientWidth]);
+    check(t[0] <= t[1], `the list fits at ${w} (${t})`);
+  }
+  await page.setViewportSize({ width: 1500, height: 800 });
+
   await last().scrollIntoViewIfNeeded();
   await last().click();
   await says("NOT deleted");

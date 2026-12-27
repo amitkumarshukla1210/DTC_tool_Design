@@ -40,6 +40,7 @@ ADMIN_PREFIXES = ("/api/users", "/api/admin/users", "/api/admin/bot", "/api/admi
 # action -> (default lowest role, label, what it covers). Order = order on the Admin page.
 PERMISSIONS = {
     "change_data": ("engineer", "Change project data", "Create and change projects, variants, parts, revisions, imports, costs, release of the tool design, CAPEX, BOM extracts"),
+    "see_master_data": ("admin", "See master data and rates", "The pages Master data and Rates with all prices, design rules and formulas; without it the app does not give them out"),
     "edit_master_data": ("engineer", "Edit master data", "General master data, mould & die database, countries, machines & formulas, part register setup"),
     "edit_rates": ("engineer", "Edit rates", "Create, change, upload and fetch rate drafts; rate settings"),
     "approve_rates": ("approver", "Approve rates", "Approve rate drafts (only approved rates are used in costing)"),
@@ -57,6 +58,10 @@ CALC_PATHS = ("/api/analyze", "/api/gross-weight", "/api/capacity", "/api/mould/
 MASTER_PATHS = ("/api/master-data", "/api/mould-db", "/api/costing-setup", "/api/register-setup", "/api/examples",
                 "/api/tool-materials", "/api/standard-parts", "/api/master-rows")
 RATE_PATHS = ("/api/rates", "/api/settings", "/api/price-master")
+# Owner, 27 Dec 2026: prices and design rules are not for everybody. Their pages and every address that gives them out (assistant included).
+SECRET_PAGES = ("/master-data", "/rates")
+SECRET_PATHS = MASTER_PATHS + RATE_PATHS + ("/api/master-codes", "/api/tool-bom/grade-prices", "/api/labour-rate")
+OPEN_PATHS = ("/api/register-setup/drawing",)            # company name and logo of the drawings
 # The AI assistant (bot.py): any logged-in user may ask; it only reads, with that user's own login.
 BOT_PATHS = ("/api/bot/",)
 
@@ -538,6 +543,8 @@ def action_for(method: str, path: str) -> str | None:
             return "view_activity"
         if path.startswith("/api/admin/backups"):
             return "backups"
+        if path.startswith(SECRET_PAGES + SECRET_PATHS) and not path.startswith(OPEN_PATHS):
+            return "see_master_data"
         return None
     if path in ("/api/auth/logout", "/api/auth/password") or path.startswith(CALC_PATHS) or path.startswith(BOT_PATHS):
         return None

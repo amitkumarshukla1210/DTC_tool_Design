@@ -11,11 +11,11 @@ let registerInfo = null;
 
 async function loadMaterials() {
   try {
-    const res = await fetch("/api/master-data");
+    const res = await fetch("/api/rm/meta");          // names and densities only: the master data itself is for those who may see it
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail);
-    materials = data.Materials;
-    rmMeta = await (await fetch("/api/rm/meta")).json();
+    rmMeta = data;
+    materials = data.materials;
     $("country").innerHTML = rmMeta.countries
       .map((c) => `<option value="${c.code}" ${c.code === rmMeta.default_country ? "selected" : ""}>${c.name} (${c.currency})</option>`).join("");
   } catch (err) {

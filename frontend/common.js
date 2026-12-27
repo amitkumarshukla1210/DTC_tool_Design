@@ -35,6 +35,14 @@ window.DTC = (function () {
     el.className = `status ${kind}`;
   }
 
+  // the month whose rates cost a part: two years back to this month (rates have 24 months of history), as "Dec 2026"
+  const monthName = (m) => new Date(`${m}-01T00:00:00`).toLocaleDateString("en-GB", { month: "short", year: "numeric" }).replace("Sept", "Sep");
+  const monthOptions = (value, now) => {
+    const list = Array.from({ length: 25 }, (_, i) => { const d = new Date(Number(now.slice(0, 4)), Number(now.slice(5, 7)) - 1 - i, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; });
+    if (value && !list.includes(value)) list.push(value);
+    return list.sort().reverse().map((m) => `<option value="${m}"${m === value ? " selected" : ""}>${monthName(m)}</option>`).join("");
+  };
+
   const thumb = (fileId, cls = "thumb") =>
     fileId ? `<img class="${cls}" src="/api/files/${fileId}" alt="" loading="lazy" />` : `<span class="${cls} none">no 3D</span>`;
 
@@ -53,5 +61,5 @@ window.DTC = (function () {
   }
   const gpuOn = () => gpuMode && gpuMode !== "off";
 
-  return { $, esc, fmt, inr, api, registerMeta, options, status, thumb, gpuOn };
+  return { $, esc, fmt, inr, api, registerMeta, options, status, thumb, monthName, monthOptions, gpuOn };
 })();

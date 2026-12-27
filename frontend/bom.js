@@ -19,7 +19,7 @@ async function open(id) {
 }
 
 async function costSetup() {
-  const setup = await api("/api/costing-setup");
+  const setup = await api("/api/rm/meta");
   $("costCountry").innerHTML = setup.countries.map((c) => `<option value="${esc(c.code)}">${esc(c.name)} (${esc(c.currency)})</option>`).join("");
   $("costCountry").value = "IN";
 }

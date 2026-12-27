@@ -1,5 +1,5 @@
 // Part register: search/filter, part panel with revisions, history and traced geometry.
-const { $, esc, fmt, inr, api, registerMeta, options, status, thumb } = window.DTC;
+const { $, esc, fmt, inr, api, registerMeta, options, status, thumb, monthOptions } = window.DTC;
 const PAGE = 50;
 let offset = 0;
 let meta, projects, rmMeta;
@@ -27,7 +27,7 @@ async function init() {
   const f = $("filters").elements;
   f.namedItem("project_id").innerHTML = options(projects.map((p) => ({ code: p.id, name: `${p.code} · ${p.name}` })), "", "All projects");
   f.namedItem("process").innerHTML = options(meta.processes, "", "All");
-  f.namedItem("status").innerHTML = options(meta.statuses, "", "All");
+  f.namedItem("stage").innerHTML = options(meta.stages, "", "All");
   f.namedItem("sourcing").innerHTML = options(meta.sourcing, "", "All");
   const url = new URLSearchParams(location.search);
   if (url.get("project")) f.namedItem("project_id").value = url.get("project");
@@ -91,20 +91,21 @@ async function search() {
   const mark = (on) => (on ? ' <span class="example-mark" title="Uses example values">•</span>' : "");
   $("table").innerHTML = `<thead><tr>${isAdmin ? '<th><input type="checkbox" id="pickAll" title="Select all parts of this page" aria-label="Select all parts of this page"></th>' : ""}<th></th><th>Part code</th><th>Name</th><th>Rev</th><th>Project</th><th>Process</th>
     <th>Material</th><th>Status</th><th>Sourcing</th><th class="num">Volume (cm³)</th><th class="num">Net RM cost (INR)</th>
-    <th class="num">Tool cost (INR)</th><th>File</th>${canDelete ? "<th>Action</th>" : ""}</tr></thead><tbody>` +
-    (res.rows.length ? res.rows.map((r) => `<tr class="clickable" data-id="${r.id}">${isAdmin
-      ? `<td class="pick"><input type="checkbox" data-pick="${r.id}" data-code="${esc(r.part_code)}" aria-label="Select ${esc(r.part_code)}"${picked.has(r.id) ? " checked" : ""}${r.deleting ? " disabled" : ""}></td>` : ""}<td>${thumb(r.thumbnail_file_id)}</td>
+    <th class="num">Tool cost (INR)</th><th>File</th><th title="The rates of this month are used in every cost of the part">Month</th>${canDelete ? "<th>Action</th>" : ""}</tr></thead><tbody>` +
+    (res.rows.length ? res.rows.map((r) => `<tr data-id="${r.id}">${isAdmin
+      ? `<td class="pick"><input type="checkbox" data-pick="${r.id}" data-code="${esc(r.part_code)}" aria-label="Select ${esc(r.part_code)}"${picked.has(r.id) ? " checked" : ""}${r.deleting ? " disabled" : ""}></td>` : ""}<td><a class="open-part" href="/part?id=${r.id}" target="_blank" rel="noopener" title="Open ${esc(r.part_code)}" aria-label="Open ${esc(r.part_code)}">${thumb(r.thumbnail_file_id)}</a></td>
       <td><b>${esc(r.part_code)}</b></td><td>${esc(r.name)}${r.is_assembly ? ' <span class="badge assy">assembly</span>' : ""}</td>
       <td>${esc(r.rev ?? "")}</td><td>${esc(r.project_code)}</td><td>${esc(nameOf(meta.processes, r.process))}</td>
-      <td>${esc(r.material)}</td><td><span class="badge status">${esc(nameOf(meta.statuses, r.status))}</span></td>
+      <td>${esc(r.material)}</td><td title="${esc(r.at?.result ? `Result: ${r.at.result}` : "")}">${r.at ? `<small class="at-group">${esc(r.at.group)}</small> ${esc(r.at.stage)} <span class="at-rev">- Rev${esc(r.at.rev)}</span>` : ""}</td>
       <td>${esc(nameOf(meta.sourcing, r.sourcing))}</td>
       <td class="calc num">${r.geometry?.volume_cm3 != null ? fmt(r.geometry.volume_cm3, 2) : "—"}</td>
       <td class="calc num">${r.rm_cost_inr != null ? fmt(r.rm_cost_inr, 2) : "—"}${mark(r.rm_is_example)}</td>
       <td class="calc num" title="${r.tool_capex_inr != null ? `Tool CAPEX ${fmt(r.tool_capex_inr, 0)} INR` : ""}">${r.tool_cost_inr != null ? fmt(r.tool_cost_inr, 0) : "—"}${mark(r.tool_is_example)}</td>
-      <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td>${canDelete
+      <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td>
+      <td><select data-month="${r.id}" data-no-search aria-label="Costing month of ${esc(r.part_code)}"${canEdit ? "" : " disabled"}>${monthOptions(r.cost_month, rmMeta.month)}</select></td>${canDelete
         ? `<td><button type="button" class="btn btn-outline btn-danger small" data-del="${r.id}" data-code="${esc(r.part_code)}"
             data-name="${esc(r.name)}" title="Delete this part and its whole history${isAdmin ? "" : " (a backup is made first)"}"${r.deleting ? " disabled" : ""}>${r.deleting ? "Deleting…" : "Delete"}</button></td>` : ""}</tr>`).join("")
-      : `<tr><td colspan="${13 + (canDelete ? 1 : 0) + (isAdmin ? 1 : 0)}" class="empty">No parts match. Import parts on the Import page.</td></tr>`) + "</tbody>";
+      : `<tr><td colspan="${14 + (canDelete ? 1 : 0) + (isAdmin ? 1 : 0)}" class="empty">No parts match. Import parts on the Import page.</td></tr>`) + "</tbody>";
   // a delete that still runs (its backup can take minutes), also after the page was opened again: look again until it is done
   const busy = res.rows.filter((r) => r.deleting).map((r) => r.part_code);
   clearTimeout(watchDelete);
@@ -192,13 +193,15 @@ function deleteNote(text) {
   el.querySelector("span").textContent = text;
   el.hidden = false;
 }
-// stage 71c: a part row opens the part page (tabs) in a new browser tab
+// a click on the picture opens the part page in a new browser tab (owner, 27 Dec 2026; before: anywhere on the row)
+const setMonth = (id, month) => api(`/api/parts/${id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ costing_month: month }) });
 // the Action column: Delete, for whoever may delete parts (Admin -> Permissions, "Delete parts")
-let canDelete = false;
+let canDelete = false, canEdit = true;
 if (LIST) fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)).then((me) => {
   canDelete = !!me?.permissions?.delete_part;
+  canEdit = me?.user?.role !== "viewer";
   isAdmin = canDelete && me?.user?.role === "admin";
-  if (canDelete && meta && $("table").querySelector("tbody")) search();      // the list is already shown: add the column
+  if ((canDelete || !canEdit) && rmMeta && $("table").querySelector("tbody")) search();      // the list is already shown: add the column
 }).catch(() => {});
 
 async function deletePart(btn) {
@@ -239,8 +242,21 @@ if (LIST) $("table").addEventListener("click", (e) => {
   if (del) return deletePart(del);
   const again = e.target.closest("[data-retry]");
   if (again) return again.dataset.retry === "search" ? search() : start();
-  const row = e.target.closest("tr[data-id]");
-  if (row && !e.target.closest("a")) window.open(`/part?id=${Number(row.dataset.id)}`, "_blank");
+});
+// Month of a part, in the list: its costs are worked out again with the rates of that month
+if (LIST) $("table").addEventListener("change", async (e) => {
+  const sel = e.target.closest("select[data-month]");
+  if (!sel) return;
+  sel.disabled = true;
+  status($("status"), "Working out the cost with the rates of the chosen month…");
+  try {
+    await setMonth(Number(sel.dataset.month), sel.value);
+    await search();
+    status($("status"), "Costs worked out with the rates of the chosen month.", "ok");
+  } catch (err) {
+    await search();
+    status($("status"), err.message, "error");
+  }
 });
 
 // ---------- part panel ----------
@@ -428,14 +444,14 @@ function rmBlock(p) {
   let inputsHtml = "";
   if (rm.applicable) {
     const typed = p.rm_inputs || {};
-    inputsHtml = `<details class="card add-insert" data-tab="input" ${Object.keys(typed).length || p.country || p.costing_month ? "open" : ""}>
+    inputsHtml = `<details class="card add-insert" data-tab="input" ${Object.keys(typed).length || p.country || p.costing_month_typed ? "open" : ""}>
       <summary class="btn btn-outline small">RM inputs, country and month</summary>
       <form id="rmForm" class="grid2">
         <label>Producing country (yours: stored and used in BOM, dashboard, PO) <select name="country"><option value="">Default (${esc(p.effective_country)})</option>
           ${rmMeta.countries.map((c) => `<option value="${esc(c.code)}" ${c.code === p.country ? "selected" : ""}>${esc(c.name)} (${esc(c.currency)})</option>`).join("")}</select></label>
         <label>Also cost in (columns next to yours; Ctrl / Shift to pick several) <select name="compare_countries" multiple size="4">
           ${rmMeta.countries.filter((c) => c.code !== p.effective_country).map((c) => `<option value="${esc(c.code)}" ${(p.effective_compare_countries || []).includes(c.code) ? "selected" : ""}>${esc(c.name)} (${esc(c.currency)})</option>`).join("")}</select></label>
-        <label>Costing month <input name="costing_month" placeholder="blank = ${esc(rmMeta.month)}" pattern="\\d{4}-\\d{2}" value="${esc(p.costing_month || "")}" /></label>
+        <label>Costing month <input name="costing_month" placeholder="blank = ${esc(p.cost_month)}" pattern="\\d{4}-\\d{2}" value="${esc(p.costing_month_typed || "")}" /></label>
         <p class="note span2">Leave a box empty to use the default shown. A value you type replaces it and is traced as your input.
           Money values are in the producing country's currency.</p>
         ${rm.overridable.map((i) => `<label>${esc(i.label)} (${esc(i.unit)})

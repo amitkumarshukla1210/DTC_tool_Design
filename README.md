@@ -998,6 +998,24 @@ version shipped: `backend/app/shipped_rows.json` holds a fingerprint of every ro
 
 **Rates on PostgreSQL.** When `DTC_Data\keys\costing_database_url` holds a PostgreSQL address, `DTC_Backup.bat`, the copy before an update, `DTC_Restore.bat` and `DTC_Rollback.bat` copy the rates and master data from / to PostgreSQL (checked row by row; PostgreSQL must be running). The address with its password is never in a backup. Backups made by `DTC_Backup.bat` before 25 Dec 2026 hold only the old rates file: restore says so, and replaces the rates on PostgreSQL with them only when you answer yes.
 
+**First move to PostgreSQL.** When the rates are still in the file, `DTC_Move_Projects.bat` moves them first (step 1), then the projects (step 2). It asks for
+the PostgreSQL user (`postgres`) and its password; the password does not show and is not saved. It makes a database and a login of the app's own
+(`design_to_cost`, UTF-8, random password; `backend/app/pg_setup.py`), backs up, copies and compares every row, and only then writes
+`DTC_Data\keys\costing_database_url`. The files stay unchanged. No server, a wrong password or a failed copy changes nothing. On the way back it asks for the rates too.
+Tests: `tests/test_move_rates_pg.py` (starts its own server with a password).
+
+**Status in the Parts list.** Type of part, stage of the process flow and its revision, e.g. PLASTIC / Simulation 1 - Rev02 (`backend/app/part_stage.py`): the last stage
+done without a gap before it; a check on Fail without Go with risk is where the part stands. Same names as the part page (tested). The Status filter
+uses the stages; the Excel has the columns `part_group` and `stage` at the end. A new stage or part type of the flow is added there too (the tests fail if it is forgotten).
+
+**Month of a part.** Column Month in the Parts list and next to the revision on the part page: the RM, tool and part cost use the rates of that month (the newest approved
+rate up to it). Default = the month the current 3D was uploaded, never later than today; a part without a 3D follows today's month. `register.cost_month`; every engine reads
+`part_detail()["costing_month"]`. A price entered later does not change the part until its month is changed. Only the picture opens the part page, not the row.
+
+**Master data and Rates for the admin only.** Permission *See master data and rates* (default admin; Admin → permissions can give it to others). Without it the menu has no
+such links, the pages go to the dashboard and the app refuses the data (`auth.SECRET_PATHS`; assistant included). A new address with prices or rules goes there too
+(tests/test_master_data_hidden.py). The cost of a part still shows the prices used in it.
+
 **Projects on PostgreSQL.** `DTC_Move_Projects.bat` moves the projects database (projects, parts, costs, results, users) onto the same PostgreSQL
 server as the rates (schema `projects`); run it again to move everything back into the file. It first checks the file and lists every problem, makes a backup,
 copies in one step (all or nothing) and compares every row. The file is not changed and stays in `DTC_Data\data`. CAD files stay in their folder.

@@ -402,6 +402,7 @@ window.PartTabs = (function () {
         <h2>${esc(p.part_code)} <span>${esc(p.name)}</span></h2>
         <p class="note">${esc(procName(p.process))} · ${esc(p.material || "material not set")} · ${esc(p.annual_volume != null ? Number(p.annual_volume).toLocaleString("en-IN") + " / year" : "volume not set")}
           ${ex ? ' · <span class="badge badge-example">EXAMPLE rates</span>' : ""}</p>
+        <label class="pp-rev" title="The rates of this month are used in every cost of the part">Month <select id="ppMonth" data-no-search>${window.DTC.monthOptions(p.cost_month, rmMeta.month)}</select></label>
         <label class="pp-rev">Revision <select id="ppRev">${p.revisions.map((r) => `<option value="${r.id}" ${r.id === (rev || p.current_revision_id) ? "selected" : ""}>Rev ${esc(r.rev)}${r.id === p.current_revision_id ? " (current)" : ""}</option>`).join("")}</select></label></div>
       <div class="pp-tiles">${tiles.map(([l, v, t]) => `<button type="button" class="pp-tile" data-ptab="${t}"><span>${esc(l)}</span><b>${esc(v)}</b></button>`).join("")}</div>`;
     if ($("ppTabs").children.length) tabs();        // the part cost arrives later: its revisions
@@ -412,7 +413,15 @@ window.PartTabs = (function () {
   }
 
   // an older revision: its file and stored versions, read-only (costs stay as stored for that revision)
-  document.addEventListener("change", (e) => {
+  document.addEventListener("change", async (e) => {
+    if (e.target.id === "ppMonth") {
+      e.target.disabled = true;
+      const say = (t, k) => window.DTC.status($("status"), t, k);
+      say("Working out the cost with the rates of the chosen month…");
+      try { await setMonth(part.id, e.target.value); await openPart(part.id); say("Costs worked out with the rates of the chosen month.", "ok"); }
+      catch (err) { await openPart(part.id); say(err.message, "error"); }
+      return;
+    }
     if (e.target.id !== "ppRev") return;
     const id = Number(e.target.value);
     if (active !== "input") open("input");       // an earlier part revision is shown on Input data

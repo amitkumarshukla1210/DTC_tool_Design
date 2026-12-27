@@ -61,6 +61,7 @@ SIM2_DEFECTS = ("Gas porosity", "Air traps", "Cold-shut", "Weak / visible weld",
                 # stage 80 R6 (owner 20 Dec 2026): the insert moulding check blocks like the other defects
                 "Plastic freezes at the cold insert", "Weak weld line at the insert", "Insert can move")
 SIM1_HARD = ("No '",)                                  # Simulation 1: no machine takes the clamp force
+OLDER = "made on an older tool design"                  # how the detail of a check starts that is out of date (Simulation 2, FEA)
 _LOCK = threading.Lock()
 
 
@@ -260,7 +261,7 @@ def _sim2(part_id, pt, ctx):
            "injection_bar": res.get("injection_bar"), "corrections": len(corr)}
     sig = _h([run.get("rev", ctx["rev"]) if stale else ctx["rev"], (summ.get("settings") or {}).get("design_sig")])
     src = {"sim_run": run["id"]}
-    pre = "made on an older tool design / part revision: " if stale else ""
+    pre = OLDER + " / part revision: " if stale else ""
     if hard:
         return _r("Fail", f"{pre}run #{run['id']}: " + "; ".join(hard), sig, num, src, stale=stale)
     return _r("Watch" if corr else "Pass", f"{pre}run #{run['id']}: " + ("; ".join(corr)[:450] if corr else "no correction needed"),
@@ -314,7 +315,7 @@ def _fea(part_id, pt, ctx):
     num = {"design_rev": drev, "checked": len(cur), "of": len(parts), "over": len(bad), "max_defl_mm": worst}
     sig = _h([ctx["rev"], drev, loads])
     src = {"fea_runs": [p["run"]["id"] for _, p in cur]}
-    pre = "made on an older tool design / load: " if stale else ""
+    pre = OLDER + " / load: " if stale else ""
     from . import fea_decisions
     failed = fea_decisions.lines(s["tools"])
     # lines that failed at their last check and do not go with risk: they block the outputs also while the FEA is to be run again
@@ -509,7 +510,7 @@ def refresh(part_id: int, ran: tuple = (), user: str | None = None, only: tuple 
                                 register._log(conn, "part", part_id, "step_revision",
                                               {"step": k, "rev": vals["rev"], "result": o["result"], "change": vals["change"]})
                             last = vals
-                        elif k in ran or ((last.get("made_from") or {}) != made_from and (
+                        elif k in ran or (last.get("detail") or "").startswith(OLDER) != o["detail"].startswith(OLDER) or ((last.get("made_from") or {}) != made_from and (
                                 not _derived_stale(k, last, made_from) or (k == "tool_cost" and cost_ok))):
                             conn.execute(db.step_revisions.update().where(db.step_revisions.c.id == last["id"])
                                          .values(made_from=made_from, confirmed_at=_now(), detail=o["detail"]))
@@ -585,6 +586,13 @@ DERIVED = {"tool_cost": ("tool_design",), "tool_bom": ("tool_design", "tool_cost
 def _derived_stale(k: str, last: dict, made_from: dict) -> bool:
     mf = last.get("made_from") or {}
     return any(s in made_from and mf.get(s) is not None and made_from[s] > mf[s] for s in DERIVED.get(k, ()))
+
+
+def stored_stale(k: str, last: dict, now_revs: dict) -> bool:
+    """Out of date as far as the stored revisions tell (parts list: nothing is worked out): a check of an older tool design too."""
+    mf = last.get("made_from") or {}
+    older = k in ("sim2", "fea") and ((last.get("detail") or "").startswith(OLDER) or mf.get("tool_design", 10**6) < now_revs.get("tool_design", 0))
+    return older or _derived_stale(k, last, now_revs)
 
 
 def _cost_is_current(part_id: int, obs: dict, rows: dict) -> bool:
