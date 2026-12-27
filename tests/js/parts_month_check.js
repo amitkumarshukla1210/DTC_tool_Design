@@ -65,6 +65,19 @@ const check = (ok, what) => { if (!ok) fails.push(what); else console.log("ok   
     check(true, user + ": the Estimate page still has its materials");
     await page.context().close();
   }
+  // a slow start: who is logged in is known before the month data; nothing may break
+  const slow = await browser.newContext(), late = await slow.newPage();
+  late.on("pageerror", (e) => fails.push("slow start page error: " + e));
+  await late.goto(base + "/login");
+  await late.fill("input[name=username]", "admin");
+  await late.fill("input[name=password]", pw);
+  await Promise.all([late.waitForURL((u) => !String(u).includes("/login")), late.click("#loginForm button[type=submit]")]);
+  const wait = (url, ms) => late.route(url, async (r) => { await new Promise((f) => setTimeout(f, ms)); await r.continue(); });
+  await wait("**/api/auth/me", 1000);                  // after the first choices (register-meta), before the month
+  await wait("**/api/rm/meta", 4000);
+  await late.goto(base + "/parts");
+  await late.waitForSelector("select[data-month]", { timeout: 20000 });
+  check(true, "a slow start shows the list");
   await browser.close();
   console.log(fails.length ? "FAIL " + fails.join(" | ") : "OK");
   process.exit(fails.length ? 1 : 0);

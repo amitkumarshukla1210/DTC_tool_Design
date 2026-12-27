@@ -179,6 +179,10 @@ def server(monkeypatch):
 
 
 def as_user(c, name):
+    """The Price master is for the admin only (27 Dec 2026) until the admin gives "See master data and rates" to others: given here."""
+    c.post("/api/auth/logout")
+    assert c.post("/api/auth/login", json={"username": "admin", "password": PW}).status_code == 200
+    assert c.put("/api/admin/permissions", json={"permissions": [{"action": "see_master_data", "min_role": "engineer"}]}).status_code == 200
     c.post("/api/auth/logout")
     assert c.post("/api/auth/login", json={"username": name, "password": PW}).status_code == 200
 

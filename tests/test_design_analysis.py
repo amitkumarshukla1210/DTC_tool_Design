@@ -125,7 +125,7 @@ def test_parts_filters_in_two_rows():
     head = html[:html.index('id="filters"')]
     assert "Every part with its revisions" not in head and 'class="kicker"' not in head   # no title block above the filters
     assert head.count('<h1 class="ph-title">') == 0 and '<h1 class="ph-title">Part</h1>' in form   # PR #129: the title sits in the filter row
-    for name in ("q", "project_id", "process", "status", "sourcing", "rev", "sort", "target_min", "target_max", "file_missing",
+    for name in ("q", "project_id", "process", "stage", "sourcing", "rev", "sort", "target_min", "target_max", "file_missing",
                  "rm_min", "rm_max", "rm_missing", "tool_min", "tool_max", "tool_missing"):
         assert f'name="{name}"' in form, name
     js = open("frontend/part-page.js", encoding="utf-8").read()

@@ -201,7 +201,7 @@ if (LIST) fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)).then((me) 
   canDelete = !!me?.permissions?.delete_part;
   canEdit = me?.user?.role !== "viewer";
   isAdmin = canDelete && me?.user?.role === "admin";
-  if ((canDelete || !canEdit) && meta && $("table").querySelector("tbody")) search();      // the list is already shown: add the column
+  if ((canDelete || !canEdit) && rmMeta && $("table").querySelector("tbody")) search();      // the list is already shown: add the column
 }).catch(() => {});
 
 async function deletePart(btn) {
