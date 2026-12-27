@@ -2329,8 +2329,8 @@ function tdBoxes(html) {
   document.querySelectorAll("#tdDies").forEach((el) => el.remove());
   $("tdOut").innerHTML = html;
   window.PartTabs?.layout(false);
-  const pane = $("tdOut").closest(".pp-pane");
-  if ($("tdDies") && pane) pane.prepend($("tdDies"));             // the dies do not match the rules of today: said first on the tab
+  // the dies do not match the rules of today: said first on the tab
+  document.querySelectorAll("#tdDies").forEach((el) => el.closest(".pp-pane")?.prepend(el));
 }
 function tdWorkingHtml(r) {
   const mins = Math.floor((r.seconds || 0) / 60);
