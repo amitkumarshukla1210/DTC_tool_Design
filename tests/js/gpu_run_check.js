@@ -24,10 +24,10 @@ const { chromium } = require("playwright");
   const redraw = () => page.evaluate(() => { document.getElementById("runOut").dataset.old = "1"; renderPart(); packLoad(); return !document.getElementById("runOut").dataset.old; });
   try {
     await page.goto(`${base}/part?id=${pid}&tab=pack`);
-    await page.waitForSelector("#pkStart", { state: "attached", timeout: 60000 });
+    await page.waitForSelector("#pkStart", { state: "visible", timeout: 90000 });
     const before = await rows();
     if (mode === "ok" && before.length) fail("the test part already has results: " + before.join(" | "));
-    await page.evaluate(() => document.getElementById("pkStart").click());
+    await page.locator("#pkStart").click({ timeout: 30000 });                 // a true mouse click on the visible button
     await until("POST run-job", () => posts.includes(`/api/parts/${pid}/run-job`), 15);
     if (wrong.length) fail("wrong address asked: " + wrong[0]);
     if (posts.includes(`/api/parts/${pid}/run-job`)) {
@@ -51,6 +51,7 @@ const { chromium } = require("playwright");
     }
     if (errors.length) fail("page errors: " + errors.join(" | "));
   } catch (e) { fail(e.message); }
+  if (process.env.SHOT) await page.locator("#packBox").screenshot({ path: process.env.SHOT + mode + ".png" }).catch(() => null);
   await browser.close();
   if (!process.exitCode) console.log("OK");
 })();
