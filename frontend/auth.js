@@ -30,6 +30,8 @@
     loadAssistant();
     const ul = document.querySelector("header nav ul");
     if (!ul) return;
+    if (me.permissions && !me.permissions.see_master_data)       // prices and design rules: only for those who may see them
+      document.querySelectorAll('a[href^="/master-data"], a[href^="/rates"]').forEach((a) => (a.closest("nav") ? a.parentElement.remove() : a.replaceWith(...a.childNodes)));
     if (!ul.querySelector('a[href="/output-packs"]')) {      // stage 66: the Output packs page, after Parts
       const li = document.createElement("li");
       li.innerHTML = `<a href="/output-packs">Output packs</a>`;

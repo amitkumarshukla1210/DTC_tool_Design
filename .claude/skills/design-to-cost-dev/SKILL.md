@@ -241,6 +241,8 @@ What the later stages added (details in README):
   Run it before every release. Many costs still use EXAMPLE rates (Master data → checklist) until I replace them.
 - 27 Dec 2026: Parts list fits its frame (`.parts-list`); Status = type of part + stage + revision (`part_stage.py`, stored step revisions only; a new stage or part type
   goes there too); `DTC_Move_Projects.bat` moves the rates first when they are in the file (`pg_setup.py`, `move_rates()`, own login design_to_cost, tests/test_move_rates_pg.py).
+  Month per part (`register.cost_month`: chosen, else the month of the 3D upload) drives every cost; only the picture opens the part page. Master data, Rates and their data
+  need `see_master_data` (admin; `auth.SECRET_PATHS`).
 
 **Rules (always):**
 - **Fix by rule, for every part - saved, selected and future (Amit, 12 Dec 2026):** every die / mould design or cost problem

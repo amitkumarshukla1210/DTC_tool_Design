@@ -238,7 +238,7 @@ def _shear_rate(part_id: int) -> dict:
         return {"error": f"Mould & die database → Post processes has no '{SHEAR}' row (run the master-data update)."}
     d = register.part_detail(part_id, with_rm=False)
     try:
-        rate = rates.lookup(post_process.RATE_CAT, row["rate_item"], d.get("country") or "IN", rates.current_month())
+        rate = rates.lookup(post_process.RATE_CAT, row["rate_item"], d.get("country") or "IN", d["cost_month"])
         val, cur, ex = float(rate["value"]), rate.get("currency") or "INR", bool(rate.get("is_example"))
     except Exception as exc:  # noqa: BLE001
         return {"error": str(exc)}

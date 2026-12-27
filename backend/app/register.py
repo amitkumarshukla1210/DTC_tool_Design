@@ -26,7 +26,7 @@ import threading
 import uuid
 import zipfile
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
@@ -946,6 +946,15 @@ def new_revision_from_upload(part_id: int, content: bytes, file_name: str, rev: 
 
 # ---------- reading ----------
 
+def cost_month(p) -> dict:
+    """The month whose rates cost the part (owner, 27 Dec 2026): the one chosen on the part, else the month its 3D was uploaded; a part
+    without a 3D follows today's month. Every engine reads it from part_detail()["costing_month"]."""
+    typed, up = p["costing_month"] or "", p["revision_date"]
+    default = up.replace(tzinfo=timezone.utc).astimezone().strftime("%Y-%m") if up and p["file_id"] else ""
+    default = min(default, rates.current_month()) if default else ""          # never a month still to come (a computer clock put back)
+    return {"costing_month": typed or default, "costing_month_typed": typed, "cost_month": typed or default or rates.current_month()}
+
+
 def _part_query():
     r = db.revisions.alias("cur")
     return (select(db.parts, db.projects.c.code.label("project_code"), r.c.rev, r.c.file_id, r.c.thumbnail_file_id,
@@ -1012,7 +1021,7 @@ def search(q="", project_id=None, process="", status="", sourcing="", rev="", fi
         tool_example = _tool_example_parts(conn, [x["id"] for x in rows])
     going, at = deleting(), part_stage.reached([dict(x) for x in rows])
     return {"total": total, "rows": [_plain(x) | {"rm_is_example": x["id"] in example, "tool_is_example": x["id"] in tool_example,
-                                                  "deleting": x["id"] in going, "at": at[x["id"]]}
+                                                  "deleting": x["id"] in going, "at": at[x["id"]]} | cost_month(x)
                                      for x in rows], "example_warning": EXAMPLE_WARNING}
 
 
@@ -1063,7 +1072,7 @@ def part_detail(part_id: int, with_rm: bool = True) -> dict:
                                     .where(db.part_inserts.c.insert_part_id == part_id)).mappings().all()
     insert_count = sum(i["quantity"] for i in inserts)
     suggestion = suggest_process(p["geometry"], p["material"], insert_count) if not p["is_assembly"] else None
-    out = _plain(p) | {"revisions": [_plain(x) for x in revs], "history": [_plain(x) for x in hist],
+    out = _plain(p) | cost_month(p) | {"revisions": [_plain(x) for x in revs], "history": [_plain(x) for x in hist],
                        "where_used": [_plain(x) for x in used], "children": [_plain(x) for x in children],
                        "inserts": inserts, "insert_count": insert_count,
                        "moulded_into": [_plain(x) for x in moulded_into], "suggestion": suggestion}
@@ -2998,11 +3007,12 @@ def add_standard_part(data: dict) -> dict:
 
 def bom_choices() -> dict:
     """Drop-down lists for the tool BOM: grades (Tool materials) and standard parts."""
+    from . import auth
     mdb = mould_db.tables()
     return {"grades": [{"code": m["code"], "application": m["application"], "hardness": m["hardness"], "make": m.get("make") or "",
                         "is_example": m["is_example"]} for m in mdb["tool_materials"]],
             "standard_parts": [{k: x.get(k) for k in ("code", "part_number", "description", "element", "make", "country", "currency",
-                                                      "price", "is_example")} for x in mdb["standard_parts"]],
+                                                      "price", "is_example") if k != "price" or auth.may("see_master_data")} for x in mdb["standard_parts"]],
             "makes": sorted({x for m in mdb["tool_materials"] for x in [m.get("make")] if x}
                             | {x for e in mdb["bom_elements"] for x in [e.get("make")] if x}
                             | {x["make"] for x in mdb["standard_parts"] if x.get("make")})}
@@ -4189,7 +4199,7 @@ def export_parts_excel(**filters) -> bytes:
     cols = ["part_code", "name", "project_code", "rev", "material", "process", "sourcing", "status", "annual_volume",
             "programme_life_years", "target_piece_cost_inr", "unit_price", "price_currency", "price_source", "price_month",
             "volume_cm3", "bbox_mm", "file", "country", "net_rm_cost_inr", "tool_country", "tool_cost_per_tool_inr",
-            "tool_capex_inr", "updated_at", "part_group", "stage"]
+            "tool_capex_inr", "updated_at", "part_group", "stage", "costing_month"]
     if any(r["rm_is_example"] or r["tool_is_example"] for r in rows):
         _excel_banner(ws, len(cols))
     ws.append(cols)
@@ -4204,7 +4214,7 @@ def export_parts_excel(**filters) -> bytes:
                    r["status"], r["annual_volume"], r["programme_life_years"], r["target_piece_cost_inr"],
                    r["unit_price"], r["price_currency"], r["price_source"], r["price_month"], g.get("volume_cm3"), f"{b.get('length')} x {b.get('width')} x {b.get('height')}" if b else "",
                    "yes" if r["file_id"] else "File missing", r["country"], r["rm_cost_inr"], r["tool_country"],
-                   r["tool_cost_inr"], r["tool_capex_inr"], r["updated_at"], r["at"]["group"], r["at"]["text"]])
+                   r["tool_cost_inr"], r["tool_capex_inr"], r["updated_at"], r["at"]["group"], r["at"]["text"], r["cost_month"]])
         if r["rm_is_example"] or r["tool_is_example"]:
             for cell in ws[ws.max_row]:
                 cell.fill = EXAMPLE_FILL

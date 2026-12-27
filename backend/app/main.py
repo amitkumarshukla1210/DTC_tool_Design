@@ -117,6 +117,7 @@ def rm_meta():
             "countries": [{"code": c["code"], "name": c["name"], "currency": c["currency"]}
                           for c in costing_setup.tables()["countries"]],
             "inputs": {pt: gross_weight.inputs(pt) for pt in PART_TYPES},
+            "materials": [{k: m[k] for k in ("part_type", "material", "density_g_cm3")} for m in master_data.tables()["Materials"]],
             "month": rates.current_month()}
 
 
@@ -3020,6 +3021,8 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return RedirectResponse("/login", status_code=303)
         why = auth.allowed(user, request.method, path)
         if why:
+            if path.startswith(auth.SECRET_PAGES):
+                return RedirectResponse("/dashboard", status_code=303)
             return JSONResponse({"detail": why}, status_code=403)
         token = auth.set_current(user)
         why = scope.guard(path) or scope.write_guard(request.method, path)   # tool groups (stage 30), project access (R6-4a)

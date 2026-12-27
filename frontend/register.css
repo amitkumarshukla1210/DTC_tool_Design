@@ -186,6 +186,7 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .pp-id h2 span { font-weight: 500; color: var(--grey); font-size: 18px; }
 .pp-id .note { margin: 2px 0 6px; }
 .pp-rev { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; font-weight: 700; color: var(--ink-soft); text-transform: none; }
+.pp-rev #ppMonth { min-width: 100px; }
 .pp-rev select { min-width: 150px; padding: 4px 8px; }
 .pp-tiles { display: grid; grid-template-columns: repeat(4, minmax(118px, 1fr)); gap: 10px; }
 .pp-tile { text-align: left; background: var(--white); border: 1px solid var(--grey-border); border-radius: 10px; padding: 10px 12px;
@@ -338,5 +339,7 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .parts-list td { padding: 6px; }
 .parts-list td:nth-child(n + 4) { overflow-wrap: anywhere; }
 .parts-list td .btn, .parts-list td .badge, .parts-list td.num { overflow-wrap: normal; white-space: nowrap; }
+.parts-list select[data-month] { width: 82px; padding: 3px 2px; font-size: 12px; }
+.parts-list .open-part { display: inline-block; }
 .parts-list .at-rev { white-space: nowrap; }
 .parts-list .at-group { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--grey); }
