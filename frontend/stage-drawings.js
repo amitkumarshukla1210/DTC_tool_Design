@@ -54,7 +54,7 @@ window.StageDrawings = (function () {
       if (document.getElementById("sgBox") !== box) return;               // another part was opened meanwhile
       delete box.dataset.making;
       const prog = b.mode === "progressive", t = b.total, st = b.strip;
-      box.innerHTML = `<div class="card"><h3 class="block-title" style="margin-top:0">Stage drawings · ${prog ? "Progressive" : "Stage type"}</h3>
+      box.innerHTML = (b.dies_note ? `<p class="dies-note" role="status">${esc(b.dies_note)}</p>` : "") + `<div class="card"><h3 class="block-title" style="margin-top:0">Stage drawings · ${prog ? "Progressive" : "Stage type"}</h3>
         <p>${b.stages.length} ${prog ? "stations" : "stages"} · in ${n1(t.in_g)} g = part ${n1(t.out_g)} g + scrap ${n1(t.scrap_g)} g · tolerance ${esc(b.tol_class)}, the same as the final part.</p>
         ${b.notes.map((x) => `<p class="note"><b>${esc(x)}</b></p>`).join("")}
         <p class="downloads">${view(p, "all.pdf", "pdf", "all stage drawings", "All drawings (PDF)").replace("btn-outline", "btn-primary")}

@@ -2326,8 +2326,11 @@ const TD_BOXES = ["pdBox", "feBox", "ddBox", "rvBox"];
 function tdBoxes(html) {
   // the boxes of an earlier design were moved into their tabs: removed first, so no box is there twice
   for (const id of TD_BOXES) document.querySelectorAll(`#${id}`).forEach((el) => el.remove());
+  document.querySelectorAll("#tdDies").forEach((el) => el.remove());
   $("tdOut").innerHTML = html;
   window.PartTabs?.layout(false);
+  const pane = $("tdOut").closest(".pp-pane");
+  if ($("tdDies") && pane) pane.prepend($("tdDies"));             // the dies do not match the rules of today: said first on the tab
 }
 function tdWorkingHtml(r) {
   const mins = Math.floor((r.seconds || 0) / 60);
@@ -2404,7 +2407,7 @@ async function toolDesignLoad(mode) {
     const revNo = tdNo;
     const changed = (r.changes || []).map((h) => `<li><b>${revNo(h.rev)}</b>${h.by ? ` · ${esc(h.by)}` : ""}${h.what.length ? ` · ${h.what.map(esc).join("; ")}` : ""}</li>`).join("");
     const revLine = `<p data-td-rev="${r.design_rev || 0}"><b>Tool design ${revNo(r.design_rev)}</b>${changed ? " · corrections in this design:" : ""}</p>${changed ? `<ul class="note" data-td-changes>${changed}</ul>` : ""}`;
-    tdBoxes(revLine + kept + r.tools.map((t) => {
+    tdBoxes((r.dies_note ? `<p class="dies-note" id="tdDies" role="status">${esc(r.dies_note)}</p>` : "") + revLine + kept + r.tools.map((t) => {
       const q = r.tools.length > 1 || t.key !== "mould" ? `?die=${encodeURIComponent(t.key)}` : "";
       return `<div class="card" data-td-tool><h4>Tool ${t.stage}: ${esc(t.name)}</h4>
         <img loading="lazy" src="/api/parts/${part.id}/tool-design.png${q ? `${q}&` : "?"}t=${encodeURIComponent(r.state || "")}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />

@@ -2797,6 +2797,18 @@ Before, every operation and every bend direction had its own stage die: a folded
   (before: every stroke at the press of the first die). A production machine chosen on the part keeps its own rate.
 - New BOM rows: *Knock-out pad*, *Die plate extra height*, *Stripper springs and stop bolts* (compound die, EXAMPLE). Tests: `tests/test_die_club.py`.
 
+## Forming steels for ribs, turned-up edges and collars (27 Dec 2026)
+
+One rule (`die_forms.py`) for every sheet-metal part, stage dies and progressive dies:
+
+- **Forming die:** every pressed rib, turned-up slot edge and collar gets its own forming punch and die insert. Their faces come from the part's 3D. They are screwed to
+  the die set, and pressure pads hold the sheet flat round them. Features that stand up and features that hang down are both made.
+- **Every later die** gets room for them: pads, wiping punches, die steels, stripper and die plate are relieved, so the edges are not pressed flat again.
+- **Review:** new check *Every rib / turned-up edge formed*; the opening checks use the part with its real ribs and edges. A feature that could not be made fails the review.
+- **Sheet shown in a cutting die:** a hole is shown only when this die or one before it pierces it.
+- **One set of dies:** the tool design and the stage drawings both show the dies of the stored tool cost (`register.dies_in_use`). When today's rules give other dies, both
+  pages and the stage drawing PDF say so until the tool cost is calculated again. Tests: `tests/test_die_forms.py`.
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

@@ -401,7 +401,7 @@ def _summary_story(d, rev, b):
     f = [("Part code", d["part_code"]), ("Part name", d["name"]), ("Material", f"{b['material'] or '—'}, t {b['thickness_mm']:g} mm"),
          ("Die type", "Progressive" if b["mode"] == "progressive" else "Stage type"), ("Order", b["sequence_source"] or "—"), ("Date", date.today().isoformat())]
     return [drawing_style.pdf_header(st, "STAGES OF THE PART", f"{d['part_code']} · {d['name']} · rev {rev.get('rev', '')}"), Spacer(1, 3 * mm), t, Spacer(1, 3 * mm),
-            *[Paragraph(x, st["n"]) for x in b["notes"]],
+            *[Paragraph(x, st["n"]) for x in [n for n in [b.get("dies_note")] if n] + b["notes"]],
             drawing_style.pdf_title_block(396 * mm, f, "sheet_metal", "–", "1", f"{d['part_code']}-ST00", rev.get("rev", ""), [], *_meta_of(d),
                                           general_tolerance=f"{b['tol_class']} (same as the final part)")]
 

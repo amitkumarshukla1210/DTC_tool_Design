@@ -456,14 +456,20 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
         clamp_area = clamp_area.difference(Polygon(_move(_pts_of(band), k["ox"] + x_st, k["oy"])))
     if (k.get("prior") or {}).get("nest") is not None:
         clamp_area = clamp_area.intersection(Polygon(_move(_pts_of(k["prior"]["nest"]), k["ox"] + x_st, k["oy"])))
+    x_f, pressed = k.get("pressed_at") or (None, Polygon())           # rib forming steels of the same stroke: the pad and its springs stand beside them
+    pressed = pressed if x_f is not None and abs(x_f - x_st) < 1e-6 else Polygon()
+    if not pressed.is_empty:
+        clamp_area = clamp_area.difference(pressed.buffer(gap, join_style=2)).buffer(-1.5, join_style=2).buffer(1.5, join_style=2)
+    sod_all = sod
     for n_, pad in enumerate(_pieces(clamp_area), start=1):
+        sod = sod_all
         pts = _pts_of(pad)
         x0, y0, x1, y1 = pad.bounds
         solid_ = _prism(_move(pts, -x0, -y0), 0, pad_top - pad_bot)
         frame = [list(r_.coords) for r_ in pad.interiors if Polygon(r_).area > 100]           # bends all round: a frame along them, open over the web
         for r_ in frame:
             solid_ = solid_.cut(_prism(_move(r_, -x0, -y0), -1, pad_top - pad_bot + 2))
-        comps.append(Comp(f"Pressure pad (station {no}" + (f", {n_})" if len(pads) > 1 else ")"),
+        comps.append(Comp(f"Pressure pad (station {no}" + (f", {n_})" if len(_pieces(clamp_area)) > 1 else ")"),
                           solid_.val(), [(x0, y0, pad_bot)], material=pm, hardness=ph,
                           color="plate", size=(x1 - x0, y1 - y0, pad_top - pad_bot), drawing="solid",
                           notes=["Spring loaded: clamps the web on the die steel before the wiping punch touches the flange",
@@ -477,10 +483,17 @@ def _wipe_station(k: dict, x_st: float, bend_ids: list, later: list, no: int) ->
         spots = [p for p in spots if pad.buffer(-0.2 * sod).contains(Point(p))] or [(c_.x, c_.y)]
         if frame or len({f_["orient"] for f_ in fl if f_["i"] in bend_ids}) > 1:              # clamps along x and y: springs all round
             spots = _spread(Polygon(pts).buffer(-(sod / 2 + 0.6)).intersection(pad.buffer(-0.2 * sod)), max(4, 2 * int(rules("pad_springs"))), sod + 6) or spots
+        if any(Point(p).buffer(sod / 2 + 1).intersects(pressed) for p in spots):
+            boxes = [(c_w.locs[0], c_w.size) for c_w in comps if c_w.name.startswith("Wiping punch")]
+            away = unary_union([pressed] + [Polygon(_rect(q[0], q[0] + s_[0], q[1], q[1] + s_[1], "x")) for q, s_ in boxes])
+            for sod in [d_ for d_ in (sod_all, 20, 16, 12.5, 10) if d_ <= sod_all]:
+                spots = _spread(Polygon(pts).buffer(-0.2 * sod).difference(away.buffer(sod / 2 + 1)), n_sp, sod + 5)
+                if spots:
+                    break
         for (x, y) in spots:
             k["hp"].hole(x + DL / 2, y + DW / 2, sod + 1, "thru", f"Ø{sod + 1:g} spring pocket (pressure pad)")
         comps.append(Comp(f"Die spring Ø{sod:g} × {sl_:g} (pad, station {no})",
-                          cq.Workplane("XY").circle(sod / 2).circle(sod / 2 - 4).extrude(k["z_pback"] - pad_top).val(),
+                          cq.Workplane("XY").circle(sod / 2).circle(sod / 2 - min(4, sod / 4)).extrude(k["z_pback"] - pad_top).val(),
                           [(x, y, pad_top) for x, y in spots], kind="std", std=f"Die spring ISO 10243 Ø{sod:g} × {sl_:g}",
                           size=(sod, sod, sl_), color="std", drawing="none",
                           notes=[f"Closed length {k['z_pback'] - pad_top:.1f} mm of {sl_:g}"]))
@@ -518,6 +531,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
     """3D design of one die stage: {components, name, notes, stack, rules_are_examples}.
     post (drawn_pierce_design): the drawn part stands on a die post of its inside shape {solid, part, h}; the holes of its bottom
     are pierced into the post, a spring stripper on the punches holds the part and strips it."""
+    from . import die_forms
     rules = Rules("sheet_metal")
     ops = set(die["ops"])
     base = die["base"]
@@ -557,6 +571,8 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
             notes.append(f"Die plate {_round_up(need, 5):g} mm wide instead of {DW:g} mm: both stock guides and their M{sd:g} screws must stand on it.")
             DW = float(_round_up(need, 5))
     prior = _prior(fp, t, gap)
+    pressed = fp.get("formed") or {"items": [], "missed": 1 if "form" in ops else 0, "flat": None}          # ribs, beads, turned-up edges (die_forms): formed here or before
+    features = pressed["items"] if pressed["items"] and ("form" in ops or pressed.get("before")) else []
     if "bend" in ops:
         deep = max((sl["deep"] for f in station_plan.flanges(fp) if (sl := _slope(f, f["radius_mm"], float(fp["bends"][f["i"]].get("developed_mm") or 0), t))), default=0)
         if deep + 10 > DH:
@@ -569,9 +585,6 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         raise DesignError("The flat pattern has no bend line for the bending die.")
     if ops & {"draw"}:
         notes.append("Drawing operation: punch, die ring and blank holder are sized in the tool cost only - model them from the part.")
-    if ops & {"form"}:
-        notes.append("Rib / bead forming (stage 77b): the rib forming punches, die inserts and pressure pad are sized in the tool "
-                     "cost (BOM: Rib forming punch / die insert) from the rib area and height - shape them to the part's ribs.")
 
     # ----- die set: shoes, pillars, bushes -----
     pillars = [(-SL / 2 + pe, -SW / 2 + pe), (SL / 2 - pe, -SW / 2 + pe), (-SL / 2 + pe, SW / 2 - pe), (SL / 2 - pe, SW / 2 - pe)]
@@ -799,7 +812,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         st.hole(x + DL / 2, y + DW / 2, pdia + 2 * rules("stripper_opening_mm"), "thru", "Pilot opening + gap")
     # a formed part stands up to its flange height in the die: a stripper fixed on the lower half would lock it in (audit of
     # 25 Dec 2026), so it is spring loaded on the upper half and goes up with the punches
-    spring = bool(post or forms)
+    spring = bool(post or forms or features)
     for (x, y) in ([] if spring else sx):
         st.hole(x, y, sd + 1, "cbore", f"M{sd:g}", cb_d=1.6 * sd + 1, cb_h=sd + 1)
     sm, shd = _mat(rules, _line(lines, "Stripper plate"), base_mat)
@@ -850,7 +863,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
     comps.append(hp.comp("Punch holder plate", [(-DL / 2, -DW / 2, z_holder)], live=True, material=hm, hardness=hhd, color="plate",
                          notes=plate_notes + [f"Punch seats {tol['fit_punch']}"]))
     g, hd = _mat(rules, _line(lines, "Backing plate"), die_mat)
-    comps.append(pb.comp("Backing plate (punch)", [(-DL / 2, -DW / 2, z_pback)], material=g, hardness=hd, color="hard",
+    comps.append(pb.comp("Backing plate (punch)", [(-DL / 2, -DW / 2, z_pback)], live=True, material=g, hardness=hd, color="hard",
                          notes=plate_notes + [tol["heat_treat_note"]]))
     # punches
     pline = _line(lines, "Piercing punch")
@@ -927,14 +940,35 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         ring = Polygon(_rim_outline(post["part"], t)).buffer(0)
         comps += _part_lifters(rules, _rim_spots(ring, Polygon(_outline_at(post["solid"], 0.0) or list(ring.exterior.coords)), rules("lifter_pin_d_mm", 10)),
                                post["h"] + 2, die_top - post["h"], [(dp, z_die), (bp, z_back), (bshoe, z_bshoe)], z_bshoe + 10, DL, DW, SL, SW, notes)
-    if forms:
+    if forms or features or ("form" in ops and pressed["missed"]):
         k = {"rules": rules, "t": t, "fp": fp, "flanges": station_plan.flanges(fp), "web": station_plan.web(fp | {"bends": list(fp["bends"]) + list(fp.get("prior") or [])}), "prior": prior, "DL": DL, "DW": DW,
              "SL": SL, "SW": SW, "DH": DH, "back_h": back_h, "shoe_h": shoe_h, "z_die": z_die, "die_top": die_top, "z_pback": z_pback, "edge": edge,
-             "z_str_top": z_str + strip_h, "ox": ox, "oy": oy, "keep_out": keep_out, "dp": dp, "bp": bp, "bshoe": bshoe, "st": st, "hp": hp, "lines": lines, "die_mat": die_mat}
+             "z_str_top": z_str + strip_h, "ox": ox, "oy": oy, "keep_out": keep_out, "dp": dp, "bp": bp, "bshoe": bshoe, "st": st, "hp": hp, "lines": lines, "die_mat": die_mat,
+             "ts": ts, "pb": pb, "z_str": z_str, "strip_h": strip_h, "pback_h": pback_h, "z_bshoe": z_bshoe, "z_tshoe": z_tshoe,
+             "mat": lambda name: _mat(rules, _line(lines, name), base_mat if "pad" in name else die_mat)}
+        x_form = next((xs[i] for i, s_ in enumerate(sp["stations"]) if "form" in s_["ops"]), None) if sp else 0.0 if "form" in ops else None
+        flat_ = Polygon(pressed["flat"]).buffer(0) if pressed["flat"] else None
+        steels_at, lift_ = ((), ()), 0.0
+        if x_form is not None and "form" in ops:                 # the punches and inserts that press the ribs and turn the edges up
+            from shapely.geometry import LineString
+            own_ = [list(LineString(b["line"]).buffer(float(b.get("developed_mm") or 0) / 2 + rules("pad_w_mm") + 1, cap_style=2).exterior.coords) for _x, ids, _n in ([] if sp else forms) for b in (fp["bends"][i] for i in ids)]
+            fc, fn, steels_at = die_forms.tool(k, features, x_form, flat_ if flat_ is not None else k["web"], [_move(p, ox + x_form, oy) for p in own_], pressed["missed"])
+            comps += fc
+            notes += fn
+            k["pressed_at"] = x_form, _union([Polygon(p) for p in steels_at[1]])
+            lift_ = max([q["h"] + t + max(1.0, q["h"]) if q["up"] > 0 else q["h"] for q in features] or [0.0])
+        elif features:
+            lift_ = max(q["h"] if q["up"] < 0 else 0.0 for q in features)
+        rooms_at = [x for x in xs if x > x_form + 1e-6] if x_form is not None else [0.0]
+        for x_ in rooms_at if features else []:
+            die_forms.rooms(k, features, x_)
+        k["no_lift"] = [_move(o, DL / 2, DW / 2) for o in steels_at[0]] + [_move(q["area"], ox + x_ + DL / 2, oy + DW / 2) for q in features for x_ in (xs if sp else [0.0])]
         for x_st, ids, no in forms:
             fc, fn = _wipe_station(k, x_st, ids, [x for x in xs if x > x_st + 1e-6], no)
             comps += fc
             notes += fn
+        for x_ in ([x_form] if x_form is not None else []) + rooms_at if features else []:
+            die_forms.relieve(comps, features, (ox + x_, oy, die_top), t, rules("stripper_opening_mm"), steels_at if x_ == x_form else ())
         # flanges bent by an earlier die: they stand up through the upper plates, or hang down into the die plate
         for band, high in prior["up"]:
             pts = _move(_pts_of(band), ox, oy)
@@ -960,7 +994,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         used = [_move(o["pts"], -DL / 2, -DW / 2) for o in st.openings] + \
                [[[h["x"] - DL / 2 + h["d"] / 2 * a, h["y"] - DW / 2 + h["d"] / 2 * b] for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))] for h in st.holes]
         comps += _stripper_springs(rules, used, corners, hp, z_str + strip_h, z_pback, DL, DW, notes)
-        comps += _part_lifters(rules, _web_spots(k, [x for x in xs if x >= min(f_[0] for f_ in forms) - 1e-6] if sp else [0.0], used), _flange_lift(k, forms) + 2,
+        comps += _part_lifters(rules, _web_spots(k, [x for x in xs if x >= min([f_[0] for f_ in forms] + ([x_form] if x_form is not None else [])) - 1e-6] if sp else [0.0], used), max(_flange_lift(k, forms), lift_) + 2,
                                die_top, [(dp, z_die), (bp, z_back), (bshoe, z_bshoe)], z_bshoe + 10, DL, DW, SL, SW, notes, strip=bool(sp))
         if comps[-1].name.startswith("Part lifter"):           # a pin under a narrow web goes through the die steel
             for c_ in comps:
@@ -1020,9 +1054,11 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
         pb_ = post["part"].BoundingBox()
         comps.append(Comp("Drawn part (reference)", post["part"], [(0.0, 0.0, z_die + DH)], kind="ref",
                           size=(pb_.xlen, pb_.ylen, pb_.zlen), color="ref", drawing="none"))
-    elif not fp.get("bends") or ops & {"blank", "pierce", "trim"}:
+    elif not features and (not fp.get("bends") or ops & {"blank", "pierce", "trim"}):
+        # the sheet as it leaves this die: the holes are in it when this die or one before it pierces them (it was the other way round)
         from .stage_parts import _plate                      # all holes in one step: one cut per hole took a minute with 45 slots
-        comps.append(Comp("Workpiece (reference: blank)", _plate(outline, holes if "pierce" not in ops else [], t), [(0.0, 0.0, die_top)], kind="ref", size=(fp["length_mm"], fp["width_mm"], t),
+        with_holes = "pierce" in ops or "pierce" in (die.get("made_before") or ()) or not ops & {"blank", "trim"}
+        comps.append(Comp("Workpiece (reference: blank)", _plate(outline, holes if with_holes else [], t), [(0.0, 0.0, die_top)], kind="ref", size=(fp["length_mm"], fp["width_mm"], t),
                           color="ref", drawing="none"))
     else:
         if forms:                                    # the part as it stands in the closed die (every flange of this die down)
@@ -1030,7 +1066,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
             try:
                 own = [b | {"up": -1, "angle_deg": min(float(b.get("angle_deg") or 90), 90.0)} for b in fp["bends"]]
                 ids_ = {i for _, ids, _ in forms for i in ids} | set(range(len(own), len(own) + len(fp.get("prior") or [])))
-                bent = fold(fp | {"bends": own + list(fp.get("prior") or [])}, t, ids_)
+                bent = die_forms.on_sheet(fold(fp | {"bends": own + list(fp.get("prior") or [])}, t, ids_), pressed if features else {"items": []}, t)
                 bb_ = bent.BoundingBox()
                 comps.append(Comp("Bent part (reference)", bent.translate(cq.Vector(ox, oy, 0)), [(0.0, 0.0, die_top)], kind="ref",
                                   size=(bb_.xlen, bb_.ylen, bb_.zlen), color="ref", drawing="none"))
@@ -1038,8 +1074,15 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
                 notes.append(f"Designer review needed: the bent part could not be placed in the die for the motion check ({exc}).")
         else:
             from .stage_parts import _plate
-            comps.append(Comp("Workpiece (reference: blank before bending)", _plate(outline, holes, t), [(0.0, 0.0, z_sheet)], kind="ref",
-                              size=(fp["length_mm"], fp["width_mm"], t), color="ref", drawing="none"))
+            flat = _plate(outline, holes, t)
+            if features:                             # the sheet with its ribs and turned-up edges, as it leaves this die
+                try:
+                    flat = die_forms.on_sheet(_plate(fp["outline"], fp["holes"], t), pressed, t).translate(cq.Vector(ox, oy, 0))
+                except Exception as exc:             # noqa: BLE001 - said, not hidden
+                    notes.append(f"Designer review needed: the ribs / turned-up edges could not be shown on the sheet ({exc}).")
+            bb_ = flat.BoundingBox()
+            comps.append(Comp("Formed part (reference)" if features else "Workpiece (reference: blank before bending)", flat, [(0.0, 0.0, z_sheet)], kind="ref",
+                              size=(bb_.xlen, bb_.ylen, bb_.zlen), color="ref", drawing="none"))
     refresh(comps)
     from .mould_seats import loose_blocks
     loose_blocks(comps, sd, notes)
@@ -1053,7 +1096,7 @@ def die_design(part: dict, fp: dict, t: float, die: dict, lines: list, strip: di
     name = die["name"].replace("Bending (V)", "Bending (wipe + pad)") if forms and not die.get("progressive") else die["name"]
     out = {"name": name, "key": die["key"], "components": order, "notes": notes, "shut_height": round(shut, 1),
            "die_set": f"{base.get('series', '')} {base.get('size_code', '')} {SL:.0f} × {SW:.0f}",
-           "rules_are_examples": rules.is_example, "punch_len": plen}
+           "rules_are_examples": rules.is_example, "punch_len": plen, "form_want": len(pressed["items"]) + pressed["missed"] if "form" in ops else 0}
     out["review"] = review(out, fp, die)
     bad = [r for r in out["review"] if not r["ok"]]
     out["notes"].insert(0, f"Design review: {len(out['review']) - len(bad)} of {len(out['review'])} checks passed"
@@ -1123,6 +1166,7 @@ def _web_spots(k: dict, stations: list, used: list) -> list:
     d = k["rules"]("lifter_pin_d_mm", 10)
     dp = k["dp"]
     taken = unary_union([Polygon(o["pts"]).buffer(d / 2 + 2) for o in dp.openings if not o["label"].startswith("Pocket for the forming die steel")]
+                        + [Polygon(p).buffer(d / 2 + 2) for p in k.get("no_lift") or []]
                         + [Point(h["x"], h["y"]).buffer(h["d"] / 2 + d / 2 + 2) for h in dp.holes])
     out = []
     for x_st in stations:
@@ -1504,6 +1548,7 @@ def drawn_progressive_design(part: dict, shape, t: float, die: dict, lines: list
 
 def review(des: dict, fp: dict, die: dict) -> list[dict]:
     """Tool designer's check (stage 74c): can this die make every feature of the part? One row per check."""
+    from . import die_forms
     ops = set(die.get("ops") or [])
     comps = des.get("components") or []
     count = lambda pre: sum(len(c.locs) for c in comps if c.name.startswith(pre))
@@ -1536,7 +1581,8 @@ def review(des: dict, fp: dict, die: dict) -> list[dict]:
     if "draw" in ops:
         n = count("Draw punch")
         add("Draw tooled", n >= 1 or bool(fp.get("bends")), f"{n} draw punch(es)")
-    made = [c for c in comps if c.name.startswith(("Blanking punch", "Piercing punch", "Pilot", "Forming punch", "Bending punch",
+    rows += die_forms.checks(des)
+    made = [c for c in comps if c.name.startswith(("Rib forming punch", "Blanking punch", "Piercing punch", "Pilot", "Forming punch", "Bending punch",
                                                     "Draw punch", "Wiping", "Notching punch", "Cut-off punch"))]
     held = [c for c in made if any("head" in (o.get("label") or "").lower() for o in (c.openings or []))
             or any("head" in str(x).lower() or "held" in str(x).lower() for x in (c.notes or []))
@@ -1555,15 +1601,14 @@ def clashes(comps: list, limit: int = 120) -> list | None:
     for c in comps:
         if c.kind == "ref" or c.name.startswith(("Socket head cap screw", "Countersunk screw", "Stop bolt", "Knock-out rod", "Dowel pin", "Guide pillar", "Guide bush")):
             continue
-        for i, l in enumerate(c.locs):
+        for i, l in enumerate(c.locs[:2] if c.name.startswith("Rib forming") else c.locs):       # the same steel at the same feature: two say it for all
             inst.append((f"{c.name}" + (f" #{i + 1}" if len(c.locs) > 1 else ""), c.shape.translate(cq.Vector(*l))))
     if len(inst) > limit:
         return None
-    out = []
+    out, bounds = [], [s.BoundingBox() for _n, s in inst]              # measured once, not once for every pair
     for i, (a, sa) in enumerate(inst):
-        ba = sa.BoundingBox()
-        for b, sb in inst[i + 1:]:
-            bb = sb.BoundingBox()
+        ba = bounds[i]
+        for (b, sb), bb in zip(inst[i + 1:], bounds[i + 1:]):
             if ba.xmax <= bb.xmin or bb.xmax <= ba.xmin or ba.ymax <= bb.ymin or bb.ymax <= ba.ymin or ba.zmax <= bb.zmin or bb.zmax <= ba.zmin:
                 continue
             try:

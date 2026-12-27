@@ -119,11 +119,15 @@ def face_down(fp: dict) -> dict:
     push down, so a part whose bends go up is laid in with its other face up - without this the part comes out as its mirror image."""
     W = fp["width_mm"]
     m = lambda p: [round(p[0], 3), round(W - p[1], 3)]
+    formed = {}
+    if fp.get("formed"):
+        from . import die_forms
+        formed = {"formed": die_forms.over(fp["formed"], W)}
     flip = lambda bs: [dict(b, up=-(b.get("up") or -1), **({"line": [m(p) for p in b["line"]], "far_side": m(b["far_side"])} if b.get("line") else {}),
                        **{k: [m(p) for p in b[k]] for k in ("own", "region") if b.get(k)})
                        for b in bs or []]
     return dict(fp, outline=[m(p) for p in fp["outline"]][::-1], holes=[[m(p) for p in h][::-1] for h in fp.get("holes") or []],
-                bends=flip(fp.get("bends")), **({"prior": flip(fp["prior"])} if fp.get("prior") else {}), over=True)
+                bends=flip(fp.get("bends")), **({"prior": flip(fp["prior"])} if fp.get("prior") else {}), over=True, **formed)
 
 
 def goes_up(bends: list) -> bool:
