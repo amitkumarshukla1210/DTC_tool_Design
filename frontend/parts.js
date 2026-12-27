@@ -91,7 +91,7 @@ async function search() {
   const mark = (on) => (on ? ' <span class="example-mark" title="Uses example values">•</span>' : "");
   $("table").innerHTML = `<thead><tr><th></th><th>Part code</th><th>Name</th><th>Rev</th><th>Project</th><th>Process</th>
     <th>Material</th><th>Status</th><th>Sourcing</th><th class="num">Volume (cm³)</th><th class="num">Net RM cost (INR)</th>
-    <th class="num">Tool cost (INR)</th><th>File</th></tr></thead><tbody>` +
+    <th class="num">Tool cost (INR)</th><th>File</th>${canDelete ? "<th>Action</th>" : ""}</tr></thead><tbody>` +
     (res.rows.length ? res.rows.map((r) => `<tr class="clickable" data-id="${r.id}"><td>${thumb(r.thumbnail_file_id)}</td>
       <td><b>${esc(r.part_code)}</b></td><td>${esc(r.name)}${r.is_assembly ? ' <span class="badge assy">assembly</span>' : ""}</td>
       <td>${esc(r.rev ?? "")}</td><td>${esc(r.project_code)}</td><td>${esc(nameOf(meta.processes, r.process))}</td>
@@ -100,11 +100,39 @@ async function search() {
       <td class="calc num">${r.geometry?.volume_cm3 != null ? fmt(r.geometry.volume_cm3, 2) : "—"}</td>
       <td class="calc num">${r.rm_cost_inr != null ? fmt(r.rm_cost_inr, 2) : "—"}${mark(r.rm_is_example)}</td>
       <td class="calc num" title="${r.tool_capex_inr != null ? `Tool CAPEX ${fmt(r.tool_capex_inr, 0)} INR` : ""}">${r.tool_cost_inr != null ? fmt(r.tool_cost_inr, 0) : "—"}${mark(r.tool_is_example)}</td>
-      <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td></tr>`).join("")
-      : '<tr><td colspan="13" class="empty">No parts match. Import parts on the Import page.</td></tr>') + "</tbody>";
+      <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td>${canDelete
+        ? `<td><button type="button" class="btn btn-outline btn-danger small" data-del="${r.id}" data-code="${esc(r.part_code)}"
+            data-name="${esc(r.name)}" title="Delete this part and its whole history (a backup is made first)">Delete</button></td>` : ""}</tr>`).join("")
+      : `<tr><td colspan="${canDelete ? 14 : 13}" class="empty">No parts match. Import parts on the Import page.</td></tr>`) + "</tbody>";
 }
 // stage 71c: a part row opens the part page (tabs) in a new browser tab
+// the Action column: Delete, for whoever may delete parts (Admin -> Permissions, "Delete parts")
+let canDelete = false;
+if (LIST) fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)).then((me) => {
+  canDelete = !!me?.permissions?.delete_part;
+  if (canDelete && meta && $("table").querySelector("tbody")) search();      // the list is already shown: add the column
+}).catch(() => {});
+
+async function deletePart(btn) {
+  const code = btn.dataset.code, name = btn.dataset.name;
+  const typed = prompt(`Delete part ${code} · ${name} and its WHOLE history?\n\nIts revisions, RM / tool / part cost versions, suppliers, ` +
+    `BOM lines, output packs, simulation and FEA runs, drawings, saved files and history are deleted.\n` +
+    `A backup ZIP is made first (DTC_Restore.bat brings it back).\n\nType the part code ${code} to confirm:`);
+  if (typed == null) return;
+  btn.disabled = true;
+  try {
+    const r = await api(`/api/parts/${Number(btn.dataset.del)}?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" });
+    await search();
+    status($("status"), r.message, "ok");
+  } catch (err) {
+    btn.disabled = false;
+    status($("status"), err.message, "error");
+  }
+}
+
 if (LIST) $("table").addEventListener("click", (e) => {
+  const del = e.target.closest("button[data-del]");
+  if (del) return deletePart(del);
   const again = e.target.closest("[data-retry]");
   if (again) return again.dataset.retry === "search" ? search() : start();
   const row = e.target.closest("tr[data-id]");
@@ -723,7 +751,6 @@ function renderPart() {
           </details>
           <div class="span2 dialog-actions">
             <button type="button" class="btn btn-outline" id="partRemoveBom" title="Take this part out of the BOM of every variant of the project; the part stays in the register">Remove from project BOM</button>
-            <button type="button" class="btn btn-outline btn-danger" id="partDelete" title="Delete this part from the register (a backup is made first)">Delete part</button>
             <span class="spacer"></span>
             <button type="submit" class="btn btn-primary">Save changes</button></div>
           <p class="status span2" id="partStatus"></p>
@@ -1897,21 +1924,7 @@ ROOT.addEventListener("click", async (e) => {
       status($("partStatus"), err.message, "error");
     }
   }
-  if (e.target.id === "partDelete") {
-    const typed = prompt(`Delete part ${part.part_code} · ${part.name}?\n\nIts revisions, RM / tool / part cost versions, suppliers and BOM lines are ` +
-      `deleted. A backup ZIP is made first.\n\nType the part code ${part.part_code} to confirm:`);
-    if (typed == null) return;
-    try {
-      const r = await api(`/api/parts/${part.id}?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" });
-      alert(r.message);
-      if (!LIST) { location.href = "/parts"; return; }
-      $("panel").hidden = true;
-      history.replaceState(null, "", location.pathname + location.search.replace(/[?&]part=\d+/, ""));
-      await search();
-    } catch (err) {
-      status($("partStatus"), err.message, "error");
-    }
-  }
+
 });
 
 // full screen / side panel, remembered on this PC

@@ -265,9 +265,11 @@ def remove_from_bom(part_id: int) -> dict:
 
 
 def delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> dict:
-    """Delete a part from the register: its revisions, RM / tool / part cost versions, suppliers, BOM lines and its
-    tool CAPEX line. You type the part code to confirm; refused while it is moulded into another part; a backup
-    ZIP is made first; CAD files stay in storage (shared by checksum); the history keeps a 'deleted' record."""
+    """Delete a part and its whole history: revisions, RM / tool / part cost versions, suppliers, BOM lines, tool CAPEX,
+    output packs, simulation / FEA runs, tool drawings, step snapshots, saved files, learned BOM rows and its history
+    records; its result packs (storage/Results/<code>) and every stored file no other part or record uses. You type the
+    part code to confirm; refused while it is moulded into another part; a backup ZIP is made first (DTC_Restore.bat
+    brings it back); one 'deleted' history record stays, so the deletion itself can be traced."""
     with db.engine().connect() as conn:
         p = conn.execute(select(db.parts).where(db.parts.c.id == part_id)).mappings().first()
         if not p:
@@ -284,6 +286,8 @@ def delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> di
     if backup:
         from . import backup_tools
         backup_file = backup_tools.make_backup(label=f"dtc-before-delete-{p['part_code']}").name
+    with db.engine().connect() as conn:
+        file_ids = _part_file_ids(conn, part_id)
     with db.engine().begin() as conn:
         bl = db.bom_lines
         n_bom = conn.execute(bl.delete().where((bl.c.child_part_id == part_id) | (bl.c.parent_part_id == part_id))).rowcount
@@ -291,14 +295,102 @@ def delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> di
         conn.execute(db.part_suppliers.delete().where(db.part_suppliers.c.part_id == part_id))
         for t in (db.rm_costs, db.tool_costs, db.piece_costs):
             conn.execute(t.delete().where(t.c.part_id == part_id))
-        conn.execute(db.capex_items.delete().where((db.capex_items.c.project_id == p["project_id"])
-                                                   & (db.capex_items.c.source_key == f"tool:{part_id}")))
+        conn.execute(db.capex_items.delete().where(((db.capex_items.c.project_id == p["project_id"])
+                                                    & (db.capex_items.c.source_key == f"tool:{part_id}"))
+                                                   | (db.capex_items.c.part_id == part_id)))
+        conn.execute(db.bom_learning.delete().where(db.bom_learning.c.part_id == part_id))
+        conn.execute(db.fin_dies.update().where(db.fin_dies.c.moved_part_id == part_id).values(moved_part_id=None))
+        # the tables below also go with the part (ON DELETE CASCADE): deleted here as well, whatever the database does
+        for t in (db.fin_fea_part_runs, db.tool_drawing_data, db.tool_drawing_edits, db.tool_reviews, db.design_skill_events,
+                  db.tool_fea_runs, db.saved_files, db.sim_runs, db.shot_weights, db.output_packs, db.step_revisions,
+                  db.step_snapshots, db.risk_acceptances, db.fea_decisions, db.output_pack_auto):
+            conn.execute(t.delete().where(t.c.part_id == part_id))
         conn.execute(db.revisions.delete().where(db.revisions.c.part_id == part_id))
         conn.execute(db.parts.delete().where(db.parts.c.id == part_id))
+        conn.execute(db.history.delete().where((db.history.c.entity == "part") & (db.history.c.entity_id == part_id)))
         _log(conn, "part", part_id, "deleted", {"code": p["part_code"], "name": p["name"], "bom_lines": n_bom, "backup": backup_file})
-    return {"deleted": p["part_code"], "bom_lines": n_bom, "backup": backup_file,
-            "message": f"Part {p['part_code']} deleted" + (f" (removed from {n_bom} BOM line(s))" if n_bom else "")
+    n_files = _remove_unused_files(file_ids)
+    with contextlib.suppress(Exception):
+        from . import gpu_engine
+        shutil.rmtree(gpu_engine.results_folder(p["part_code"]), ignore_errors=True)
+    return {"deleted": p["part_code"], "bom_lines": n_bom, "files": n_files, "backup": backup_file,
+            "message": f"Part {p['part_code']} and its whole history deleted" + (f" (removed from {n_bom} BOM line(s))" if n_bom else "")
                        + (f". Backup: {backup_file}" if backup_file else ".")}
+
+
+def _file_refs(value) -> set[int]:
+    """File ids inside a JSON value: under any key with 'file' in its name (file_id, zip_file_id, files: [..])."""
+    out: set[int] = set()
+    if isinstance(value, dict):
+        for k, v in value.items():
+            if "file" in str(k).lower():
+                for x in (v if isinstance(v, list) else [v]):
+                    if isinstance(x, int) and not isinstance(x, bool):
+                        out.add(x)
+                    elif isinstance(x, str) and x.isdigit():
+                        out.add(int(x))
+            out |= _file_refs(v)
+    elif isinstance(value, list):
+        for v in value:
+            out |= _file_refs(v)
+    return out
+
+
+def _file_columns():
+    """(table, column, is_json) of every column that can hold a stored-file id."""
+    from sqlalchemy import JSON as _JSON
+    for t in db.meta.sorted_tables:
+        if t.name == "files":
+            continue
+        for c in t.columns:
+            if any(fk.column.table.name == "files" for fk in c.foreign_keys):
+                yield t, c, False
+            elif isinstance(c.type, _JSON):
+                yield t, c, True
+
+
+def _part_file_ids(conn, part_id: int) -> set[int]:
+    """The stored files this part's rows point to (to remove those nothing else uses once the part is gone)."""
+    ids: set[int] = set()
+    for t, c, is_json in _file_columns():
+        if "part_id" not in t.c:
+            continue
+        for (v,) in conn.execute(select(c).where(t.c.part_id == part_id)):
+            if v is None:
+                continue
+            ids |= _file_refs(v) if is_json else {int(v)}
+    if "id" in db.parts.c:
+        for t, c, is_json in _file_columns():
+            if t.name == "parts":
+                for (v,) in conn.execute(select(c).where(db.parts.c.id == part_id)):
+                    if v is not None:
+                        ids |= _file_refs(v) if is_json else {int(v)}
+    return ids
+
+
+def _remove_unused_files(ids: set[int]) -> int:
+    """Delete each stored file (row and file on disk) that no row of any table uses any more. Returns how many."""
+    if not ids:
+        return 0
+    from . import file_store
+    left = set(ids)
+    with db.engine().connect() as conn:
+        for t, c, is_json in _file_columns():
+            if not left:
+                break
+            if is_json:
+                for (v,) in conn.execute(select(c).where(c.isnot(None))):
+                    left -= _file_refs(v)
+            else:
+                left -= {int(v) for (v,) in conn.execute(select(c).where(c.in_(left)))}
+    n = 0
+    with db.engine().begin() as conn:
+        for row in conn.execute(select(db.files).where(db.files.c.id.in_(left))).mappings().all():
+            conn.execute(db.files.delete().where(db.files.c.id == row["id"]))
+            with contextlib.suppress(OSError):
+                file_store.path_of(dict(row)).unlink(missing_ok=True)
+            n += 1
+    return n
 
 
 def list_projects() -> list[dict]:
