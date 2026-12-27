@@ -464,6 +464,18 @@ def user_of(token: str | None) -> dict | None:
     return _public(row)
 
 
+def confirm_admin(password: str) -> None:
+    """The logged-in user is an admin and typed their own password again. The password is only compared, never kept or logged."""
+    u = current()
+    if not server_mode() or not u:
+        raise AuthError("Logins are switched off here, so there is no admin password to check. Delete the parts one by one.", 403)
+    require("admin")
+    with db.engine().connect() as conn:
+        stored = conn.execute(select(db.users.c.password_hash).where(db.users.c.id == u["id"])).scalar()
+    if not check_password(password or "", stored or ""):
+        raise AuthError("Wrong admin password. Nothing was deleted.", 400)
+
+
 def logout(token: str | None) -> None:
     if token:
         with db.engine().begin() as conn:
@@ -535,7 +547,7 @@ def action_for(method: str, path: str) -> str | None:
         return "backups"
     if method == "DELETE" and path.startswith("/api/projects/"):
         return "delete_project"
-    if method == "DELETE" and path.startswith("/api/parts/") and path.count("/") == 3:
+    if path == "/api/parts/delete-many" or (method == "DELETE" and path.startswith("/api/parts/") and path.count("/") == 3):
         return "delete_part"
     if path.startswith("/api/suppliers") or (path.startswith("/api/parts/") and "/suppliers" in path):
         return "manage_suppliers"

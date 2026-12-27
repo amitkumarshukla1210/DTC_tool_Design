@@ -301,6 +301,7 @@ When a stage is merged, update this memory (stage list, State line) in `.claude/
    27 Dec 2026: ribs, turned-up edges and collars have one rule, `die_forms.py`: `read()` (features, `fp["formed"]`), `tool()` (punch + insert + pad),
    `rooms()` + `relieve()` in every later die, `on_sheet()` for the reference part, `checks()` for the review. A new die type or station must call them.
    BOM quantities of forming steels use the feature `form_count` (ribs + lips + collars), never `ribs`.
+   Parts list: anything slow or refused is said in `deleteNote` (always on screen), never only above the list; pages and scripts are sent with no-cache.
    The dies shown anywhere come from `register.dies_in_use`, never from `die_cost.plan` directly. Check with `tests/test_die_forms.py`.
 9. Latest full suite: 684 passed, 1 skipped (~50 min, with Gmsh + CalculiX). projects_db.engine() sets a new database up under a lock (a request + the output-pack watcher thread raced). Run a scratch server only on COPIES of
    master data (COSTING_DB_PATH / MASTER_DATA_PATH), never on `master_data/` itself.

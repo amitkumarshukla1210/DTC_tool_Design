@@ -320,3 +320,16 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .pp-cmp-pics figure { margin: 0; }
 .pp-cmp-pics img { width: 100%; height: auto; border: 1px solid var(--grey-border); border-radius: 8px; }
 .pp-cmp-btn { margin-left: 8px; }
+/* what Delete on the parts list does: always in sight, dark grey with white text */
+.delete-note { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 60; display: flex; gap: 14px; align-items: center;
+  max-width: min(760px, 92vw); padding: 12px 16px; border-radius: 6px; background: #374151; color: #fff; font-size: 14px; }
+.delete-note[hidden] { display: none; }
+.pick-bar { bottom: 90px; }
+.cost-table td.pick, .cost-table tbody tr td.pick:has(input) { cursor: default; background: transparent !important; border: 0 !important; box-shadow: none !important; }
+.delete-ask { margin: auto; max-width: min(560px, 92vw); border: 1px solid #374151; border-radius: 8px; padding: 18px; }
+.delete-ask::backdrop { background: rgb(17 24 39 / .35); }
+.delete-ask p { margin: 8px 0; }
+.delete-ask .codes { font-weight: 700; max-height: 160px; overflow: auto; }
+.delete-ask input { display: block; width: 100%; margin-top: 4px; }
+.delete-ask .say:not(:empty) { background: #374151; color: #fff; border-radius: 6px; padding: 8px 12px; }
+.delete-note .btn { color: #fff; border-color: #fff; background: transparent; }
