@@ -89,10 +89,11 @@ async function search() {
   $("exampleBanner").innerHTML = res.rows.some((r) => r.rm_is_example || r.tool_is_example)
     ? window.exampleBanner("Costs marked • use EXAMPLE rates or master-data values.") : "";
   const mark = (on) => (on ? ' <span class="example-mark" title="Uses example values">•</span>' : "");
-  $("table").innerHTML = `<thead><tr><th></th><th>Part code</th><th>Name</th><th>Rev</th><th>Project</th><th>Process</th>
+  $("table").innerHTML = `<thead><tr>${isAdmin ? '<th><input type="checkbox" id="pickAll" title="Select all parts of this page" aria-label="Select all parts of this page"></th>' : ""}<th></th><th>Part code</th><th>Name</th><th>Rev</th><th>Project</th><th>Process</th>
     <th>Material</th><th>Status</th><th>Sourcing</th><th class="num">Volume (cm³)</th><th class="num">Net RM cost (INR)</th>
     <th class="num">Tool cost (INR)</th><th>File</th>${canDelete ? "<th>Action</th>" : ""}</tr></thead><tbody>` +
-    (res.rows.length ? res.rows.map((r) => `<tr class="clickable" data-id="${r.id}"><td>${thumb(r.thumbnail_file_id)}</td>
+    (res.rows.length ? res.rows.map((r) => `<tr class="clickable" data-id="${r.id}">${isAdmin
+      ? `<td class="pick"><input type="checkbox" data-pick="${r.id}" data-code="${esc(r.part_code)}" aria-label="Select ${esc(r.part_code)}"${picked.has(r.id) ? " checked" : ""}${r.deleting ? " disabled" : ""}></td>` : ""}<td>${thumb(r.thumbnail_file_id)}</td>
       <td><b>${esc(r.part_code)}</b></td><td>${esc(r.name)}${r.is_assembly ? ' <span class="badge assy">assembly</span>' : ""}</td>
       <td>${esc(r.rev ?? "")}</td><td>${esc(r.project_code)}</td><td>${esc(nameOf(meta.processes, r.process))}</td>
       <td>${esc(r.material)}</td><td><span class="badge status">${esc(nameOf(meta.statuses, r.status))}</span></td>
@@ -102,14 +103,101 @@ async function search() {
       <td class="calc num" title="${r.tool_capex_inr != null ? `Tool CAPEX ${fmt(r.tool_capex_inr, 0)} INR` : ""}">${r.tool_cost_inr != null ? fmt(r.tool_cost_inr, 0) : "—"}${mark(r.tool_is_example)}</td>
       <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td>${canDelete
         ? `<td><button type="button" class="btn btn-outline btn-danger small" data-del="${r.id}" data-code="${esc(r.part_code)}"
-            data-name="${esc(r.name)}" title="Delete this part and its whole history (a backup is made first)">Delete</button></td>` : ""}</tr>`).join("")
-      : `<tr><td colspan="${canDelete ? 14 : 13}" class="empty">No parts match. Import parts on the Import page.</td></tr>`) + "</tbody>";
+            data-name="${esc(r.name)}" title="Delete this part and its whole history${isAdmin ? "" : " (a backup is made first)"}"${r.deleting ? " disabled" : ""}>${r.deleting ? "Deleting…" : "Delete"}</button></td>` : ""}</tr>`).join("")
+      : `<tr><td colspan="${13 + (canDelete ? 1 : 0) + (isAdmin ? 1 : 0)}" class="empty">No parts match. Import parts on the Import page.</td></tr>`) + "</tbody>";
+  // a delete that still runs (its backup can take minutes), also after the page was opened again: look again until it is done
+  const busy = res.rows.filter((r) => r.deleting).map((r) => r.part_code);
+  clearTimeout(watchDelete);
+  if (busy.length) {
+    if (!deletingHere) deleteNote(`Deleting ${busy.join(", ")}. If a backup is made first, this can take some minutes. You can keep working.`);
+    watchDelete = setTimeout(search, 5000);
+    watched = busy;
+  } else if (watched.length) {
+    if (!deletingHere) deleteNote(watched.some((c) => res.rows.some((r) => r.part_code === c))
+      ? `${watched.join(", ")}: the delete did not finish, the part is still here. Press Delete again to see why.` : `Deleted: ${watched.join(", ")}.`);
+    watched = [];
+  }
+}
+let watchDelete = 0, watched = [], deletingHere = 0;
+let isAdmin = false;                       // an admin may select several parts and delete them with the password
+const picked = new Map();                  // part id -> part code, over all pages of the list
+
+function pickBar() {
+  let el = document.getElementById("pickBar");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "pickBar";
+    el.className = "delete-note pick-bar";
+    el.innerHTML = '<span></span><button type="button" class="btn btn-outline small" id="pickDelete">Delete selected</button>' +
+      '<button type="button" class="btn btn-outline small" id="pickClear">Clear</button>';
+    el.querySelector("#pickDelete").onclick = () => askDelete();
+    el.querySelector("#pickClear").onclick = () => { picked.clear(); $("table").querySelectorAll("[data-pick], #pickAll").forEach((c) => { c.checked = false; }); pickBar(); };
+    document.body.append(el);
+  }
+  el.hidden = !picked.size;
+  el.querySelector("span").textContent = `${picked.size} part(s) selected`;
+}
+
+// the admin sees which parts go and types the password once (no backup: owner's rule)
+function askDelete() {
+  const d = document.createElement("dialog");
+  d.className = "delete-ask";
+  d.innerHTML = `<form><h3>Delete ${picked.size} part(s) and their whole history?</h3><p class="codes"></p>
+    <p>Revisions, costs, BOM lines, simulations, drawings and saved files are deleted. <b>No backup is made: only an older backup can bring them back.</b></p>
+    <label>Your admin password<input type="password" name="password" autocomplete="current-password" required></label>
+    <p class="say" role="status"></p><div class="dialog-actions"><button type="button" class="btn btn-outline" data-no>Cancel</button>
+    <span class="spacer"></span><button type="submit" class="btn btn-primary">Delete</button></div></form>`;
+  d.querySelector(".codes").textContent = [...picked.values()].join(", ");
+  document.body.append(d);
+  const form = d.querySelector("form"), pw = form.elements.password, go = form.querySelector("[type=submit]");
+  d.querySelector("[data-no]").onclick = () => d.close();
+  d.onclose = () => d.remove();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const n = picked.size;
+    go.disabled = true;
+    d.querySelector(".say").textContent = `Deleting ${n} part(s) …`;
+    deletingHere++;
+    try {
+      const r = await api("/api/parts/delete-many", { method: "POST", body: JSON.stringify({ part_ids: [...picked.keys()], password: pw.value }) });
+      picked.clear();
+      pickBar();
+      d.close();
+      deleteNote(r.message);
+      await search();
+    } catch (err) {
+      d.querySelector(".say").textContent = err.message || "No answer from the app.";
+      go.disabled = false;
+    } finally {
+      pw.value = "";
+      deletingHere--;
+    }
+  };
+  d.showModal();
+  pw.focus();
+}
+
+// what Delete does, always on the screen (the line above the list is out of sight on the lower rows)
+function deleteNote(text) {
+  let el = document.getElementById("deleteNote");
+  if (!el) {
+    el = document.createElement("div");
+    el.id = "deleteNote";
+    el.className = "delete-note";
+    el.setAttribute("role", "status");
+    el.innerHTML = '<span></span><button type="button" class="btn btn-outline small">Close</button>';
+    el.querySelector("button").onclick = () => { el.hidden = true; };
+    document.body.append(el);
+  }
+  el.querySelector("span").textContent = text;
+  el.hidden = false;
 }
 // stage 71c: a part row opens the part page (tabs) in a new browser tab
 // the Action column: Delete, for whoever may delete parts (Admin -> Permissions, "Delete parts")
 let canDelete = false;
 if (LIST) fetch("/api/auth/me").then((r) => (r.ok ? r.json() : null)).then((me) => {
   canDelete = !!me?.permissions?.delete_part;
+  isAdmin = canDelete && me?.user?.role === "admin";
   if (canDelete && meta && $("table").querySelector("tbody")) search();      // the list is already shown: add the column
 }).catch(() => {});
 
@@ -117,20 +205,36 @@ async function deletePart(btn) {
   const code = btn.dataset.code, name = btn.dataset.name;
   const typed = prompt(`Delete part ${code} · ${name} and its WHOLE history?\n\nIts revisions, RM / tool / part cost versions, suppliers, ` +
     `BOM lines, output packs, simulation and FEA runs, drawings, saved files and history are deleted.\n` +
-    `A backup ZIP is made first (DTC_Restore.bat brings it back).\n\nType the part code ${code} to confirm:`);
-  if (typed == null) return;
+    `${isAdmin ? "You are an admin: NO backup is made. Only an older backup can bring it back." : "A backup ZIP is made first (DTC_Restore.bat brings it back)."}\n\nType the part code ${code} to confirm:`);
+  if (typed == null) return deleteNote(`${code} was not deleted: the box was closed without OK.`);
   btn.disabled = true;
+  btn.textContent = "Deleting…";
+  deletingHere++;
+  deleteNote(isAdmin ? `Deleting ${code} …` : `Deleting ${code}: a backup is made first. This can take some minutes with much data. You can keep working.`);
   try {
     const r = await api(`/api/parts/${Number(btn.dataset.del)}?confirm=${encodeURIComponent(typed.trim())}`, { method: "DELETE" });
+    picked.delete(Number(btn.dataset.del));
+    pickBar();
+    deleteNote(r.message);
     await search();
-    status($("status"), r.message, "ok");
   } catch (err) {
     btn.disabled = false;
-    status($("status"), err.message, "error");
+    btn.textContent = "Delete";
+    deleteNote(`${code} was NOT deleted. ${err.message || "No answer from the app."}`);
+  } finally {
+    deletingHere--;
   }
 }
 
 if (LIST) $("table").addEventListener("click", (e) => {
+  const tick = e.target.closest("td.pick, #pickAll");
+  if (tick) {
+    const boxes = tick.id === "pickAll" ? [...$("table").querySelectorAll("[data-pick]:not(:disabled)")] : [tick.querySelector("input")];
+    if (tick.id === "pickAll") boxes.forEach((c) => { c.checked = tick.checked; });
+    else if (e.target.tagName !== "INPUT" && !boxes[0].disabled) boxes[0].checked = !boxes[0].checked;
+    boxes.forEach((c) => (c.checked ? picked.set(Number(c.dataset.pick), c.dataset.code) : picked.delete(Number(c.dataset.pick))));
+    return pickBar();
+  }
   const del = e.target.closest("button[data-del]");
   if (del) return deletePart(del);
   const again = e.target.closest("[data-retry]");

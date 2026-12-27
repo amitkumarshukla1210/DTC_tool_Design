@@ -197,7 +197,7 @@ def test_stop_ends_the_solver_at_once(monkeypatch, tmp_path):
     pid = _tool("FD5")
     j = client.post(f"/api/parts/{pid}/fea").json()
     for _ in range(600):
-        if (tmp_path / "pids").exists() or sim_jobs.get(j["id"])["status"] != "running":
+        if (tmp_path / "pids").exists() or sim_jobs.get(j["id"])["status"] not in ("queued", "running"):   # queued: it waits its turn first
             break
         time.sleep(0.1)
     alive = lambda: [p for p in (tmp_path / "pids").read_text().split() if os.path.exists(f"/proc/{p}")

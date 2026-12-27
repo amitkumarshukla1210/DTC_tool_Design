@@ -49,6 +49,8 @@ const nameOf = (l, c) => c;
 function status(e, msg, kind = "") { e.textContent = msg; e.className = `status ${kind}`; }
 const window = { exampleBanner: () => "" };
 let answer, initAnswer;
+let canDelete = false, isAdmin = false, watchDelete = 0, watched = [], deletingHere = 0;      // Delete on the list: not looked at here
+const picked = new Map(), deleteNote = () => {};
 async function api(url) { return answer(url); }
 async function init() { return initAnswer(); }
 """ + _block(PARTS, "function listNote(") + _block(PARTS, "const retryButton", ";\n") + _block(PARTS, "async function start(") \

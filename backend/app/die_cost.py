@@ -32,6 +32,8 @@ FEATURES = {
     "draw_depth": ("Draw depth", "mm"), "draw_dia": ("Equivalent draw punch diameter", "mm"),
     "ribs": ("Pressed ribs / beads / embosses", "pcs"), "rib_len": ("Total rib outline length", "mm"),
     "rib_area": ("Total rib area on the sheet", "mm²"), "rib_h": ("Highest rib above the sheet", "mm"),
+    "form_count": ("Ribs, turned-up edges and collars", "pcs"), "form_len": ("Total outline length of ribs, turned-up edges and collars", "mm"),
+    "form_area": ("Total area of ribs, turned-up edges and collars on the sheet", "mm²"),
     "cam_hole_count": ("Holes pierced by a cam after the draw", "pcs"),
     "cam_hole_perimeter": ("Total cam-pierced hole perimeter", "mm"),
     "pierce_drawn": ("Bottom holes pierced after the draw (1 = yes)", ""),
@@ -465,7 +467,7 @@ def seed_wipe_bom() -> dict:
 # A rib is stretch-formed by a punch into a die insert, the sheet clamped by a pad; it is not bent. Before, its walls were
 # unfolded as bends and a ribbed panel got one bending die per rib wall. The rows below are added once (EXAMPLE values);
 # your own rows are never changed.
-_RIB = " Stage 77b: pressed ribs / beads / embosses (one per rib, sized from the rib area on the sheet and its height)."
+_RIB = " Stage 77b: pressed ribs / beads / embosses, turned-up edges and collars (one per feature, sized from its area on the sheet and its height)."
 RIB_OPERATION = {"seq": 3.5, "code": "form", "name": "Rib / bead forming", "condition": "ribs > 0",
                  "force_t": "rib_len * t * tensile_mpa / 9806.65", "is_example": True,
                  "notes": "EXAMPLE rule - replace with your die-shop practice. Stage 77b: stretch forming of every pressed rib / "
@@ -473,11 +475,11 @@ RIB_OPERATION = {"seq": 3.5, "code": "form", "name": "Rib / bead forming", "cond
 RIB_BOM_NEW = [
     {"element": "Die plate (rib forming)", "category": "made", "quantity_rule": "1", "material_code": "Mould base steel (4140 / 1.7225)",
      "weight_rule": "die_l * die_w * die_h * density / 1e6", "operations": "form", "notes": _EX + _RIB},
-    {"element": "Rib forming punch", "category": "made", "quantity_rule": "op_form * ribs", "material_code": "D2 (1.2379)",
-     "weight_rule": "rib_area / max(ribs, 1) * (punch_len_mm + rib_h) * density / 1e6", "operations": "form",
+    {"element": "Rib forming punch", "category": "made", "quantity_rule": "op_form * form_count", "material_code": "D2 (1.2379)",
+     "weight_rule": "form_area / max(form_count, 1) * (punch_len_mm + rib_h) * density / 1e6", "operations": "form",
      "notes": _EX + _RIB},
-    {"element": "Rib forming die insert", "category": "made", "quantity_rule": "op_form * ribs", "material_code": "D2 (1.2379)",
-     "weight_rule": "(rib_area + rib_len * forming_steel_w_mm) / max(ribs, 1) * die_h * density / 1e6", "operations": "form",
+    {"element": "Rib forming die insert", "category": "made", "quantity_rule": "op_form * form_count", "material_code": "D2 (1.2379)",
+     "weight_rule": "(form_area + form_len * forming_steel_w_mm) / max(form_count, 1) * die_h * density / 1e6", "operations": "form",
      "notes": _EX + _RIB + " The insert is the rib cavity plus forming_steel_w_mm of steel round it (Design rules)."},
     {"element": "Pressure pad (rib forming)", "category": "made", "quantity_rule": "op_form", "material_code": "C45 / S50C",
      "weight_rule": "die_l * die_w * stripper_h_mm * density / 1e6", "operations": "form",
@@ -514,6 +516,27 @@ def seed_die_post() -> dict:
         d["bom_elements"] += new
         mould_db.write(d)
     return {"added": len(new)}
+
+
+# 27 Dec 2026 (owner: "Correct BOM rule"): the 3D design makes a punch and an insert for every collar too; the BOM counted the ribs only
+RIB_COUNT_OLD = {
+    "Rib forming punch": {"quantity_rule": "op_form * ribs", "weight_rule": "rib_area / max(ribs, 1) * (punch_len_mm + rib_h) * density / 1e6"},
+    "Rib forming die insert": {"quantity_rule": "op_form * ribs", "weight_rule": "(rib_area + rib_len * forming_steel_w_mm) / max(ribs, 1) * die_h * density / 1e6"},
+}
+
+
+def seed_form_count() -> dict:
+    """The two forming steel rows count ribs, turned-up edges and collars; a row that you changed yourself stays as it is (idempotent)."""
+    d, changed = mould_db.tables(), 0
+    new = {n["element"]: n for n in RIB_BOM_NEW}
+    for r in d["bom_elements"]:
+        old = RIB_COUNT_OLD.get(r["element"]) if r["part_type"] == "sheet_metal" else None
+        if old and all(r[k] == v for k, v in old.items()):
+            r |= {k: new[r["element"]][k] for k in ("quantity_rule", "weight_rule", "notes")}
+            changed += 1
+    if changed:
+        mould_db.write(d)
+    return {"changed": changed}
 
 
 def seed_rib_forming() -> dict:

@@ -78,10 +78,10 @@ def test_settings_and_key_are_still_there_after_four_updates(kit, tmp_path):  # 
             assert not any(KEY.encode() in f.read(n) for n in f.namelist() if n.endswith((".json", ".txt")))
 
 
-def test_first_update_by_the_old_updater_takes_the_settings_over(kit, tmp_path):  # noqa: F811
+def test_first_update_by_the_old_updater_takes_the_settings_over(kit, tmp_path, monkeypatch):  # noqa: F811
     """The version of today with settings in its app folder -> the updater installs the new version -> the new app has them. The
-    updater knows nothing of these files (it was not changed for this), so it does here what the old one does on the laptop."""
-    assert "gpu_settings" not in (kit.BASE / "dtc_manager.py").read_text(encoding="utf-8")
+    updater on the laptop knows nothing of these files, so it does here what the old one does on the laptop."""
+    monkeypatch.setattr(kit, "keep_gpu_settings", lambda: None)               # the updater has it since PR 157; the old one did not
     kit.cmd_update([str(release_zip(tmp_path, "old", _old_version))])
     _save(kit)
     assert (kit.app_dir() / "config" / "gpu_settings.json").exists() and not (kit.DATA / "config").exists()

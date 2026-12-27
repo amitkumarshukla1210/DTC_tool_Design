@@ -1278,10 +1278,18 @@ def parts_get(part_id: int):
     return register.part_detail(part_id)
 
 
+@app.post("/api/parts/delete-many")
+def parts_delete_many(data: dict):
+    """Several parts at once: only an admin, who types their own password instead of each part code. No backup is made (owner's rule)."""
+    auth.confirm_admin(str(data.get("password") or ""))
+    return register.delete_parts(data.get("part_ids") or [])
+
+
 @app.delete("/api/parts/{part_id}")
 def parts_delete(part_id: int, confirm: str = ""):
-    """Delete a part from the register; `confirm` must be the part code. A backup ZIP is made first."""
-    return register.delete_part(part_id, confirm)
+    """Delete a part from the register; `confirm` must be the part code. A backup ZIP is made first, but not when an
+    admin deletes (owner's rule, 27 Dec 2026)."""
+    return register.delete_part(part_id, confirm, backup=not (auth.server_mode() and auth.has_role("admin")))
 
 
 @app.post("/api/parts/{part_id}/remove-from-bom")
@@ -3669,6 +3677,17 @@ async def saved_part_files(request: Request, call_next):
     if row:
         headers["X-DTC-Saved"] = f'rev {row["rev_no"]} (new)'
     return Response(body, status_code=200, headers=headers, media_type=media or None)
+
+
+@app.middleware("http")
+async def always_the_new_page(request: Request, call_next):
+    """The browser asks for every page, script and style again (an unchanged one costs only a short "not changed" answer).
+    Without this rule it kept the scripts of the version before an update: buttons that were removed still showed."""
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith(("/static/", "/theme/")) or (response.headers.get("content-type") or "").startswith("text/html"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
 
 
 # the login and the tool-group checks run before everything else (the last middleware added runs first)

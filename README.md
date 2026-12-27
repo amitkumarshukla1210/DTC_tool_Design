@@ -2797,6 +2797,15 @@ Before, every operation and every bend direction had its own stage die: a folded
   (before: every stroke at the press of the first die). A production machine chosen on the part keeps its own rate.
 - New BOM rows: *Knock-out pad*, *Die plate extra height*, *Stripper springs and stop bolts* (compound die, EXAMPLE). Tests: `tests/test_die_club.py`.
 
+## Delete parts from the Parts list (27 Dec 2026)
+
+- **One part:** *Delete* in the Action column, type the part code.
+- **Several parts (admin only):** tick them (the box in the heading takes the whole page), *Delete selected*, type your own admin password once. A part that is moulded into a part that stays is not deleted; it is listed with the reason. `POST /api/parts/delete-many`; the password is only
+  compared, never stored or logged.
+- **Backup:** none when an admin deletes a part (owner's rule); any other user with *Delete parts* still gets a backup ZIP first. Deleting a project always makes one.
+- **You see what happens:** the message is always on the screen. While the backup runs the part shows *Deleting…*, also after the page was opened again.
+- **New pages after an update:** the browser asks for every page and script again (`Cache-Control: no-cache`), so an update no longer leaves old buttons.
+
 ## Forming steels for ribs, turned-up edges and collars (27 Dec 2026)
 
 One rule (`die_forms.py`) for every sheet-metal part, stage dies and progressive dies:
@@ -2804,6 +2813,8 @@ One rule (`die_forms.py`) for every sheet-metal part, stage dies and progressive
 - **Forming die:** every pressed rib, turned-up slot edge and collar gets its own forming punch and die insert. Their faces come from the part's 3D. They are screwed to
   the die set, and pressure pads hold the sheet flat round them. Features that stand up and features that hang down are both made.
 - **Every later die** gets room for them: pads, wiping punches, die steels, stripper and die plate are relieved, so the edges are not pressed flat again.
+- **BOM and tool cost:** the rows *Rib forming punch* and *Rib forming die insert* count every rib, turned-up edge and collar (`form_count`, `form_len`, `form_area`), the same as
+  the 3D design. A row you changed yourself stays as you typed it.
 - **Review:** new check *Every rib / turned-up edge formed*; the opening checks use the part with its real ribs and edges. A feature that could not be made fails the review.
 - **Sheet shown in a cutting die:** a hole is shown only when this die or one before it pierces it.
 - **One set of dies:** the tool design and the stage drawings both show the dies of the stored tool cost (`register.dies_in_use`). When today's rules give other dies, both
