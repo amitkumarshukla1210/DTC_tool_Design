@@ -2514,6 +2514,33 @@ def parts_cooling_file(part_id: int, kind: str):
     return Response(data, media_type=media[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# ---------- shrinkage of a part, and the moulded part against the part (shrinkage.py, mould_compare.py) ----------
+
+@app.get("/api/parts/{part_id}/shrinkage")
+def parts_shrinkage(part_id: int):
+    """The shrinkage the tool of this part is made with, where it comes from, and the message when the material has no value."""
+    from . import register_setup, shrinkage
+    d = register.part_detail(part_id, with_rm=False)
+    pt = (register_setup.processes().get(d["process"]) or {}).get("part_type") or ""
+    u = shrinkage.used(pt, d)
+    return {"applies": u is not None, "used": u, "blank": shrinkage.used(pt, d | {"shrinkage_pct": None})}
+
+
+@app.get("/api/parts/{part_id}/mould-compare")
+def parts_mould_compare(part_id: int):
+    from . import mould_compare
+    return mould_compare.state(part_id)
+
+
+@app.post("/api/parts/{part_id}/mould-compare")
+def parts_mould_compare_run(part_id: int):
+    """Compare part and moulded part, in the background (progress and Cancel: …/sim-jobs/{id}). Changes nothing."""
+    from . import mould_compare, sim_jobs
+    if not mould_compare.state(part_id)["applies"]:
+        raise HTTPException(400, "This check is for injection moulds, die-casting dies, EPS moulds and foundry patterns with a 3D file.")
+    return sim_jobs.start(part_id, "mould_compare", lambda progress: apart.call("mould_compare", "run", part_id, None, progress=progress), register.user())
+
+
 @app.post("/api/parts/{part_id}/simulation/video-job")
 def parts_simulation_video_job(part_id: int):
     """Make the Simulation & analysis video in the background (with progress) and save it as a run."""

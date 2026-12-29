@@ -367,7 +367,9 @@ def designs(d: dict, rev: dict, shape, tr: dict) -> list[tuple[int, dict]]:
     p = forging.params()
     heated = bool(proc["heated"])
     flash = bool(proc["flash"])
-    shrink = R("hot_shrink_pct") if heated else 0.0
+    from . import shrinkage
+    shr = shrinkage.need("forging", d) if heated else None        # cold forming: no shrinkage from heat
+    shrink = shr["pct"] if shr else 0.0
     impression, k = forging_solid(shape, f["axis"], f["parting_mm"], cx.v("forging_cm3"), shrink)
     flash_t = cx.v("flash_t_mm")
     land, gw, gd = cx.v("land_w_mm"), cx.v("gutter_w_mm"), cx.v("gutter_d_mm")
@@ -377,7 +379,7 @@ def designs(d: dict, rev: dict, shape, tr: dict) -> list[tuple[int, dict]]:
     holes = _holes_at(impression, -0.6) if proc["pierce_station"] else []
     web = max(float(p.get("web_min_mm") or 0), float(p.get("web_t_ratio") or 0) * flash_t) if holes else 0.0
     model = "machined part scaled to the forging volume (× {:.3f})".format(k) if abs(k - 1) > 1e-3 else "the forging"
-    base_notes = [f"Impression = {model} × {1 + shrink / 100:g} (hot shrinkage {shrink:g} %, Design rules); parting plane through the "
+    base_notes = [f"Impression = {model} × {1 + shrink / 100:g} (hot shrinkage {shr['label'] if shr else '0 %, not heated'}); parting plane through the "
                   f"largest section, {f['parting_mm']:g} mm from the lower end."]
     out, n = [], 0
     if int(round(cx.v("impressions"))) <= 0:          # open-die forging: flat dies
@@ -419,6 +421,8 @@ def designs(d: dict, rev: dict, shape, tr: dict) -> list[tuple[int, dict]]:
     if flash or holes:
         n += 1
         out.append((n, _trim_design(cx, outline, holes, impression)))
+    for _, die in out:
+        die["shrinkage"] = shr
     return out
 
 

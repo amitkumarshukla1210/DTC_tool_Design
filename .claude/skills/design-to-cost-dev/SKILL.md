@@ -244,6 +244,8 @@ What the later stages added (details in README):
   Month per part (`register.cost_month`: chosen, else the month of the 3D upload) drives every cost; only the picture opens the part page. Master data, Rates and their data
   need `see_master_data` (admin; `auth.SECRET_PATHS`).
 
+- 29 Dec 2026: shrinkage only through `shrinkage.used(part_type, part)` (part > Material shrinkage > Design rule), never `rules("shrinkage_pct")` (one exception: `side_actions.found`,
+  so tool costs stay). A number column that may be blank = kind `optnumber` (kind `number` saves a blank as 0). `mould_compare.py` = the empty space of the closed mould against the part.
 **Rules (always):**
 - **Fix by rule, for every part - saved, selected and future (Amit, 12 Dec 2026):** every die / mould design or cost problem
   is fixed as a general rule that works for any part of that kind, never only for the part that showed it. The rule's limits

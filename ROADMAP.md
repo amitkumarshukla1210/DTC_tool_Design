@@ -221,6 +221,7 @@ Storage
 | ✅ 84 | **Die type, stage drawings, clamp slots, tooling-head audit; FEA decided line by line (owner, 25 Dec 2026):** see README sections of the same name | this PR |
 | ✅ 85 | **Clubbing rule for stage dies (owner's request, 26 Dec 2026):** blanking + piercing in one compound die, same-direction bends in one die, never opposite bends / a bend on a flange / holes after a draw; checked against wall thickness, open corners, press tonnage and press hour rate (Parameters `club_*`, EXAMPLE); in design analysis, stages, 3D, FEA, BOM, tool cost, part cost (one stroke per die at its own press), compare, family dies; can be switched off per part | this PR |
 | 86 | **Mould cooling:** line layout for cavity and core side, circuits, clash check, cycle and mould cost, 3D / STEP / PDF / Excel; in the cost only after "Use this cooling design" | built, not merged |
+| 87 | **Shrinkage % per material:** part value, then material, then Design rule, for every mould, pattern and forging die; **Compare part and moulded part** from the real empty space of the closed mould | built, not merged |
 
 Stages are built in this order unless you change it. Each stage starts with questions on its key decisions.
 

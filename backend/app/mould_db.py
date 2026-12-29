@@ -451,6 +451,19 @@ TABLES = {
         col("is_example", "Example", "bool"),
         col("notes", "Notes", required=False),
     ]},
+    # Shrinkage per material (shrinkage.py): part value > this table > Design rules
+    "material_shrinkage": {"title": "Material shrinkage", "unique": ("part_type", "material"), "columns": [
+        col("part_type", "Part type", "part_type", PART_TYPES),
+        col("material", "Material (Master data → Materials)"),
+        col("shrinkage_pct", "Shrinkage % (blank = the Design rule of the process is used)", "optnumber", required=False),
+        col("min_pct", "Min %", "optnumber", required=False),
+        col("max_pct", "Max %", "optnumber", required=False),
+        col("flow_pct", "Along the flow % (optional, shown only)", "optnumber", required=False),
+        col("cross_pct", "Across the flow % (optional, shown only)", "optnumber", required=False),
+        col("source", "Source (datasheet, trial)", required=False),
+        col("is_example", "Example", "bool"),
+        col("notes", "Notes", required=False),
+    ]},
     # Flow simulation (roadmap stage 39): material data of the solver and its rules per part type
     "flow_materials": {"title": "Flow materials", "unique": ("material",), "columns": [
         col("material", "Material (Master data → Materials)"),
@@ -465,7 +478,7 @@ TABLES = {
         col("chvorinov_s_mm2", "Metal: Chvorinov B, t = B·M² (s/mm²); EPS: cooling s per mm² of wall", "number", required=False),
         col("nadca_k_s_mm", "Die casting: NADCA fill-time factor K (s/mm)", "number", required=False),
         col("nadca_z_c_pct", "Die casting: NADCA Z (°C per % solid)", "number", required=False),
-        col("shrinkage_pct", "Shrinkage (%)", "number", required=False),
+        col("shrinkage_pct", "Shrinkage (%) - not used, see Material shrinkage", "number", required=False),
         col("modulus_mpa", "Elastic modulus (MPa)", "number", required=False),
         col("max_shear_1_s", "Plastic: highest shear rate allowed (1/s)", "number", required=False),
         col("bead_mm", "EPS: bead diameter (mm)", "number", required=False),
@@ -551,7 +564,8 @@ def _check(clean: dict) -> None:
     dim_tolerances.validate(clean)
     process_params.validate(clean)
     tool_review.validate(clean)
-    from . import imported_items
+    from . import imported_items, shrinkage
+    shrinkage.validate(clean)
     imported_items.validate(clean)
     for i, r in enumerate(clean.get("stock_sizes", []), start=2):
         if r["size_mm"] <= 0 or r["width_mm"] < 0 or not 0 < r["section_factor"] <= 1:

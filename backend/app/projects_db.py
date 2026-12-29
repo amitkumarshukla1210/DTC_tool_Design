@@ -85,6 +85,7 @@ parts = Table(
     Column("annual_volume", Integer),
     Column("programme_life_years", Float),
     Column("tool_life_shots", Float),                    # stage 50: tool / mould life typed for the part (blank = Parameters)
+    Column("shrinkage_pct", Float),                      # typed for the part (blank = the material, then the Design rule: shrinkage.py)
     Column("compare_countries", JSON),                   # stage 50: countries costed next to the producing country
     Column("target_piece_cost_inr", Float),
     Column("is_assembly", Boolean, default=False),
@@ -578,6 +579,18 @@ cooling_designs = Table(
     Column("inputs", JSON),
     Column("result", JSON),
     Column("hidden", Boolean, default=False),          # the add-on is switched off for this part
+    Column("created_by", String(100), default=""),
+    Column("created_at", DateTime, default=now),
+)
+
+# Part and moulded part compared (mould_compare.py): one row per part, the latest result.
+mould_compares = Table(
+    "mould_compares", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False, unique=True),
+    Column("rev", String(20), default=""),
+    Column("sig", String(40), default=""),             # state of the tool design the result was made from
+    Column("result", JSON),
     Column("created_by", String(100), default=""),
     Column("created_at", DateTime, default=now),
 )

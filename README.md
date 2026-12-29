@@ -3002,3 +3002,28 @@ Interactive API docs are at http://127.0.0.1:8100/docs while the server runs.
 ---
 
 © Design to Cost
+
+## Shrinkage % per material, and the moulded part against the part (29 Dec 2026)
+
+**One rule** (`shrinkage.py`, `used()`): the value typed on the part page (**Shrinkage %**), else the value of the material
+(**Master data → Mould & die database → Material shrinkage**), else the Design rule of the process (`shrinkage_pct`, forging
+`hot_shrink_pct`). The tool design, its drawings (title block, notes, cavity, core and pattern sheets), the DXF and the read-me of the
+release pack say the value and where it comes from. A material without a value: the rule is used and a message says so.
+
+- The table has one row per material: value, min, max, along and across the flow (optional), source, Example. A blank is a blank, never 0
+  (column kind `optnumber`). 15 plastic grades have a starting value (Example); all other grades and processes are blank, to be filled.
+- Along / across the flow are shown only: the cavity is made with the one value.
+- Used by: moulds (plastic, die casting, EPS, blow), foundry patterns, hot forging dies. Cooling, strength check, the gate of Simulation 2
+  and the shot weight follow the tool design. Not used by sheet metal, machining and fins.
+- The search for slides and lifters of the tool cost stays on the Design rule, so no tool cost moves. The runner weight is measured on the
+  tool design: made again with another shrinkage it can move the RM cost a little the next time that cost is calculated.
+- A kept tool design is made again only when the shrinkage it uses changes (`stamp()`), not because of the update itself.
+- `Flow materials → shrinkage_pct` is not used by anything.
+
+**Compare part and moulded part** (Tool design tab, `mould_compare.py`; plastic, die casting, EPS, foundry): a block round one cavity minus
+every steel part of the closed mould is the empty space; it is scaled back, turned back and compared with the part: size, volume, faces,
+biggest difference, the places that differ, and a colour map (grey to dark blue). The gate is cut off first and its volume is said. A
+foundry pattern is taken from its cope and drag halves. Up to 0.1 mm counts as the same (the measuring meshes are 0.05 mm fine). It
+checks the design, not a real moulding: no warpage, no sink marks. It runs in the background with Cancel; table `mould_compares`.
+
+Tests: `tests/test_shrinkage.py`.
