@@ -196,3 +196,30 @@ def test_family_pack_has_each_parts_tool_design():
     assert z.read(next(n for n in names if n.endswith(".step"))) == b"ISO-10303"
     readme = z.read("README.txt").decode()
     assert "FD-A: 2 files from output pack Rev.00" in readme and "FD-B: no finished output pack yet" in readme
+
+
+@pytest.mark.parametrize("mode", ["swap_inserts", "same_shot"])
+@pytest.mark.parametrize("second", ["sheet_metal_progressive", "sheet_metal_multistage"])
+def test_a_family_with_a_progressive_die_has_its_cost_and_files(mode, second):
+    """Found by the audit, 29 Dec 2026: KeyError 'clubbed' - a progressive die is never clubbed, so its plan does not say it."""
+    p = project("FP")
+    ids = [add_part(p, "sheet_metal_bracket.step", "Mild steel CRCA / HR", "sheet_metal_progressive", "FP-1"),
+           add_part(p, "example_bracket_revA.step", "Mild steel CRCA / HR", second, "FP-2")]
+    for pid in ids:
+        assert client.post(f"/api/parts/{pid}/tool-cost", json={}).status_code == 200
+    r = client.post("/api/families", json={"code": "FAM-P", "mode": mode, "members": [{"part_id": i} for i in ids]})
+    assert r.status_code == 200, r.text
+    fid = r.json()["id"]
+    tr = client.get(f"/api/families/{fid}/trace").json()
+    own = [s["own"]["capex_inr"] for s in tr["shares"]]
+    assert max(own) * 0.5 < tr["capex_inr"] < sum(own) * 1.5, (tr["capex_inr"], own)
+    assert sum(s["capex_inr"] for s in tr["shares"]) == pytest.approx(tr["capex_inr"])
+    for s, pid in zip(sorted(tr["shares"], key=lambda s: s["part_id"]), sorted(ids)):
+        assert s["part_id"] == pid
+    assert client.post(f"/api/families/{fid}/calculate", json={}).status_code == 200
+    for pid in ids:                                                       # each part's cost takes its share of the family tool
+        share = next(s for s in tr["shares"] if s["part_id"] == pid)
+        assert client.get(f"/api/parts/{pid}").json()["tool_capex_inr"] == pytest.approx(share["capex_inr"])
+    for name, start in (("export.pdf", b"%PDF"), ("layout.pdf", b"%PDF"), ("export.xlsx", b"PK"), ("pack.zip", b"PK")):
+        f = client.get(f"/api/families/{fid}/{name}")
+        assert f.status_code == 200 and f.content.startswith(start), name

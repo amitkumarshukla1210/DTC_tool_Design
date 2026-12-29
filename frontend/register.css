@@ -343,3 +343,22 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .parts-list .open-part { display: inline-block; }
 .parts-list .at-rev { white-space: nowrap; }
 .parts-list .at-group { display: block; font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--grey); }
+
+/* Mould cooling (cooling.js) */
+#clBox h4 { margin: 20px 0 8px; } #clBox p { margin: 8px 0; }
+.cl-warn { background: #374151; color: #fff; border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+.cl-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin: 12px 0; }
+.cl-cards > div { border: 1px solid #dde2e8; border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; text-align: left; }
+.cl-cards b { font-size: 18px; } .cl-cards small, .cl-cards span { color: #5b6878; }
+.cl-badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 999px; background: #e8edf3; color: #0e1a2c; white-space: nowrap; }
+.cl-pass, .cl-clear { background: #dcf1e6; color: #14532d; } .cl-watch { background: #fdf0cf; color: #5c4300; } .cl-fail, .cl-clash { background: #374151; color: #fff; }
+#shrinkUsed { display: block; text-transform: none; font-weight: 400; letter-spacing: 0; margin-top: 4px; }
+.mc-ok { background: #dcf1e6; color: #14532d; border-radius: 6px; padding: 8px 12px; margin: 8px 0; }
+.mc-pics { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin: 12px 0; } .mc-pics figure { margin: 0; } .mc-pics img { width: 100%; border: 1px solid #dde2e8; border-radius: 6px; } .mc-pics figcaption { font-size: 13px; color: #5b6878; }
+.mc-legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; } .mc-legend i { display: inline-block; width: 14px; height: 14px; border-radius: 3px; margin-right: 6px; vertical-align: -2px; }
+.cl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.cl-form { margin: 14px 0; } .cl-form summary { cursor: pointer; font-weight: 600; }
+.cl-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 10px 0; }
+.cl-side { border: 1px solid #dde2e8; border-radius: 6px; padding: 10px 12px; min-width: 0; } .cl-side legend { font-weight: 600; padding: 0 4px; }
+.cl-side label { display: flex; flex-direction: column; font-size: 13px; margin-bottom: 8px; } .cl-side input:not([type=checkbox]), .cl-side select { width: 100%; box-sizing: border-box; }
+.cl-side .cl-tick { flex-direction: row; gap: 6px; align-items: center; }

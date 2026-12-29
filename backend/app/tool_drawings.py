@@ -228,6 +228,8 @@ def design_pdf(part: dict, design: dict, stage: int, rev: str = "", only: str | 
     if only in (None, "ASM"):
         rows = [("Part", f"{part['part_code']} · {part['name']}"), ("Tool", design["name"]),
                 ("Die set / base", design.get("die_set", "")), ("Shut height", f"{design.get('shut_height', 0):g} mm")]
+        if design.get("shrinkage"):
+            rows.append(("Shrinkage", design["shrinkage"]["label"]))
         header = drawing_style.pdf_header(st, "TOOL ASSEMBLY", f"{part['part_code']} · {design['name']}")
         bom = _left(_table(_bom_rows(design), theme, [12 * mm, 10 * mm, 80 * mm, 62 * mm, 44 * mm, 128 * mm, 60 * mm]))
         block = drawing_style.pdf_title_block(width, rows, pt, "as shown", f"1 / {sheets}", drawing_no(part, stage, "00"), rev,

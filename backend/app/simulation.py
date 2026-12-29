@@ -184,10 +184,12 @@ def rim_corrected(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, th: np.ndarra
     return tmin
 
 
-def thick_width_ratio(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, th: np.ndarray, area: np.ndarray, thickest: float) -> float:
+def thick_width_ratio(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, th: np.ndarray, area: np.ndarray, thickest: float,
+                      width=np.maximum) -> float:
     """Shape of the thickest section: from the middle of each face's section within 10 % of the thickest wall, the widths
     across it in two directions square to the measured one; the larger width ÷ the thickness, area-weighted median.
     About 1 = thick every way (a solid boss column, a rod: it cools from all round); much more = a plate (cools from two faces).
+    width = np.minimum takes the smaller width instead: a tall post is round too, whatever its height (hot spots, cooling_design).
     99 when no section is measured. The Simulation rules decide with it (thick_is_rod)."""
     ok = np.isfinite(th) & (th >= 0.9 * thickest)
     sel = np.nonzero(ok)[0]
@@ -201,7 +203,7 @@ def thick_width_ratio(tri: np.ndarray, n: np.ndarray, idx: np.ndarray, th: np.nd
     w = np.cross(nn, u)
     d = np.stack([thickness_hits(tri, n, idx[sel], 0.0, v, mid)[0] for v in (u, -u, w, -w)], 1)
     d = np.where(np.isfinite(d), d, np.inf)
-    ratio = np.maximum(d[:, 0] + d[:, 1], d[:, 2] + d[:, 3]) / th[sel]
+    ratio = width(d[:, 0] + d[:, 1], d[:, 2] + d[:, 3]) / th[sel]
     o = np.argsort(ratio)
     cum = np.cumsum(area[sel][o])
     r = float(ratio[o][min(np.searchsorted(cum, cum[-1] / 2), len(o) - 1)])

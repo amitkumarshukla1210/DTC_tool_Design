@@ -450,7 +450,9 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     b = tr["base"]
     if not b.get("length_mm"):
         raise DesignError("The tool cost has no mould base: a detailed mould needs one (Mould & die database → Mould bases).")
-    shrink = rules("shrinkage_pct") / 100
+    from . import shrinkage
+    shr = shrinkage.need(part_type, part)
+    shrink = shr["pct"] / 100
     rows, cols = int(val("v:layout_rows", 1)), int(val("v:layout_cols", 1))
     bb0 = _orient(shape, axis).BoundingBox()
     il, iw = val("v:insert_each_l", bb0.xlen + 50), val("v:insert_each_w", bb0.ylen + 50)
@@ -466,7 +468,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
         except Exception as exc:  # noqa: BLE001 - a flat parting line as before; the self-check names the places
             sp["notes"] = sp["notes"] + [f"The stepped parting line could not be worked out ({exc})."]
     s, bb, H, pl, cavity, core, ha, hb = (sp[k] for k in ("part", "bb", "H", "pl", "cavity", "core", "ha", "hb"))
-    notes = [f"Cavity and core = part × {1 + shrink:g} (shrinkage {rules('shrinkage_pct'):g} %)."] + sp["notes"] + \
+    notes = [f"Cavity and core = part × {1 + shrink:g}, shrinkage {shr['label']}."] + shrinkage.notes(shr) + sp["notes"] + \
         ["Vents at the parting line, polish and texture as the part drawing: by the mould designer."]
     for k, g in enumerate(steps, start=1):
         gb = g["box"]
@@ -516,10 +518,11 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     comps.append(Comp("Cavity insert", cav_local, [(x - il / 2, y - iw / 2, pl) for x, y in cells], material=cm, hardness=ch,
                       color="hard", size=(il, iw, ha), drawing="solid", holes=cav_holes,
                       notes=[f"Moulding faces {finish}", f"Insert in pocket {rules.text('fit_insert', '')}", rules.text("heat_treat_note"),
-                             "Cavity = part × (1 + shrinkage); dimensions from the 3D model of this insert"]))
+                             f"Cavity = part × {1 + shrink:g} (shrinkage {shr['label']}); dimensions from the 3D model of this insert"]))
     comps.append(Comp("Core insert", core_local, [(x - il / 2, y - iw / 2, pl - hb) for x, y in cells], material=km, hardness=kh,
                       color="hard", size=(il, iw, core_local.BoundingBox().zlen), drawing="solid",
-                      notes=[f"Moulding faces {finish}", f"Insert in pocket {rules.text('fit_insert', '')}", rules.text("heat_treat_note")]))
+                      notes=[f"Moulding faces {finish}", f"Insert in pocket {rules.text('fit_insert', '')}", rules.text("heat_treat_note"),
+                             f"Core = part × {1 + shrink:g} (shrinkage {shr['label']})"]))
     # ----- mould base plates -----
     L, W = float(b["length_mm"]), float(b["width_mm"])
     ta, tb = float(b.get("a_plate_mm") or ha), float(b.get("b_plate_mm") or hb)
@@ -742,6 +745,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     des["gates"] = ctx.get("gates") or []
     des["cooling"] = [{k: v for k, v in c.items() if k != "xs"} for c in cooling]
     des["ops"] = sp["ops"]
+    des["shrinkage"] = shr
     des["release"] = {k: v for k, v in (sp.get("release") or {}).items() if k != "places"}
     # R6 part 2: what the side actions shaped from the part freed, and what is still open (design self-check)
     acts = ctx.get("actions")
@@ -819,7 +823,9 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     lines, nodes = tr["lines"], tr["nodes"]
     val = lambda k, d=0.0: float(nodes[k]["value"]) if k in nodes else d
     b = tr["base"]
-    shrink = rules("shrinkage_pct") / 100
+    from . import shrinkage
+    shr = shrinkage.need("foundry", part)
+    shrink = shr["pct"] / 100
     s = _orient(shape, axis).scale(1 + shrink)
     bb = s.BoundingBox()
     # stage 80 R6: how the model was moved (to_model / to_design), so Simulation 2 pours through the designed ingate and
@@ -840,7 +846,7 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     upper = cq.Solid.makeBox(big, big, big, cq.Vector(-big / 2, -big / 2, pl))
     cope = s.intersect(upper)
     drag = s.cut(upper)
-    notes = [f"Patterns = casting × {1 + shrink:g} (shrinkage {rules('shrinkage_pct'):g} %); machining allowance "
+    notes = shrinkage.notes(shr) + [f"Patterns = casting × {1 + shrink:g}, shrinkage {shr['label']}; machining allowance "
              f"{rules('machining_allowance_mm'):g} mm and draft {rules('pattern_draft_deg'):g}° to be added on the pattern where the "
              "casting drawing asks.", f"Parting plane at the largest cross-section ({pl:.1f} mm from the bottom)."]
     pm = _line(lines, "Cope pattern").get("grade") or "Aluminium 6061-T6"
@@ -863,10 +869,12 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     drag_s = drag.translate(cq.Vector(-db_.xmin, -db_.ymin, -db_.zmin))
     comps.append(Comp("Cope pattern", cope_s, [(cx + cb.xmin, cy + cb.ymin, cb.zmin + tp / 2) for cx, cy in cells], material=pm,
                       color="hard", size=(cb.xlen, cb.ylen, cb.zlen), drawing="solid",
-                      notes=[f"Upper half of the casting above the parting plane, finish {rules.text('finish_pattern')}"]))
+                      notes=[f"Upper half of the casting above the parting plane, finish {rules.text('finish_pattern')}",
+                             f"Pattern = casting × {1 + shrink:g} (shrinkage {shr['label']})"]))
     comps.append(Comp("Drag pattern", drag_s, [(cx + db_.xmin, cy + db_.ymin, db_.zmin - tp / 2) for cx, cy in cells], material=pm,
                       color="hard", size=(db_.xlen, db_.ylen, db_.zlen), drawing="solid",
-                      notes=["Lower half of the casting below the parting plane", f"Finish {rules.text('finish_pattern')}"]))
+                      notes=["Lower half of the casting below the parting plane", f"Finish {rules.text('finish_pattern')}",
+                             f"Pattern = casting × {1 + shrink:g} (shrinkage {shr['label']})"]))
     # gating: sprue (cope), runner bar and ingate on the parting plane, riser on the top of the casting; sized by the Mould systems
     # formulas (stage 46: choke area by Bernoulli, gating ratio, riser by the modulus method), else by the Design rules
     from . import mould_systems
@@ -956,4 +964,4 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
                "kind": "riser"} for cx, cy in cells]
     return {"feed": feed, "systems": systems, "ops": ops, "gates": gates, "risers": risers, "pl": pl, "name": f"Pattern equipment · {len(cells)} pattern{'s' if len(cells) > 1 else ''}", "key": "pattern", "components": order,
             "notes": notes, "shut_height": round(hc + hd + tp, 1), "die_set": f"{b.get('series', '')} {b.get('size_code', '')} {L:.0f} × {W:.0f}",
-            "rules_are_examples": rules.is_example, "part_type": "foundry"}
+            "rules_are_examples": rules.is_example, "part_type": "foundry", "shrinkage": shr}

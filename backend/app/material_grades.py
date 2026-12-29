@@ -27,6 +27,7 @@ PART_GRADES = [
     ("plastic", "PP CaCO3 10 % (mineral filled)", "PP (polypropylene)", 0.98, None),
     ("plastic", "PP CaCO3 20 % (mineral / talc filled)", "PP (polypropylene)", 1.05, None),
     ("plastic", "PP CaCO3 30 % (mineral filled)", "PP (polypropylene)", 1.14, None),
+    ("plastic", "PP CaCO3 40 % (mineral filled)", "PP (polypropylene)", 1.23, None),      # owner, 29 Dec 2026
     ("plastic", "PP GF 10 % (glass filled)", "PP (polypropylene)", 0.97, None),
     ("plastic", "PP GF 20 % (glass filled)", "PP (polypropylene)", 1.04, None),
     ("plastic", "PP GF 30 % (glass filled)", "PP (polypropylene)", 1.12, None),
@@ -195,7 +196,8 @@ TOOL_GRADES = [
 
 COPY_TABLES = ("flow_materials", "process_windows", "sheet_materials", "machining_data")
 # engine data (flow, sheet, machining rows) from another grade than the price reference
-ENGINE_REF = {"Brass CuZn37 (CW508L) sheet": "Copper", "Brass CuZn30 (CW505L, cartridge) sheet": "Copper",
+ENGINE_REF = {"PP CaCO3 40 % (mineral filled)": "PP talc filled 20 %",       # mineral filled: closer than unfilled PP
+              "Brass CuZn37 (CW508L) sheet": "Copper", "Brass CuZn30 (CW505L, cartridge) sheet": "Copper",
               "Stainless steel 409L (1.4512)": "Stainless steel 430", "Stainless steel 410 (1.4006)": "Stainless steel 430",
               "Stainless steel 441 (1.4509)": "Stainless steel 430"}
 

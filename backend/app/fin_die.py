@@ -124,7 +124,7 @@ SIZING = [
 ]
 
 # Stage 65: the fin die set made to size (like your 2400 × 1600 × 650 mm, ~4700 kg die): length / width round the die area,
-# shut height, the plate stack and the riser blocks. EXAMPLE values set so your IFB φ5 × 66R × 4P die gives 2400 × 1600 × 650.
+# shut height, the plate stack and the riser blocks. EXAMPLE values set so your DTC φ5 × 66R × 4P die gives 2400 × 1600 × 650.
 SIZING_SET = [
     ("fin_set_end_mm", 550, "mm", "Die set length added at each end of the die area (hitch feed unit, cut-off unit, stacker side)"),
     ("fin_set_side_mm", 300, "mm", "Die set width added each side of the die area (guide posts, stoppers, oil / air manifolds)"),
@@ -139,7 +139,7 @@ SIZING_SET = [
     ("fin_riser_w_mm", 45, "mm", "Riser block width (its height fills the shut height)"),
     ("fin_post_d_mm", 80, "mm", "Guide post Ø (ball-bearing guide sets)"),
     ("fin_springs_per_station", 4, "springs", "Stripper springs / gas springs per station"),
-    ("fin_target_kg", 4700, "kg", "Weight of your reference die (IFB 66R × 4P, 2400 × 1600 × 650): the design says how far it is"),
+    ("fin_target_kg", 4700, "kg", "Weight of your reference die (DTC 66R × 4P, 2400 × 1600 × 650): the design says how far it is"),
 ]
 SET_RULES = [k for k, *_ in SIZING_SET]
 
@@ -486,7 +486,7 @@ def validate(clean: dict) -> None:
 
 # ---------------------------------------------------------------- the fin spec ----------
 
-# key: (label, unit, default (your IFB φ5 × 66R × 4P louver die), minimum, maximum)
+# key: (label, unit, default (your DTC φ5 × 66R × 4P louver die), minimum, maximum)
 SPEC = {
     "tube_od_mm": ("Tube outside Ø", "mm", 5.0, 3, 20),
     "hole_d_mm": ("Fin hole (collar) Ø", "mm", 5.2, 3, 20),

@@ -26,7 +26,7 @@ from . import costing_db
 # Design to Cost theme: table-head-dark and input-cell-bg
 HEADER_FILL = PatternFill("solid", fgColor="0E1A2C")
 EXAMPLE_FILL = PatternFill("solid", fgColor="FFF9DB")
-SQL_TYPE = {"number": "REAL", "bool": "INTEGER"}
+SQL_TYPE = {"number": "REAL", "optnumber": "REAL", "bool": "INTEGER"}
 
 
 class TableSetError(ValueError):
@@ -93,10 +93,10 @@ class TableSet:
             v, kind = row[c["key"]], c["kind"]
             if kind == "bool":
                 row[c["key"]] = bool(v)
-            elif kind == "number" and v is not None and float(v).is_integer():
+            elif kind in ("number", "optnumber") and v is not None and float(v).is_integer():
                 row[c["key"]] = int(v)
             elif v is None:
-                row[c["key"]] = None if kind == "number" else ""
+                row[c["key"]] = None if kind in ("number", "optnumber") else ""
         return row
 
     # ---------- validation ----------
@@ -133,6 +133,8 @@ class TableSet:
                     v = row.get(c["key"])
                     if c["kind"] == "number":
                         out[c["key"]] = self._number(v, f"{where}, {c['label']}", c.get("required", True))
+                    elif c["kind"] == "optnumber":              # may stay blank: a blank is not 0
+                        out[c["key"]] = None if v is None or str(v).strip() == "" else self._number(v, f"{where}, {c['label']}", True)
                     elif c["kind"] == "bool":
                         out[c["key"]] = self._bool(v)
                     else:

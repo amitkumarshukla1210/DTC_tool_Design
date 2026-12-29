@@ -81,6 +81,11 @@ def calculated_cycle(part_id: int, part_type: str, dies: list | None = None) -> 
             return strokes * 60 / (spm * factor), (
                 f"Press speed rule: {strokes} stroke(s) per part ({'progressive die' if prog else 'one stroke per die'}) at "
                 f"{spm * factor:g} strokes/min{' (drawn part)' if drawn else ''}: Master data → Design rules press_spm*"), ex1 or ex2
+        if part_type == "plastic":                     # the cooling design in use ("Use this cooling design") gives the cycle
+            from . import cooling_design
+            use = cooling_design.applied(register.part_detail(part_id, with_rm=False))
+            if use:
+                return float(use["cycle_s"]), f"Cooling design in use: cycle {float(use['cycle_s']):.1f} s (Tool design → Mould cooling)", True
         _, rev, res = register._simulate(part_id)
         from . import process_basis                    # stage 78b: Simulation 2 (mould design's gates) when it was run
         b = process_basis.basis(part_id, part_type, rev["rev"], res["results"])

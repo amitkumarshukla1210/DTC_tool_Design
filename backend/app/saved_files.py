@@ -42,10 +42,11 @@ PART_PATH = re.compile(r"^/api/parts/(\d+)/(.+)$")
 FILE_SUFFIX = re.compile(r"\.(pdf|xlsx|zip|dxf|step|stp|stl|png|html|mp4|gif|csv)$")
 FILE_PATHS = ("simulation/video",)                      # files without a file suffix in the path
 NOT_SAVED = (re.compile(r"^fea/\d+\.png$"), re.compile(r"^sim-runs/"), re.compile(r"^saved-files"), re.compile(r"^output-packs"),
+             re.compile(r"^cooling/"),                  # always made from the kept cooling design
              re.compile(r"^steps/"),                    # an earlier revision of a step: kept with the revision itself
              re.compile(r"^files/"))                    # already saved runs and uploads, and the saved files themselves
 OWN_TABLES_SKIPPED = {"saved_files", "output_packs", "output_pack_auto",   # the files made, not their inputs
-                      "step_revisions", "risk_acceptances", "step_snapshots", "fea_decisions"}                 # stage 78b: records of results, not inputs
+                      "step_revisions", "risk_acceptances", "step_snapshots", "fea_decisions", "cooling_designs", "mould_compares"}                 # stage 78b: records of results, not inputs
 CACHE_BUSTERS = ("t", "_", "fresh")                     # query parameters a page adds only to get a fresh picture / file
 NOT_AUTO = ("software", "master")                       # groups that alone do not make a file again (stage 74c)
 # files whose page is always worked out live: a file kept from before an update showed other shapes and weights than the page it

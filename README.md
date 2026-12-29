@@ -1693,7 +1693,7 @@ Every month each country gets **new approved rates** by itself, and an admin can
 - **Main material → sub material.** The part's material is picked in two steps: *Main material* (Master data → Materials →
   Material type, e.g. ABS, Polypropylene (PP), Coated steel sheet) and *Sub material (grade)* with its code (e.g. ABS Colour
   White · RM-PLE-015). The Price master shows *Code · main material* and *Sub material*.
-- **More grades** (EXAMPLE until you replace them): PP CaCO3 10 / 20 / 30 % (= talc / mineral filled), PP GF 10 / 20 / 30 %;
+- **More grades** (EXAMPLE until you replace them): PP CaCO3 10 / 20 / 30 / 40 % (= talc / mineral filled; the 40 % grade, 29 Dec 2026, has the flow data and process window of PP talc filled 20 %), PP GF 10 / 20 / 30 %;
   ABS Colour White, Black, Sparkle; GI D, DD, EDD, IF; zinc Zamak 2 / 5 / 7, ZA-8 / 12 / 27; aluminium die casting ALDC1,
   ALDC2, ADC10, AlSi9Cu3, LM2, LM24, casting LM4, LM25, AC4C, sheet 1100, 3003, 5083, 6061, bar 6082, 6063, 7075, 2014; brass
   bar CW617N, CW508L, CW602N (DZR), CW712R, brass sheet CuZn37, CuZn30; gunmetal LG2, brass casting CuZn39Pb1Al-C, phosphor
@@ -1762,7 +1762,7 @@ flagged as everywhere else. API: `/api/projects/{id}/cost-changes.xlsx?since=YYY
 
 **Menu → Fin dies.** A generic progressive fin die for AC / heat-exchanger coil fins: any tube Ø, hole (collar) Ø, row pitch,
 hole pitch, rows across the strip and progressions per stroke, for the fin patterns **plain, louver, slit and wavy**. Type the
-fin spec (or keep the default = your IFB φ5 × 66R × 4P louver die, spec INFB02M-20250807), press *Calculate* (live, nothing
+fin spec (or keep the default = your DTC φ5 × 66R × 4P louver die, spec INFB02M-20250807), press *Calculate* (live, nothing
 saved) or *Save & calculate*; *Excel* and *PDF* download the cost sheet with your logo. Every value is clickable to its
 formula, inputs and rate versions (admin, as everywhere).
 
@@ -1824,7 +1824,7 @@ The tube Ø is the largest standard tube that fits the collar (to confirm). The 
 nothing is used until you save. **Die size proposed from the press** (you can change it): rows across the strip = press foil width ×
 `fin_foil_use_pct` (EXAMPLE 80 %) − 2 × edge trim, ÷ row pitch, in whole fins; progressions by tube Ø (`fin_prog_small` 4 up to
 `fin_tube_small_mm` 5.5, `fin_prog_mid` 3 up to 7.5, else `fin_prog_large` 2). Your Ø5 fin on the YKC-48SH-125 gives
-**66 rows × 4P, foil 848 mm** = your IFB die. The part file is kept with the fin die (and what was read from it).
+**66 rows × 4P, foil 848 mm** = your DTC die. The part file is kept with the fin die (and what was read from it).
 
 **Fin die design** (after *Save & calculate*), drawing numbers FD-<id>-nn:
 
@@ -1858,7 +1858,7 @@ design's fin press (YKC-48SH-125: 125 t × g = 1,226 kN), your choice.
 
 Limits `fea_max_deflection_mm` (EXAMPLE 0.02 mm) and `fea_allow_stress_mpa` (300 MPa), Design rules fin. A plate that fails is
 analysed again at `fea_thicken_steps` × its thickness (1.25, 1.5, 2, rounded up to 5 mm) and the first thickness that passes is
-**suggested** (you change the Sizing rule / die set); a punch that fails gets the longest free length that passes. Your IFB die
+**suggested** (you change the Sizing rule / die set); a punch that fails gets the longest free length that passes. Your DTC die
 at 125 t: pierce plate 0.0048 mm / 26 MPa, draw plate 0.0050 mm / 27 MPa, lower plate 0.0003 mm / 0.7 MPa (full table), pierce
 punch safety 21 - all OK. Every run is stored (table `fin_fea_runs`, append only, with its picture); a changed fin spec marks the
 FEA out of date. The latest FEA of the current spec is in the **PO pack** and the ZIP (pictures + `fea_results.json`).
@@ -1897,7 +1897,7 @@ part with a **PDF report** and a **video**, like every simulation). The checks a
 | Strip progression | a picture per station (the strip with the current station highlighted and the collar section after it: dome while drawing, pierced, collar wall, flare after the reflare) and a video of the strip feeding through the die |
 | Report | result (correction required or not), every check with its formula, the FEA table and picture, the station pictures, your logo |
 
-Your IFB fin (Ø5.2 collar from a Ø3.12 pierce, 0.095 mm, FPI 21): edge strain 0.53 (≤ 0.6), draw step 0.37 mm, collar 1.11 mm, FEA plastic
+Your DTC fin (Ø5.2 collar from a Ø3.12 pierce, 0.095 mm, FPI 21): edge strain 0.53 (≤ 0.6), draw step 0.37 mm, collar 1.11 mm, FEA plastic
 strain 0.89 (≤ 1.2), collar thinning 47 % (≤ 50 %) - all OK. Foil data and limits are EXAMPLE (Design rules fin): replace them with your
 foil supplier's data and your trials. API: `GET|POST /api/parts/{id}/fin-sim`, files `/api/parts/{id}/sim-runs/{run}/pdf|video`.
 
@@ -1918,7 +1918,7 @@ on the foil by the press line's roll oiler; the die adds mist oil on the punches
 | Fitting | `oil_air_fit_h_base` + `oil_air_fit_h_per_nozzle` × nozzles (Fitting & assembly) | BOM |
 
 These BOM elements replace the stage 57 lump sum *Auto oiling & air-blow system* (₹85,000), which is set to quantity 0 only while it is
-still the shipped row (a price you typed there stays). Your IFB die: 36 mist nozzles on 6 stations, 18 air nozzles on 2 stations,
+still the shipped row (a price you typed there stays). Your DTC die: 36 mist nozzles on 6 stations, 18 air nozzles on 2 stations,
 7 m piping: ₹2.34 lakh with fitting (EXAMPLE prices); the fin die ₹57.97 → ₹59.89 lakh, the fin pack ₹539.75 → ₹539.96.
 **Drawing FD-…-OA, oil & air system schematic** (PDF page and DXF) in the drawing set, the PO pack (spec item 11) and the release ZIP.
 **Fin simulation checks:** air use = air nozzles × `fin_air_nl_per_pulse` × SPM ≤ `fin_air_supply_nl_min`; mist oil per pack = oil
@@ -1962,7 +1962,7 @@ India is the cheapest for both here, because the foil and the die are EXAMPLE va
 ## Fin die set made to size: 2400 × 1600 × 650 mm, ~4700 kg (stage 65)
 
 The fin die is now designed and costed at the size of your real tool. Before, it was a catalogue die set of two flat plates
-(IFB 66R × 4P: 1500 × 1100 mm, 300 mm high, 2,795 kg, ₹59.9 lakh).
+(DTC 66R × 4P: 1500 × 1100 mm, 300 mm high, 2,795 kg, ₹59.9 lakh).
 
 | Die size | Where it comes from |
 |---|---|
@@ -1978,7 +1978,7 @@ the die area, or a height lower than the plate stack, is refused with the minimu
 (2400 × 45 × 380), die backing plate (lower) and punch backing plate (upper) over the die area, 4 stopper blocks (100 × 100 × 170),
 4 guide posts Ø80 with bushes, stripper springs / gas springs (4 per station = 48), 4 lifting eye bolts, plus the station parts as before.
 
-**Weight and cost** (IFB φ5 × 66R × 4P, EXAMPLE rates): die set (shoes + risers) 3,659 kg priced by weight × `base_make_factor`;
+**Weight and cost** (DTC φ5 × 66R × 4P, EXAMPLE rates): die set (shoes + risers) 3,659 kg priced by weight × `base_make_factor`;
 whole die **4,702 kg** (your tool ~4,700 kg, `fin_target_kg`). Fin die cost by country:
 
 | Made in | Fin die cost | Weight |
@@ -2838,6 +2838,27 @@ One rule (`die_forms.py`) for every sheet-metal part, stage dies and progressive
 - **One set of dies:** the tool design and the stage drawings both show the dies of the stored tool cost (`register.dies_in_use`). When today's rules give other dies, both
   pages and the stage drawing PDF say so until the tool cost is calculated again. Tests: `tests/test_die_forms.py`.
 
+## Mould cooling: line layout, cycle and cost (29 Dec 2026)
+
+Part page → **Tool design → Mould cooling**, for every injection mould (`cooling_design.py`, `frontend/cooling.js`, table `cooling_designs`).
+It is worked out by itself in the background when the tool design is there (progress, Cancel). **No cost changes until "Use this
+cooling design" is pressed**; then the part cost takes its cycle and the mould cost its lines; "Take it out of the cost" gives the
+old costs back. It is refused while a clash or a failed circuit is left. Another 3D, material or cavity number: it is not counted any more.
+
+- **Layout:** cavity and core side from the 3D surface (diameter, depth, gap, direction, circuits, water, flow: suggested, any can be typed);
+  all lines of a side are placed together, clear of pins, hot runner, pillars and screws, with room for the fittings; joined lines have one
+  height; the hot runner gate has its own circuit; baffles under a deep core and at the hot spots of Simulation 2 / thick areas of Simulation 1.
+- **Clash check:** every line, baffle and cross channel. A group the tool design does not have is *not checked*, never a pass. Ejector pins in
+  the fixed half (reverse ejection) can be typed.
+- **Results:** length, flow, Reynolds, pressure, water rise per circuit; heat, steel temperatures, cooling and cycle time today / new / cored
+  out; how the lines are made (machine, hours, ₹). Formulas and sources in the PDF and Excel; 3D view, STEP.
+- **Message** when the costing cycle and Simulation 2 differ by more than `cl_cycle_gap_pct`; nothing is changed by it.
+- **Master data (rows added, EXAMPLE):** Design rules `cl_*`, BOM elements "… (cooling design)". Hoses and leak test have no price: blank until typed.
+- **Limits:** an estimate, not a Moldflow analysis. Lines round the side walls of a tall part (`cl_side_wall_mm`) are not laid out (said on
+  screen); very deep cores can fail on pressure; the tool design drawings keep the first-cut lines.
+
+Tests: `tests/test_cooling_design.py` (with a browser check).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the
@@ -2981,3 +3002,28 @@ Interactive API docs are at http://127.0.0.1:8100/docs while the server runs.
 ---
 
 © Design to Cost
+
+## Shrinkage % per material, and the moulded part against the part (29 Dec 2026)
+
+**One rule** (`shrinkage.py`, `used()`): the value typed on the part page (**Shrinkage %**), else the value of the material
+(**Master data → Mould & die database → Material shrinkage**), else the Design rule of the process (`shrinkage_pct`, forging
+`hot_shrink_pct`). The tool design, its drawings (title block, notes, cavity, core and pattern sheets), the DXF and the read-me of the
+release pack say the value and where it comes from. A material without a value: the rule is used and a message says so.
+
+- The table has one row per material: value, min, max, along and across the flow (optional), source, Example. A blank is a blank, never 0
+  (column kind `optnumber`). 15 plastic grades have a starting value (Example); all other grades and processes are blank, to be filled.
+- Along / across the flow are shown only: the cavity is made with the one value.
+- Used by: moulds (plastic, die casting, EPS, blow), foundry patterns, hot forging dies. Cooling, strength check, the gate of Simulation 2
+  and the shot weight follow the tool design. Not used by sheet metal, machining and fins.
+- The search for slides and lifters of the tool cost stays on the Design rule, so no tool cost moves. The runner weight is measured on the
+  tool design: made again with another shrinkage it can move the RM cost a little the next time that cost is calculated.
+- A kept tool design is made again only when the shrinkage it uses changes (`stamp()`), not because of the update itself.
+- `Flow materials → shrinkage_pct` is not used by anything.
+
+**Compare part and moulded part** (Tool design tab, `mould_compare.py`; plastic, die casting, EPS, foundry): a block round one cavity minus
+every steel part of the closed mould is the empty space; it is scaled back, turned back and compared with the part: size, volume, faces,
+biggest difference, the places that differ, and a colour map (grey to dark blue). The gate is cut off first and its volume is said. A
+foundry pattern is taken from its cope and drag halves. Up to 0.1 mm counts as the same (the measuring meshes are 0.05 mm fine). It
+checks the design, not a real moulding: no warpage, no sink marks. It runs in the background with Cancel; table `mould_compares`.
+
+Tests: `tests/test_shrinkage.py`.

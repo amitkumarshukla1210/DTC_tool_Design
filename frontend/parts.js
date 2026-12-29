@@ -861,6 +861,8 @@ function renderPart() {
           <label>Programme life (years) <input type="number" name="programme_life_years" min="0" step="any" value="${p.programme_life_years ?? ""}" /></label>
           <label>Tool / mould life (shots) <input type="number" name="tool_life_shots" min="1" step="1" value="${p.tool_life_shots ?? ""}"
             placeholder="blank = Master data → Parameters" title="Used by the tools over the programme and the part-cost amortisation (shots × cavities)" /></label>
+          <label id="shrinkBox">Shrinkage % <input type="number" name="shrinkage_pct" min="0" max="10" step="any" value="${p.shrinkage_pct ?? ""}"
+            placeholder="blank = the value of the material" title="Optional. The mould is made with this value: part value first, then the material (Master data → Material shrinkage), then the Design rule" /><small class="note" id="shrinkUsed"></small></label>
           <label>Target piece cost (INR) <input type="number" name="target_piece_cost_inr" min="0" step="any" value="${p.target_piece_cost_inr ?? ""}" /></label>
           <label class="span2">Notes <input name="notes" value="${esc(p.notes)}" /></label>
           ${suggestionBox(p)}
@@ -2485,6 +2487,7 @@ function tdProblemHtml(msg) {
 // the part page opens the Tool design / FEA tab: a kept design shows at once (owner, 22 Dec 2026: "after I open the
 // software again I must click Run"); only a part without one asks the cavities and the machine first, as the button does
 window.PartTools = {
+  async reopen(id) { await openPart(id); },              // the costs changed: the part is drawn again
   async openDesign() {
     let kept = null;
     try { kept = (await api(`/api/parts/${part.id}/tool-design/kept`)).kept; } catch { kept = null; }
@@ -2546,6 +2549,7 @@ async function toolDesignLoad(mode) {
         <img loading="lazy" src="/api/parts/${part.id}/tool-design.png${q ? `${q}&` : "?"}t=${encodeURIComponent(r.state || "")}" alt="${esc(t.name)} in 3D" style="display:block;max-width:560px;width:100%;margin:6px 0;border:1px solid #e3e6ea" />
         <p class="note">${esc(t.die_set)} · shut / mould height ${fmt(t.shut_height, 1)} mm${t.rules_are_examples ? " · <b>uses EXAMPLE design rules</b>" : ""}</p>
         ${t.notes.some((n) => n.startsWith("Designer review needed")) ? `<div class="status error" data-td-review><b>Designer review needed</b> (design self-check):<br/>${t.notes.filter((n) => n.startsWith("Designer review needed")).map((n) => `<span class="badge missing">REVIEW</span> ${esc(n.replace("Designer review needed: ", ""))}`).join("<br/>")}</div>` : ""}
+        ${t.shrinkage ? `<p data-td-shrink><b>Shrinkage used: ${esc(t.shrinkage.label)}</b></p>${t.shrinkage.message ? `<p class="cl-warn" data-td-shrink-msg>${esc(t.shrinkage.message)}</p>` : ""}` : ""}
         <p class="note">${t.notes.filter((n) => !n.startsWith("Designer review needed")).map(esc).join("<br/>")}</p>
         ${t.internals ? `<p class="note"><b>Internals:</b> ejector pins ${t.internals.pins_placed} placed of ${t.internals.pins_wanted} wanted ·
           cooling lines ${t.internals.cool_placed} of ${t.internals.cool_wanted} · screws ${t.internals.screws} · dowels ${t.internals.dowels}

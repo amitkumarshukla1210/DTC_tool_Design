@@ -305,19 +305,24 @@ def run(family: dict, country: str | None = None) -> dict:
     return _shares(out, family, members)
 
 
+def _clubbed(die: dict) -> bool:
+    """A stage die that makes several operations together. A progressive die is never clubbed and its plan does not say so."""
+    return (die.get("clubbed") or 1) > 1
+
+
 def _same_club(plans: list[list[dict]], lead: dict, same_shot: bool) -> bool:
     """True when the clubbed dies of the parts pair up: the same operations at every position and, for one stroke, a press for the sum."""
     from .sheet_tools import press_for
     if len({tuple(tuple(d["ops"]) for d in p) for p in plans}) > 1:
         return False
     sf = float(lead["cap"]["sheet"].get("safety_factor") or 1.0)
-    return not same_shot or all(press_for(sum(d["force_t"] for d in row) * sf)["machine_id"] for row in zip(*plans) if row[0]["clubbed"] > 1)
+    return not same_shot or all(press_for(sum(d["force_t"] for d in row) * sf)["machine_id"] for row in zip(*plans) if _clubbed(row[0]))
 
 
 def _run_sheet(family, members, lead, upd, sources, fam) -> dict:
     plans = [die_cost.plan(m["cap"]["sheet"], m["cap"]["layout"]) for m in members]
     runs = {m["k"]: m["r"] for m in members}
-    if any(d["clubbed"] > 1 for p in plans for d in p) and not _same_club(plans, lead, family["mode"] == "same_shot"):
+    if any(_clubbed(d) for p in plans for d in p) and not _same_club(plans, lead, family["mode"] == "same_shot"):
         # dies are paired by position: a clubbed die of one part never meets a single-operation die of another part
         plans = [die_cost.plan(m["cap"]["sheet"], m["cap"]["layout"], clubbed=False) for m in members]
         for m in members:

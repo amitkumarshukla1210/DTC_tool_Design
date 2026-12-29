@@ -105,13 +105,16 @@ def test_lifter_too_steep_and_die_casting_core_lock_are_review_notes(monkeypatch
     assert r["lifters"] == [] and r["open"][0]["why"] == "dies have no lifters"
 
 
+PP = 1.016           # the test part is PP: Material shrinkage 1.6 % (a 2 mm undercut is 2.03 mm in the steel, so 0.5 mm more stroke)
+
+
 def test_groove_slide_through_the_app_is_shaped_costed_and_needs_no_review():
     pid = _mould(_groove(), "SA1")
     (slide, des), = _comps(pid, "Slide ")
-    assert any("Side core shaped from the part" in n for n in slide.notes) and any("stroke 4 mm" in n for n in slide.notes)
+    assert any("Side core shaped from the part" in n for n in slide.notes) and any("stroke 4.5 mm" in n for n in slide.notes)
     sl, part = _placed(slide), _ref(des)
     assert sl.intersect(part).Volume() < 1.0                          # the slide face is the part's own face
-    groove = cq.Solid.makeBox(2, 40, 6, cq.Vector(L / 2 - 2, -20, 60)).scale(1.005)
+    groove = cq.Solid.makeBox(2, 40, 6, cq.Vector(L / 2 - 2, -20, 60)).scale(PP)
     assert abs(sl.intersect(groove).Volume() - groove.Volume()) < 0.02 * groove.Volume()   # it fills the groove
     cav = next(c for c in des["components"] if c.name == "Cavity insert")
     assert _placed(cav).intersect(sl).Volume() < 1.0                  # pocket cut in the cavity insert
@@ -133,11 +136,11 @@ def test_inner_bump_lifter_through_the_app():
     (lf, des), = _comps(pid, "Lifter ")
     body, part = _placed(lf), _ref(des)
     assert body.intersect(part).Volume() < 1.0
-    over = cq.Solid.makeBox(3, 20, 20, cq.Vector(L / 2 - T - 3, -10, 71)).scale(1.005)    # core steel over the bump
+    over = cq.Solid.makeBox(3, 20, 20, cq.Vector(L / 2 - T - 3, -10, 71)).scale(PP)    # core steel over the bump
     assert body.intersect(over).Volume() > 0.9 * over.Volume()
     core = next(c for c in des["components"] if c.name == "Core insert")
     assert _placed(core).intersect(body).Volume() < 1.0
-    assert "moves 4 mm inwards (-X)" in lf.notes[1]
+    assert "moves 4.5 mm inwards (-X)" in lf.notes[1]
     assert _cost(pid)["Lifter"] == 1 and _review_notes(pid) == []
 
 
@@ -153,11 +156,11 @@ def test_outer_bump_gets_a_stepped_parting_line_in_3d_and_cost():
     des = register.tool_designs(pid)[2][0][1]
     (step,) = des["release"]["side_actions"]["steps"]
     b = step["box"]
-    assert abs(step["height"] - 60.3) < 0.1 and b[4] - b[1] >= step["height"] / 3        # widened: ≥ height / 3
+    assert abs(step["height"] - 60 * PP) < 0.1 and b[4] - b[1] >= step["height"] / 3        # widened: ≥ height / 3
     cav = _placed(next(c for c in des["components"] if c.name == "Cavity insert"))
     core = _placed(next(c for c in des["components"] if c.name == "Core insert"))
     part = _ref(des)
-    y_under = -(W / 2 + 1.5) * 1.005                       # under the bump, half-way up the wall
+    y_under = -(W / 2 + 1.5) * PP                       # under the bump, half-way up the wall
     for y in (y_under, -(W / 2 + 15)):                     # and in the widened part of the step
         p = cq.Vector(0, y, 30)
         assert core.isInside(p) and not cav.isInside(p)

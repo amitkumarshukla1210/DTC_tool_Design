@@ -40,7 +40,7 @@ KEY_COLS = ("scope", "part_type", "category", "series", "step", "system", "topic
             "size_code", "material", "parameter", "name", "variable", "key", "fit", "tol_class", "kind", "shape", "from_mm",
             "to_mm", "item", "part_number", "country", "size_mm", "width_mm", "condition", "seq", "make")
 # material-keyed tables share the code of the material (one material = one code)
-MATERIAL_TABLES = {"Materials", "flow_materials", "process_windows", "sheet_materials", "machining_data"}
+MATERIAL_TABLES = {"Materials", "material_shrinkage", "flow_materials", "process_windows", "sheet_materials", "machining_data"}
 # priced tables -> (rate category, the column that is the rate item)
 PRICED = {"Materials": ("material", "material"), "tool_materials": ("tool_material", "code"),
           "machines": ("machine_price", "machine_id"), "process_rates": ("process_hour", "code"),
@@ -104,6 +104,16 @@ def code_of(con, kind: str, key: str) -> str:
     code = f"{p}-{(max(nums) + 1) if nums else 1:03d}"
     con.execute("INSERT INTO item_codes (code, kind, key, created) VALUES (?, ?, ?, ?)", (code, kind, key, date.today().isoformat()))
     return code
+
+
+def known(table: str, row: dict) -> str:
+    """The code a row already has on this installation ("" = none yet); makes no new code."""
+    with closing(costing_db.connect()) as con:
+        try:
+            r = con.execute("SELECT code FROM item_codes WHERE kind = ? AND key = ?", _kind_key(table, row)).fetchone()
+        except Exception:  # noqa: BLE001 - the codes were never made here
+            return ""
+    return r[0] if r else ""
 
 
 def codes(tables: dict) -> dict:

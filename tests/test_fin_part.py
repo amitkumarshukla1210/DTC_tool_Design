@@ -110,7 +110,7 @@ def test_fea_on_the_part():
 
 
 def test_saved_fin_dies_moved_and_page_redirects():
-    rec = client.post("/api/fin-dies", json={"name": "IFB louver", "spec": {"pattern": "louver", "pack_length_mm": 650}}).json()
+    rec = client.post("/api/fin-dies", json={"name": "DTC louver", "spec": {"pattern": "louver", "pack_length_mm": 650}}).json()
     first = fin_part.move_saved_fin_dies()
     assert first["moved"] == 1 and fin_part.move_saved_fin_dies() == {"moved": 0}
     rows = client.get("/api/parts").json()["rows"]

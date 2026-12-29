@@ -132,7 +132,7 @@ What the later stages added (details in README):
   PX-5 / SK3). Part cost = Cost formulas `fin_part` (per pack / fin / kg); force = `fin_force`. Oil **YBL**: 1 L per 4 AC sets
   (indoor + outdoor), shared by foil kg (`fin_oil_l_per_ac_set`, spec `foil_kg_per_ac_set`). EXAMPLE: foil prices (= Al 1100 /
   Copper), YBL price ₹180/L, press prices (= PRESS-200), BOM rules and hours. `price_history.fill_new()` gives rates added later
-  their 24-month history at app start. My IFB φ5 × 66R × 4P louver die (spec INFB02M-20250807) is the reference case.
+  their 24-month history at app start. My DTC φ5 × 66R × 4P louver die (spec INFB02M-20250807) is the reference case.
 - 58: fin die design (`fin_design.py` reads STEP / DXF / PDF → spec + die size proposal from the press; `fin_die_draw.py` builds
   the design: stations, die parts FD-<id>-nn, strip layout PDF/DXF, 3D viewer / STEP / STL, detail drawings PDF + DXF ZIP, fin
   PDF/DXF/STEP, BOM xlsx, PO pack PDF, all.zip; API `/api/fin-dies/read-part`, `/propose`, `/{id}/design[/<file>]`; columns
@@ -170,7 +170,7 @@ What the later stages added (details in README):
   EXAMPLE) and `BOM_SET` (backing plates, stopper blocks, stripper springs, lifting eye bolts); `_FinDieRun._made_to_size`: vars set_l /
   set_w / shut_h (typed fin inputs die_set_l_mm, die_set_w_mm, shut_h_mm win) / riser_h / base_weight_kg (shoes + risers), synthetic base
   (size_code L×W×H, priced by weight × base_make_factor). Press: die area must fit the bed, set overhang and die height = warnings
-  (Amit keeps YKC-48SH-125 data; 650 = die height in closed condition). IFB die: 4,702 kg, ₹76.8 lakh (was 2,795 kg, ₹59.9 lakh).
+  (Amit keeps YKC-48SH-125 data; 650 = die height in closed condition). DTC die: 4,702 kg, ₹76.8 lakh (was 2,795 kg, ₹59.9 lakh).
   BOM formulas may use only the allowed names (no shut_h / riser_h). Full suite 567 passed; audit 0 findings.
 - 66 (PR 92): output packs (`output_pack.py`, tables `output_packs`, `output_pack_auto`; part panel block `#packBox` via
   `frontend/output-pack.js`; page `/output-packs` (`output-packs.html/.js`), menu link added by auth.js). CATALOGUE per tool type
@@ -244,6 +244,8 @@ What the later stages added (details in README):
   Month per part (`register.cost_month`: chosen, else the month of the 3D upload) drives every cost; only the picture opens the part page. Master data, Rates and their data
   need `see_master_data` (admin; `auth.SECRET_PATHS`).
 
+- 29 Dec 2026: shrinkage only through `shrinkage.used(part_type, part)` (part > Material shrinkage > Design rule), never `rules("shrinkage_pct")` (one exception: `side_actions.found`,
+  so tool costs stay). A number column that may be blank = kind `optnumber` (kind `number` saves a blank as 0). `mould_compare.py` = the empty space of the closed mould against the part.
 **Rules (always):**
 - **Fix by rule, for every part - saved, selected and future (Amit, 12 Dec 2026):** every die / mould design or cost problem
   is fixed as a general rule that works for any part of that kind, never only for the part that showed it. The rule's limits

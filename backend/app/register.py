@@ -369,7 +369,7 @@ def _delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> d
         # the tables below also go with the part (ON DELETE CASCADE): deleted here as well, whatever the database does
         for t in (db.fin_fea_part_runs, db.tool_drawing_data, db.tool_drawing_edits, db.tool_reviews, db.design_skill_events,
                   db.tool_fea_runs, db.saved_files, db.sim_runs, db.shot_weights, db.output_packs, db.step_revisions,
-                  db.step_snapshots, db.risk_acceptances, db.fea_decisions, db.output_pack_auto):
+                  db.step_snapshots, db.risk_acceptances, db.fea_decisions, db.output_pack_auto, db.cooling_designs, db.mould_compares):
             conn.execute(t.delete().where(t.c.part_id == part_id))
         conn.execute(db.revisions.delete().where(db.revisions.c.part_id == part_id))
         conn.execute(db.parts.delete().where(db.parts.c.id == part_id))
@@ -527,7 +527,7 @@ def update_variant(vid: int, data: dict) -> dict:
 # ---------- parts & revisions ----------
 
 PART_FIELDS = ("name", "material", "process", "sourcing", "status", "annual_volume", "programme_life_years", "tool_life_shots",
-               "compare_countries",
+               "shrinkage_pct", "compare_countries",
                "target_piece_cost_inr", "notes", "unit_price", "price_currency", "price_source", "price_month",
                "price_is_example", "dimensions", "country", "costing_month", "rm_inputs", "tool_country", "tool_inputs", "piece_inputs", "sheet_inputs",
                "fin_inputs")
@@ -631,6 +631,11 @@ def _part_values(data, where="Part"):
             out[k] = _num(v, f"{where}: tool / mould life (shots)")
             if out[k] is not None and out[k] <= 0:
                 raise RegisterError(f"{where}: tool / mould life must be more than 0 shots (blank = Master data → Parameters).")
+        elif k == "shrinkage_pct":
+            from . import shrinkage
+            out[k] = _num(v, f"{where}: shrinkage %")
+            if out[k] is not None and not 0 <= out[k] <= shrinkage.MAX_PCT:
+                raise RegisterError(f"{where}: shrinkage must be 0 to {shrinkage.MAX_PCT:g} % (blank = the value of the material).")
         elif k == "compare_countries":
             codes = v if isinstance(v, (list, tuple)) else [c for c in str(v or "").replace(";", ",").split(",")]
             codes = list(dict.fromkeys(str(c).strip().upper() for c in codes if str(c).strip()))
@@ -908,6 +913,9 @@ def update_part(part_id: int, data: dict, refresh: bool = True, direct: bool = F
                 and "mould_fix" not in (data.get("tool_inputs") or {}):
             # stage 80: nor the fixes of 'Fix mould design'
             vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"mould_fix": old["tool_inputs"]["mould_fix"]}
+        if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("cooling") and "cooling" not in (data.get("tool_inputs") or {}):
+            # nor the cooling design in use: only its own Undo takes it out (sent empty)
+            vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"cooling": old["tool_inputs"]["cooling"]}
         changes = {k: {"old": old[k], "new": v} for k, v in vals.items() if not _same(old[k], v)}
         if "process" in changes:
             from . import scope
@@ -2460,6 +2468,13 @@ def _tool_inputs(v, where):
     for k, val in v.items():
         if val in (None, "", {}):
             continue
+        if k == "cooling":                       # the cooling design in use ("Use this cooling design")
+            from . import cooling_design
+            try:
+                out["cooling"] = cooling_design.validate(val)
+            except cooling_design.CoolingError as exc:
+                raise RegisterError(f"{where}: {exc}") from None
+            continue
         if k == "bom":
             bom = _bom_overrides(val, where)
             if bom:
@@ -2600,6 +2615,11 @@ def _tool_compute(part_id: int, country: str | None = None, cavities: int | None
     return _tool_compute_live(part_id, country, cavities, capture)
 
 
+def _cooling_in_use(d: dict) -> dict:
+    from . import cooling_design
+    return cooling_design.applied(d) if (d.get("tool_inputs") or {}).get("cooling") else {}
+
+
 def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None,
                        patch: dict | None = None) -> dict:
     d = part_detail(part_id, with_rm=False)
@@ -2655,7 +2675,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
-        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {},
+        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, cooling=_cooling_in_use(d),
         unscrew=_unscrew_input(found, typed, cavities or typed.get("cavities") or cap["cavities_per_tool"], part_type),
         stepped={"steps": int(found.get("steps") or 0), "step_mm": float(found.get("step_mm") or 0.0)},
         part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
@@ -4279,7 +4299,10 @@ def _design_fingerprint(part_id: int, files: bool = True) -> str:
         mx = lambda col, *where: conn.execute(select(func.max(col)).where(*where)).scalar() if where else conn.execute(select(func.max(col))).scalar()
         # stage 78b: the cost RESULTS written on the part row (and its time stamp) are not design inputs; with them a cost
         # run made the kept tool design and design analysis 'out of date' and gave the tool design a new step revision
-        bits = [{k: v for k, v in dict(part).items() if k not in PART_RESULT_COLUMNS},
+        from . import shrinkage
+        ptype = (register_setup.processes().get(part["process"]) or {}).get("part_type") or ""
+        # shrinkage: only what is really used counts (stamp below), so a new column or a blank value makes no design again
+        bits = [{k: v for k, v in dict(part).items() if k not in PART_RESULT_COLUMNS and k != "shrinkage_pct"},
                 mx(db.revisions.c.id, db.revisions.c.part_id == part_id),
                 mx(db.tool_costs.c.id, db.tool_costs.c.part_id == part_id),
                 [tuple(r) for r in conn.execute(select(db.part_inserts.c.id, db.part_inserts.c.insert_part_id)
@@ -4289,6 +4312,7 @@ def _design_fingerprint(part_id: int, files: bool = True) -> str:
                 mx(db.design_skill_events.c.id), mx(db.design_skill_status.c.id),
                 mx(db.history.c.id, (db.history.c.entity == "part") & (db.history.c.entity_id == part_id)
                    & db.history.c.action.notin_(RESULT_ONLY_ACTIONS))]
+    bits += shrinkage.stamp(ptype, dict(part))
     if files:
         bits += [costing_db.stamp() if costing_db.is_pg() else _file_stamp(costing_db.path()), _file_stamp(master_data.path())]
     return hashlib.sha1(json.dumps(bits, default=str, sort_keys=True).encode()).hexdigest()
@@ -4742,7 +4766,7 @@ def tool_design_summary(part_id: int) -> dict:
             "changes": tool_design_changes(d), "dies_note": dies_note(part_id), "tools": [
         {"stage": k, "key": des["key"], "name": des["name"], "notes": des["notes"], "review": des.get("review"), "shut_height": des["shut_height"],
          "die_set": des["die_set"], "rules_are_examples": des["rules_are_examples"], "internals": _internals(des),
-         "systems": des.get("systems"), "gates": [{k: v for k, v in g.items() if k != "cell"} for g in des.get("gates") or []],
+         "shrinkage": des.get("shrinkage"), "systems": des.get("systems"), "gates": [{k: v for k, v in g.items() if k != "cell"} for g in des.get("gates") or []],
          "components": [{"no": c.no, "name": c.name, "qty": c.qty, "kind": c.kind, "material": c.material, "hardness": c.hardness,
                          "std": c.std or c.make, "size": [round(v, 1) for v in c.size]} for c in des["components"] if c.kind != "ref"]}
         for k, des in designs]}

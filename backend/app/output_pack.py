@@ -740,6 +740,8 @@ def job_key(part_id: int, pt: str) -> str | None:
                  "flow_rules": [r for r in db_.get("flow_rules", []) if r.get("part_type") == pt],
                  "flow_materials": [r for r in db_.get("flow_materials", []) if r.get("material") == mat],
                  "process_windows": [r for r in db_.get("process_windows", []) if r.get("material") == mat]}
+        from . import shrinkage
+        rules |= {"shrinkage": x} if (x := shrinkage.stamp(pt, d)) else {}
         if pt == "fin":
             design = {"spec": fin_part.spec_for(part_id)["spec"],
                       "sizing": [r for r in db_.get("sizing_rules", []) if r.get("part_type") == pt]}
