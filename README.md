@@ -1693,7 +1693,7 @@ Every month each country gets **new approved rates** by itself, and an admin can
 - **Main material → sub material.** The part's material is picked in two steps: *Main material* (Master data → Materials →
   Material type, e.g. ABS, Polypropylene (PP), Coated steel sheet) and *Sub material (grade)* with its code (e.g. ABS Colour
   White · RM-PLE-015). The Price master shows *Code · main material* and *Sub material*.
-- **More grades** (EXAMPLE until you replace them): PP CaCO3 10 / 20 / 30 % (= talc / mineral filled), PP GF 10 / 20 / 30 %;
+- **More grades** (EXAMPLE until you replace them): PP CaCO3 10 / 20 / 30 / 40 % (= talc / mineral filled; the 40 % grade, 29 Dec 2026, has the flow data and process window of PP talc filled 20 %), PP GF 10 / 20 / 30 %;
   ABS Colour White, Black, Sparkle; GI D, DD, EDD, IF; zinc Zamak 2 / 5 / 7, ZA-8 / 12 / 27; aluminium die casting ALDC1,
   ALDC2, ADC10, AlSi9Cu3, LM2, LM24, casting LM4, LM25, AC4C, sheet 1100, 3003, 5083, 6061, bar 6082, 6063, 7075, 2014; brass
   bar CW617N, CW508L, CW602N (DZR), CW712R, brass sheet CuZn37, CuZn30; gunmetal LG2, brass casting CuZn39Pb1Al-C, phosphor
