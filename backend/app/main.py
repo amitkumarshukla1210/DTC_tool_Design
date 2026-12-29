@@ -2468,6 +2468,52 @@ def parts_flow_simulation(part_id: int, data: Optional[dict] = None):
         "register", "flow_run_apart", part_id, gates, gp, bool(data.get("video", True)), gate_from, progress=progress), register.user())
 
 
+# ---------- cooling design of an injection mould (cooling_design.py) ----------
+
+def _cooling(fn):
+    from . import cooling_design
+    try:
+        return fn(cooling_design)
+    except (cooling_design.CoolingError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/cooling")
+def parts_cooling(part_id: int):
+    """The kept cooling design, whether it is current and whether the cost uses it."""
+    return _cooling(lambda c: c.state(part_id))
+
+
+@app.post("/api/parts/{part_id}/cooling")
+def parts_cooling_run(part_id: int, data: Optional[dict] = None):
+    """Work out the cooling design in the background (progress and Stop: …/sim-jobs/{id}). Changes no cost."""
+    from . import sim_jobs
+    inputs = _cooling(lambda c: (c._plastic(part_id), c.clean((data or {}).get("inputs")))[1])
+    return sim_jobs.start(part_id, "cooling", lambda progress: apart.call("cooling_design", "run", part_id, inputs, progress=progress), register.user())
+
+
+@app.post("/api/parts/{part_id}/cooling/{action}")
+def parts_cooling_action(part_id: int, action: str):
+    """use = "Use this cooling design"; undo = take it out of the cost; on / off = show or switch off the add-on."""
+    if action not in ("use", "undo", "on", "off"):
+        raise HTTPException(404, "Unknown action.")
+    return _cooling(lambda c: c.use(part_id) if action == "use" else c.undo(part_id) if action == "undo" else c.show(part_id, action == "on"))
+
+
+@app.get("/api/parts/{part_id}/cooling/view.html")
+def parts_cooling_view(part_id: int):
+    return Response(_cooling(lambda c: c.view_html(part_id)), media_type="text/html")
+
+
+@app.get("/api/parts/{part_id}/cooling/lines.{kind}")
+def parts_cooling_file(part_id: int, kind: str):
+    media = {"step": "application/step", "pdf": "application/pdf", "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+    if kind not in media:
+        raise HTTPException(404, "STEP, PDF or Excel.")
+    data, name = _cooling(lambda c: getattr(c, kind)(part_id))
+    return Response(data, media_type=media[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @app.post("/api/parts/{part_id}/simulation/video-job")
 def parts_simulation_video_job(part_id: int):
     """Make the Simulation & analysis video in the background (with progress) and save it as a run."""

@@ -25,6 +25,9 @@ window.PartExtra = (function () {
     if (ps.stages && !ps.stages.querySelector("#sgBox") && window.StageDrawings && p.sheet && !p.sheet.problem) {
       ps.stages.insertAdjacentHTML("afterbegin", window.StageDrawings.block());
     }
+    if (window.CoolingDesign && !ps.design.querySelector("#clBox") && ps.design.querySelector("#tdBox") && ["plastic"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {
+      ps.design.insertAdjacentHTML("beforeend", window.CoolingDesign.block());      // Mould cooling: injection moulds
+    }
     if (!ps.history.querySelector("#hiBox")) ps.history.insertAdjacentHTML("afterbegin", '<div class="card" id="hiBox"><p class="note">Opening the history…</p></div>');
     const old = ps.bom.querySelector("details.tool-bom-table > summary");
     if (old) old.textContent = "More BOM edits: standard part, my default, + new grade / standard part";
@@ -37,6 +40,7 @@ window.PartExtra = (function () {
     if (k === "files" && !loaded.files) { loaded.files = 1; files(); }
     if (k === "analysis" && !loaded.analysis && document.getElementById("daBox")) { loaded.analysis = 1; window.DesignAnalysis?.load(p); }
     if (k === "stages" && !loaded.stages && document.getElementById("sgBox")) { loaded.stages = 1; window.StageDrawings?.load(p); }
+    if (k === "design" && !loaded.cooling && document.getElementById("clBox")) { loaded.cooling = 1; window.CoolingDesign?.load(p); }
     if (k === "history" && !loaded.history) { loaded.history = 1; history(); }
   }
 

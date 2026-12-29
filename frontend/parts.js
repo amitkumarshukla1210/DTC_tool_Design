@@ -2485,6 +2485,7 @@ function tdProblemHtml(msg) {
 // the part page opens the Tool design / FEA tab: a kept design shows at once (owner, 22 Dec 2026: "after I open the
 // software again I must click Run"); only a part without one asks the cavities and the machine first, as the button does
 window.PartTools = {
+  async reopen(id) { await openPart(id); },              // the costs changed: the part is drawn again
   async openDesign() {
     let kept = null;
     try { kept = (await api(`/api/parts/${part.id}/tool-design/kept`)).kept; } catch { kept = null; }

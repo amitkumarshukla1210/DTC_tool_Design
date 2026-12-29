@@ -76,6 +76,7 @@ class ToolInput(mould.MouldInput):
     overrides: dict = Field(default_factory=dict)  # your changes of traced values for this part: {node id: {value | formula}}
     mould_support: dict = Field(default_factory=dict)  # stage 78c: support pillars under the B plate (FEA correction)
     mould_fix: dict = Field(default_factory=dict)      # stage 80: fixes of 'Fix mould design' (vents, overflows, coolers …)
+    cooling: dict = Field(default_factory=dict)        # cooling design in use (cooling_design.py): {vars, cycle_s}
     unscrew: dict = Field(default_factory=dict)        # R6 stage 82b: {cores, turns, drive, why} of the unscrewing cores
     stepped: dict = Field(default_factory=dict)        # R6 stage 82d: {steps, step_mm} of the stepped parting line
 
@@ -365,6 +366,11 @@ class _Run:
             note = (f"Thread inside the part found in the 3D model (R6): {us.get('detail', '')}; drive {dv} - {us.get('why', '')}"
                     if cores else "No thread inside the part (R6 stage 82b)")
             t.add_input(nid, label, value, unit, {"type": "register", "note": note})
+        elif name.startswith("cl_"):                  # the cooling design in use (cooling_design.VARS); 0 = not used
+            from . import cooling_design
+            value = float(((i.cooling or {}).get("vars") or {}).get(name) or 0)
+            t.add_input(nid, cooling_design.VARS[name][0], value, cooling_design.VARS[name][1],
+                        {"type": "register", "note": "Cooling design in use" if i.cooling else "No cooling design in use"})
         elif name.startswith("mf_"):                  # stage 80 / R6: fixes of Fix mould design (mould_fix.VARS)
             from . import mould_fix
             fx = i.mould_fix or {}

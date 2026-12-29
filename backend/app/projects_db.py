@@ -567,6 +567,21 @@ sim_runs = Table(
     Index("ix_sim_runs_part", "part_id"),
 )
 
+# Cooling design of an injection mould (cooling_design.py): one row per part, the latest result with its inputs. The design in use
+# for the cost is the tool input `cooling` of the part, not this row.
+cooling_designs = Table(
+    "cooling_designs", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False, unique=True),
+    Column("rev", String(20), default=""),
+    Column("sig", String(40), default=""),             # what the result was worked out from
+    Column("inputs", JSON),
+    Column("result", JSON),
+    Column("hidden", Boolean, default=False),          # the add-on is switched off for this part
+    Column("created_by", String(100), default=""),
+    Column("created_at", DateTime, default=now),
+)
+
 # Shot of a mould / casting tool (stage 78b): the parts of every cavity with the feed system (sprue, runner, gates, biscuit,
 # overflows, risers) of the tool design, measured in 3D. The gross weight of the RM cost uses the feed per part of the latest
 # row of the current revision (the tool design writes a row when the shot changed); no row: the feed-system formulas (stage 69).

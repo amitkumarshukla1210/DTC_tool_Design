@@ -2838,6 +2838,27 @@ One rule (`die_forms.py`) for every sheet-metal part, stage dies and progressive
 - **One set of dies:** the tool design and the stage drawings both show the dies of the stored tool cost (`register.dies_in_use`). When today's rules give other dies, both
   pages and the stage drawing PDF say so until the tool cost is calculated again. Tests: `tests/test_die_forms.py`.
 
+## Mould cooling: line layout, cycle and cost (29 Dec 2026)
+
+Part page → **Tool design → Mould cooling**, for every injection mould (`cooling_design.py`, `frontend/cooling.js`, table `cooling_designs`).
+It is worked out by itself in the background when the tool design is there (progress, Cancel). **No cost changes until "Use this
+cooling design" is pressed**; then the part cost takes its cycle and the mould cost its lines; "Take it out of the cost" gives the
+old costs back. It is refused while a clash or a failed circuit is left. Another 3D, material or cavity number: it is not counted any more.
+
+- **Layout:** cavity and core side from the 3D surface (diameter, depth, gap, direction, circuits, water, flow: suggested, any can be typed);
+  all lines of a side are placed together, clear of pins, hot runner, pillars and screws, with room for the fittings; joined lines have one
+  height; the hot runner gate has its own circuit; baffles under a deep core and at the hot spots of Simulation 2 / thick areas of Simulation 1.
+- **Clash check:** every line, baffle and cross channel. A group the tool design does not have is *not checked*, never a pass. Ejector pins in
+  the fixed half (reverse ejection) can be typed.
+- **Results:** length, flow, Reynolds, pressure, water rise per circuit; heat, steel temperatures, cooling and cycle time today / new / cored
+  out; how the lines are made (machine, hours, ₹). Formulas and sources in the PDF and Excel; 3D view, STEP.
+- **Message** when the costing cycle and Simulation 2 differ by more than `cl_cycle_gap_pct`; nothing is changed by it.
+- **Master data (rows added, EXAMPLE):** Design rules `cl_*`, BOM elements "… (cooling design)". Hoses and leak test have no price: blank until typed.
+- **Limits:** an estimate, not a Moldflow analysis. Lines round the side walls of a tall part (`cl_side_wall_mm`) are not laid out (said on
+  screen); very deep cores can fail on pressure; the tool design drawings keep the first-cut lines.
+
+Tests: `tests/test_cooling_design.py` (with a browser check).
+
 ## User guide
 
 **Help → User guide (PDF)** (`frontend/docs/DTC_User_Guide.pdf`): every page of the tool (dashboard, cost changes, import, parts and the

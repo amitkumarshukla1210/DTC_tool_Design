@@ -369,7 +369,7 @@ def _delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> d
         # the tables below also go with the part (ON DELETE CASCADE): deleted here as well, whatever the database does
         for t in (db.fin_fea_part_runs, db.tool_drawing_data, db.tool_drawing_edits, db.tool_reviews, db.design_skill_events,
                   db.tool_fea_runs, db.saved_files, db.sim_runs, db.shot_weights, db.output_packs, db.step_revisions,
-                  db.step_snapshots, db.risk_acceptances, db.fea_decisions, db.output_pack_auto):
+                  db.step_snapshots, db.risk_acceptances, db.fea_decisions, db.output_pack_auto, db.cooling_designs):
             conn.execute(t.delete().where(t.c.part_id == part_id))
         conn.execute(db.revisions.delete().where(db.revisions.c.part_id == part_id))
         conn.execute(db.parts.delete().where(db.parts.c.id == part_id))
@@ -908,6 +908,9 @@ def update_part(part_id: int, data: dict, refresh: bool = True, direct: bool = F
                 and "mould_fix" not in (data.get("tool_inputs") or {}):
             # stage 80: nor the fixes of 'Fix mould design'
             vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"mould_fix": old["tool_inputs"]["mould_fix"]}
+        if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("cooling") and "cooling" not in (data.get("tool_inputs") or {}):
+            # nor the cooling design in use: only its own Undo takes it out (sent empty)
+            vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"cooling": old["tool_inputs"]["cooling"]}
         changes = {k: {"old": old[k], "new": v} for k, v in vals.items() if not _same(old[k], v)}
         if "process" in changes:
             from . import scope
@@ -2460,6 +2463,13 @@ def _tool_inputs(v, where):
     for k, val in v.items():
         if val in (None, "", {}):
             continue
+        if k == "cooling":                       # the cooling design in use ("Use this cooling design")
+            from . import cooling_design
+            try:
+                out["cooling"] = cooling_design.validate(val)
+            except cooling_design.CoolingError as exc:
+                raise RegisterError(f"{where}: {exc}") from None
+            continue
         if k == "bom":
             bom = _bom_overrides(val, where)
             if bom:
@@ -2600,6 +2610,11 @@ def _tool_compute(part_id: int, country: str | None = None, cavities: int | None
     return _tool_compute_live(part_id, country, cavities, capture)
 
 
+def _cooling_in_use(d: dict) -> dict:
+    from . import cooling_design
+    return cooling_design.applied(d) if (d.get("tool_inputs") or {}).get("cooling") else {}
+
+
 def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None,
                        patch: dict | None = None) -> dict:
     d = part_detail(part_id, with_rm=False)
@@ -2655,7 +2670,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
-        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {},
+        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, cooling=_cooling_in_use(d),
         unscrew=_unscrew_input(found, typed, cavities or typed.get("cavities") or cap["cavities_per_tool"], part_type),
         stepped={"steps": int(found.get("steps") or 0), "step_mm": float(found.get("step_mm") or 0.0)},
         part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
