@@ -1,4 +1,4 @@
-"""Stage 65: the fin die set made to size (your IFB die: 2400 × 1600 × 650 mm, ~4700 kg), typed size wins, all die parts."""
+"""Stage 65: the fin die set made to size (your DTC die: 2400 × 1600 × 650 mm, ~4700 kg), typed size wins, all die parts."""
 
 import pytest
 

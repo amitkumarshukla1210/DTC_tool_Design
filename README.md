@@ -1762,7 +1762,7 @@ flagged as everywhere else. API: `/api/projects/{id}/cost-changes.xlsx?since=YYY
 
 **Menu → Fin dies.** A generic progressive fin die for AC / heat-exchanger coil fins: any tube Ø, hole (collar) Ø, row pitch,
 hole pitch, rows across the strip and progressions per stroke, for the fin patterns **plain, louver, slit and wavy**. Type the
-fin spec (or keep the default = your IFB φ5 × 66R × 4P louver die, spec INFB02M-20250807), press *Calculate* (live, nothing
+fin spec (or keep the default = your DTC φ5 × 66R × 4P louver die, spec INFB02M-20250807), press *Calculate* (live, nothing
 saved) or *Save & calculate*; *Excel* and *PDF* download the cost sheet with your logo. Every value is clickable to its
 formula, inputs and rate versions (admin, as everywhere).
 
@@ -1824,7 +1824,7 @@ The tube Ø is the largest standard tube that fits the collar (to confirm). The 
 nothing is used until you save. **Die size proposed from the press** (you can change it): rows across the strip = press foil width ×
 `fin_foil_use_pct` (EXAMPLE 80 %) − 2 × edge trim, ÷ row pitch, in whole fins; progressions by tube Ø (`fin_prog_small` 4 up to
 `fin_tube_small_mm` 5.5, `fin_prog_mid` 3 up to 7.5, else `fin_prog_large` 2). Your Ø5 fin on the YKC-48SH-125 gives
-**66 rows × 4P, foil 848 mm** = your IFB die. The part file is kept with the fin die (and what was read from it).
+**66 rows × 4P, foil 848 mm** = your DTC die. The part file is kept with the fin die (and what was read from it).
 
 **Fin die design** (after *Save & calculate*), drawing numbers FD-<id>-nn:
 
@@ -1858,7 +1858,7 @@ design's fin press (YKC-48SH-125: 125 t × g = 1,226 kN), your choice.
 
 Limits `fea_max_deflection_mm` (EXAMPLE 0.02 mm) and `fea_allow_stress_mpa` (300 MPa), Design rules fin. A plate that fails is
 analysed again at `fea_thicken_steps` × its thickness (1.25, 1.5, 2, rounded up to 5 mm) and the first thickness that passes is
-**suggested** (you change the Sizing rule / die set); a punch that fails gets the longest free length that passes. Your IFB die
+**suggested** (you change the Sizing rule / die set); a punch that fails gets the longest free length that passes. Your DTC die
 at 125 t: pierce plate 0.0048 mm / 26 MPa, draw plate 0.0050 mm / 27 MPa, lower plate 0.0003 mm / 0.7 MPa (full table), pierce
 punch safety 21 - all OK. Every run is stored (table `fin_fea_runs`, append only, with its picture); a changed fin spec marks the
 FEA out of date. The latest FEA of the current spec is in the **PO pack** and the ZIP (pictures + `fea_results.json`).
@@ -1897,7 +1897,7 @@ part with a **PDF report** and a **video**, like every simulation). The checks a
 | Strip progression | a picture per station (the strip with the current station highlighted and the collar section after it: dome while drawing, pierced, collar wall, flare after the reflare) and a video of the strip feeding through the die |
 | Report | result (correction required or not), every check with its formula, the FEA table and picture, the station pictures, your logo |
 
-Your IFB fin (Ø5.2 collar from a Ø3.12 pierce, 0.095 mm, FPI 21): edge strain 0.53 (≤ 0.6), draw step 0.37 mm, collar 1.11 mm, FEA plastic
+Your DTC fin (Ø5.2 collar from a Ø3.12 pierce, 0.095 mm, FPI 21): edge strain 0.53 (≤ 0.6), draw step 0.37 mm, collar 1.11 mm, FEA plastic
 strain 0.89 (≤ 1.2), collar thinning 47 % (≤ 50 %) - all OK. Foil data and limits are EXAMPLE (Design rules fin): replace them with your
 foil supplier's data and your trials. API: `GET|POST /api/parts/{id}/fin-sim`, files `/api/parts/{id}/sim-runs/{run}/pdf|video`.
 
@@ -1918,7 +1918,7 @@ on the foil by the press line's roll oiler; the die adds mist oil on the punches
 | Fitting | `oil_air_fit_h_base` + `oil_air_fit_h_per_nozzle` × nozzles (Fitting & assembly) | BOM |
 
 These BOM elements replace the stage 57 lump sum *Auto oiling & air-blow system* (₹85,000), which is set to quantity 0 only while it is
-still the shipped row (a price you typed there stays). Your IFB die: 36 mist nozzles on 6 stations, 18 air nozzles on 2 stations,
+still the shipped row (a price you typed there stays). Your DTC die: 36 mist nozzles on 6 stations, 18 air nozzles on 2 stations,
 7 m piping: ₹2.34 lakh with fitting (EXAMPLE prices); the fin die ₹57.97 → ₹59.89 lakh, the fin pack ₹539.75 → ₹539.96.
 **Drawing FD-…-OA, oil & air system schematic** (PDF page and DXF) in the drawing set, the PO pack (spec item 11) and the release ZIP.
 **Fin simulation checks:** air use = air nozzles × `fin_air_nl_per_pulse` × SPM ≤ `fin_air_supply_nl_min`; mist oil per pack = oil
@@ -1962,7 +1962,7 @@ India is the cheapest for both here, because the foil and the die are EXAMPLE va
 ## Fin die set made to size: 2400 × 1600 × 650 mm, ~4700 kg (stage 65)
 
 The fin die is now designed and costed at the size of your real tool. Before, it was a catalogue die set of two flat plates
-(IFB 66R × 4P: 1500 × 1100 mm, 300 mm high, 2,795 kg, ₹59.9 lakh).
+(DTC 66R × 4P: 1500 × 1100 mm, 300 mm high, 2,795 kg, ₹59.9 lakh).
 
 | Die size | Where it comes from |
 |---|---|
@@ -1978,7 +1978,7 @@ the die area, or a height lower than the plate stack, is refused with the minimu
 (2400 × 45 × 380), die backing plate (lower) and punch backing plate (upper) over the die area, 4 stopper blocks (100 × 100 × 170),
 4 guide posts Ø80 with bushes, stripper springs / gas springs (4 per station = 48), 4 lifting eye bolts, plus the station parts as before.
 
-**Weight and cost** (IFB φ5 × 66R × 4P, EXAMPLE rates): die set (shoes + risers) 3,659 kg priced by weight × `base_make_factor`;
+**Weight and cost** (DTC φ5 × 66R × 4P, EXAMPLE rates): die set (shoes + risers) 3,659 kg priced by weight × `base_make_factor`;
 whole die **4,702 kg** (your tool ~4,700 kg, `fin_target_kg`). Fin die cost by country:
 
 | Made in | Fin die cost | Weight |

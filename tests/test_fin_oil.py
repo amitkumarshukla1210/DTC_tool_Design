@@ -39,7 +39,7 @@ def test_quantities_and_bom_lines():
 
 
 def test_design_outputs():
-    des = fin_die_draw.build({}, 3, "IFB louver")
+    des = fin_die_draw.build({}, 3, "DTC louver")
     names = [p["name"] for p in des["parts"]]
     assert {"Mist oil nozzle", "Air blow nozzle", "Oil manifold block", "Air manifold block"} <= set(names)
     lay = fin_oil.layout(des)

@@ -17,7 +17,7 @@ client = TestClient(app)
 
 @pytest.fixture(scope="module")
 def fin_step():
-    return fin_design.fin_step({})                       # your IFB fin: Ø5.2 collars, 16 × 12.7 staggered, 2 rows × 24 holes, FPI 21
+    return fin_design.fin_step({})                       # your DTC fin: Ø5.2 collars, 16 × 12.7 staggered, 2 rows × 24 holes, FPI 21
 
 
 def _pdf(lines):
@@ -79,7 +79,7 @@ def test_read_errors(content, name, msg):
 
 def test_propose_from_press():
     p = fin_design.propose({})
-    assert (p["press"], p["die_rows"], p["progressions"], p["foil_width_mm"]) == ("YKC-48SH-125", 66, 4, 848.2)   # = your IFB die
+    assert (p["press"], p["die_rows"], p["progressions"], p["foil_width_mm"]) == ("YKC-48SH-125", 66, 4, 848.2)   # = your DTC die
     assert fin_design.propose({"tube_od_mm": 7, "hole_d_mm": 7.3, "row_pitch_mm": 18.19})["progressions"] == 3
     assert fin_design.propose({"tube_od_mm": 9.52, "hole_d_mm": 9.9, "row_pitch_mm": 22})["progressions"] == 2
     big = fin_design.propose({"press": "YKC-60A-160"})               # 1200 mm foil: (960 − 10) ÷ 12.7 = 74 rows (whole 2-row fins)
@@ -93,7 +93,7 @@ def test_to_spec_keeps_what_was_not_read():
 
 
 def test_design_parts_and_drawings():
-    des = fin_die_draw.build({}, 7, "IFB louver")
+    des = fin_die_draw.build({}, 7, "DTC louver")
     assert [st["name"] for st in des["stations"]] == ["Draw 1", "Draw 2", "Draw 3", "Pierce & burr", "Ironing", "Louver", "Reflare",
                                                        "Edge trim", "Pilot", "Row slit", "Feed (hitch finger)", "Cut-off"]
     drawings = [p["drawing"] for p in des["parts"]]
@@ -110,7 +110,7 @@ def test_design_parts_and_drawings():
 
 
 def test_outputs():
-    des = fin_die_draw.build({}, 7, "IFB louver")
+    des = fin_die_draw.build({}, 7, "DTC louver")
     pdf = PdfReader(io.BytesIO(fin_die_draw.drawings_pdf(des)))
     assert len(pdf.pages) == 3 + len(des["parts"])                   # strip, fin, oil & air schematic (stage 62), every part
     text = pdf.pages[0].extract_text()

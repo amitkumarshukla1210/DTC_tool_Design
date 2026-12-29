@@ -52,7 +52,7 @@ def test_rates_seeded_as_examples():
 
 
 def test_reference_louver_die_and_fin_pack():
-    """Your IFB φ5 × 66R × 4P louver die (spec INFB02M-20250807) on your YKC-48SH-125 (the default press)."""
+    """Your DTC φ5 × 66R × 4P louver die (spec INFB02M-20250807) on your YKC-48SH-125 (the default press)."""
     r = fin_die.run({})
     d, p, s = r["die"], r["part"], r["summary"]
     assert d["die"]["holes_per_stroke"] == 264 and d["die"]["feed_mm"] == 64 and d["die"]["foil_width_mm"] == 848
@@ -158,7 +158,7 @@ def test_api_save_cost_and_downloads():
     live = client.post("/api/fin-dies/calculate", json={"spec": {"pattern": "plain"}})
     assert live.status_code == 200 and live.json()["die"]["die"]["stations"] == 10
     assert client.post("/api/fin-dies", json={"name": "", "spec": {}}).status_code == 400
-    rec = client.post("/api/fin-dies", json={"name": "IFB φ5 × 66R × 4P louver", "spec": {}}).json()
+    rec = client.post("/api/fin-dies", json={"name": "DTC φ5 × 66R × 4P louver", "spec": {}}).json()
     cost = client.get(f"/api/fin-dies/{rec['id']}/cost").json()
     assert cost["record"]["result"]["pack_cost_inr"] == pytest.approx(cost["summary"]["pack_cost_inr"])
     assert client.get("/api/fin-dies").json()[0]["result"]["press"] == "YKC-48SH-125"
