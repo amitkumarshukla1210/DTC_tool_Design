@@ -283,3 +283,36 @@ def test_joined_lines_have_one_height_room_for_fittings_and_checked_cross_channe
     pid = first
     r = design(pid, cavity={"lines_at": [10, 22]})["result"]
     assert next(x for x in r["checks"] if x["group"] == "Other cooling lines")["state"] == "clash"
+
+
+def test_hot_spots_of_a_real_simulation_2_get_local_cooling(tmp_path):
+    pid = panel(tmp_path)
+    j = client.post(f"/api/parts/{pid}/flow-simulation", json={"gate_from": "auto", "video": False}).json()
+    end = time.time() + 300
+    while (s := client.get(f"/api/parts/{pid}/sim-jobs/{j['id']}").json())["status"] in ("queued", "running") and time.time() < end:
+        time.sleep(0.5)
+    assert s["status"] == "done", s
+    r = design(pid)["result"]
+    assert "Simulation 2" in r["spot_source"]
+    assert any("Simulation 2" in x["why"] for x in r["local"]), r["local"]
+    for x, y in POSTS:
+        near = [s for s in r["local"] if math.dist(s["at"][:2], (x, y)) < 15]
+        assert near and near[0]["kind"] in ("baffle", "insert"), (x, y, r["local"])
+
+
+def test_two_cavities_are_both_cooled_and_their_cost_is_right():
+    pid = cover()
+    client.post(f"/api/parts/{pid}/tool-cost", json={"tool_inputs": {"cavities": 2}})
+    assert client.get(f"/api/parts/{pid}/tool-design").status_code == 200
+    was = costs(pid)
+    r = design(pid)["result"]
+    assert len(r["cells"]) == 2
+    for side in cd.SIDES:                                                          # a line passes under / over each cavity
+        rows = [(ln, c["across"]) for c in r["circuits"] if c["side"] == side for ln in c["lines"]]
+        for cell in r["cells"]:
+            assert any(abs(ln["v"] - cell["xy".index(w)]) <= 60 for ln, w in rows), (side, cell)
+    assert not any(c["state"] == "clash" for c in r["checks"]), r["checks"]
+    assert money(pid) == was
+    assert client.post(f"/api/parts/{pid}/cooling/use").status_code == 200
+    now = costs(pid)
+    assert now[1] == pytest.approx(r["money"]["tool_new_inr"], rel=1e-9) and now[2] == pytest.approx(r["money"]["part_new_inr"], rel=1e-9)
