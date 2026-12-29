@@ -569,6 +569,9 @@ class _Half:
                 self.set(hi, v, z, dep)
                 if abs(z - lo["z"]) > 0.1:                         # it had to go deeper still where it is free
                     self.set(lo, lo["v"] - lo["cell"][self.w], z, lo["depth_mm"] + abs(z - lo["z"]))
+            if hi["z"] != lo["z"]:                                 # a rest of up to 0.1 mm: the deeper height for both, exactly
+                hi, lo = sorted(p, key=lambda x: x["z"] * self.up)
+                self.set(hi, hi["v"] - hi["cell"][self.w], lo["z"], hi["depth_mm"] + abs(lo["z"] - hi["z"]))
 
             def cross(u):
                 a = [0.0, 0.0, lo["z"]]
