@@ -102,6 +102,12 @@ def test_2_panel_suggests_local_cooling_at_the_thick_places_and_never_a_false_pa
         near = [s for s in r["local"] if math.dist(s["at"][:2], (x, y)) < 12]
         assert near and near[0]["kind"] in ("baffle", "insert") and "thick" in near[0]["why"], (x, y, r["local"])
         assert near[0]["after"]["cycle_s"] < near[0]["before"]["cycle_s"]
+        # a round post by hand with the mould steel at the temperature found: d² / (23.13 a) x ln(1.602 (Tm - Tw) / (Te - Tw))
+        s, b = near[0], r["base"]
+        a = b["diffusivity_mm2_s"]
+        tw = (s["after"]["steel_c"] + s["after"]["other_c"]) / 2
+        hand = s["thk_mm"] ** 2 / (23.13 * a) * math.log(1.602 * (b["melt_c"] - tw) / (b["eject_c"] - tw)) + b["other_s"]
+        assert s["shape"]["round"] and "round post" in s["why"] and s["after"]["cycle_s"] == pytest.approx(hand, rel=1e-3)
     gate = [c for c in r["circuits"] if "gate" in c["role"]]
     assert len(gate) == 1 and gate[0]["side"] == "cavity" and gate[0]["in"] != gate[0]["out"]          # the hot runner gate has its own circuit
     checks = {c["group"]: c["state"] for c in r["checks"]}
@@ -316,3 +322,19 @@ def test_two_cavities_are_both_cooled_and_their_cost_is_right():
     assert client.post(f"/api/parts/{pid}/cooling/use").status_code == 200
     now = costs(pid)
     assert now[1] == pytest.approx(r["money"]["tool_new_inr"], rel=1e-9) and now[2] == pytest.approx(r["money"]["part_new_inr"], rel=1e-9)
+
+
+def test_a_tall_or_short_post_is_round_and_a_thick_wall_or_rib_is_flat():
+    import cadquery as cq
+    import numpy as np
+    for solid, thk, is_round in ((cq.Workplane("XY").circle(9).extrude(46), 18, True), (cq.Workplane("XY").circle(9).extrude(18), 18, True),
+                                 (cq.Workplane("XY").box(100, 80, 12), 12, False), (cq.Workplane("XY").box(200, 6, 40), 6, False)):
+        v, t = solid.val().tessellate(0.1, 0.1)
+        tri = np.array([[v[i].toTuple() for i in x] for x in t])
+        area = np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1) / 2
+        n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]) / (2 * area)[:, None]
+        big = np.argmax(np.abs(n[:, :2]).sum(1)) if is_round else np.argmax(area)
+        side = np.nonzero(np.abs(n @ n[big]) > 0.99)[0] if not is_round else np.nonzero(np.abs(n[:, 2]) < 0.1)[0]
+        th = np.where(np.isin(np.arange(len(tri)), side), float(thk), np.nan)
+        s = cd._shape(tri, area, th, side, float(thk))
+        assert s["round"] is is_round and s["factor"] == pytest.approx(23.13 if is_round else math.pi ** 2, abs=0.01), (thk, s)

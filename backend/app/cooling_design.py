@@ -385,10 +385,26 @@ def _spots(sim2: dict | None, sim1: dict, ops, R) -> tuple[list, str]:
             continue
         near = np.linalg.norm(cen - np.array(r["at"]), axis=1) < max(8.0, math.sqrt(r["area_cm2"] * 100 / math.pi)) if len(cen) else np.zeros(0, bool)
         r["thk_mm"] = float(np.quantile(th[near], 0.9)) if near.any() else None
+        r["shape"] = _shape(tri, area, th, np.nonzero(near)[0], r["thk_mm"])
         r["at"] = [round(x, 1) for x in r["at"]]
         r["id"] = "_".join(f"{x:.0f}" for x in r["at"])
         out.append(r)
     return out[:12], source
+
+
+def _shape(tri, area, th, near, thk) -> dict | None:
+    """Round post or flat wall? Measured as in Simulation 1 (but by the smaller width: a tall post is round too) and decided by its rules in Master data (thick_is_rod, cool_shape_factor,
+    cool_log_factor): a post cools from all round, a wall from two faces only."""
+    from . import simulation
+    if not thk:
+        return None
+    normal = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    normal = normal / np.maximum(np.linalg.norm(normal, axis=1), 1e-12)[:, None]
+    env = {"thick_width_ratio": simulation.thick_width_ratio(tri, normal, near, th[near], area[near], thk, width=np.minimum)}
+    rows = {x["name"]: x for x in mould_db.tables()["simulation_rules"] if x["part_type"] == TYPE}
+    for name in ("thick_is_rod", "cool_shape_factor", "cool_log_factor"):
+        env[name] = float(formula.evaluate(rows[name]["formula"], env)) if name in rows else {"thick_is_rod": 0.0, "cool_shape_factor": math.pi ** 2}.get(name, 4 / math.pi)
+    return {"round": env["thick_is_rod"] > 0, "factor": env["cool_shape_factor"], "log": env["cool_log_factor"]}
 
 
 def _even(width, gap) -> int:
@@ -791,7 +807,7 @@ def run(part_id: int, inputs: dict | None = None, progress=None) -> int:
     for s in spots:
         q = to_design(tuple(s["at"]), ops)
         kind = (inp.get("local") or {}).get(s["id"], "auto")
-        why = f"{s['from']}, {s['area_cm2']:.1f} cm²" + (f", {s['thk_mm']:.1f} mm thick (wall {r1['wall_mm']:.1f} mm)" if s["thk_mm"] else "")
+        why = f"{s['from']}, {s['area_cm2']:.1f} cm²" + (f", {'round post, ' if s['shape']['round'] else ''}{s['thk_mm']:.1f} mm thick (wall {r1['wall_mm']:.1f} mm)" if s["thk_mm"] else "")
         done, note = kind, ""
         if kind in ("auto", "baffle", "bubbler"):
             done = "baffle" if kind == "auto" else kind
@@ -831,7 +847,7 @@ def run(part_id: int, inputs: dict | None = None, progress=None) -> int:
     cool0 = float(s2["results"]["cooling_s"]) if s2_used and s2 else float(r1["cooling_s"])
     k = float(r1.get("cool_log_factor") or 4 / math.pi)
     base = {"heat_kj": float(vals["heat_kj"]), "area_m2": float(r1["projected_area_cm2"]) * len(cells) / 1e4, "cycle_s": cycle0, "cooling_s": cool0,
-            "other_s": cycle0 - cool0, "melt_c": float(r1["melt_c"]), "eject_c": float(r1["eject_c"]), "mould_c": float(r1["mould_c"]), "k": k,
+            "other_s": cycle0 - cool0, "melt_c": float(r1["melt_c"]), "eject_c": float(r1["eject_c"]), "diffusivity_mm2_s": float(r1["diffusivity_mm2_s"]), "mould_c": float(r1["mould_c"]), "k": k,
             "share": {"core": R["cl_core_heat_pct"] / 100, "cavity": 1 - R["cl_core_heat_pct"] / 100}}
     base["log0"] = log_term(base["melt_c"], base["eject_c"], base["mould_c"], k)
     if not base["log0"] or not base["area_m2"] or cool0 <= 0:
@@ -878,10 +894,11 @@ def run(part_id: int, inputs: dict | None = None, progress=None) -> int:
 
         def alone(xcore, r):
             """The cycle this area would need by itself: its own thickness and heat, the same balance as for the mould."""
-            slab = base | {"heat_kj": base["heat_kj"] * s["thk_mm"] / r1["wall_mm"], "k": 4 / math.pi, "log0": 1.0,
-                           "cooling_s": s["thk_mm"] ** 2 / (math.pi ** 2 * float(r1["diffusivity_mm2_s"]))}
+            f = s["shape"]                                         # heat per surface: a wall s / 2, a round post d / 4 (all round), so half of it
+            slab = base | {"heat_kj": base["heat_kj"] * s["thk_mm"] / r1["wall_mm"] * (0.5 if f["round"] else 1.0), "k": f["log"], "log0": 1.0,
+                           "cooling_s": s["thk_mm"] ** 2 / (f["factor"] * float(r1["diffusivity_mm2_s"]))}
             c = cycle_of({"core": xcore | {"r": r}, "cavity": case["cavity"]}, slab, R)
-            return {"steel_c": c["core_c"], "cycle_s": c["cycle_s"]}
+            return {"steel_c": c["core_c"], "other_c": c["cavity_c"], "cycle_s": c["cycle_s"]}
         s["today"] = alone(today_in["core"], today_in["core"]["r"]) if today_in else None
         s["before"] = alone(case["core"], case["core"]["r"])
         s["after"] = alone(case["core"], min(r_loc, case["core"]["r"]))

@@ -108,6 +108,7 @@ window.CoolingDesign = (function () {
     return `${now}${why}${cold}
       <h4>Comparison</h4>${compare}<p>${esc(r.halves_risk.text)}</p>
       <h4>Hot spots and local cooling</h4><p class="note">From ${esc(r.spot_source)}. All on the core side.</p>${local}
+      ${r.local.length ? '<p class="note">These times are for the thick place alone, until its middle is solid. They are not in the cycle or the cost. Coring the place out helps more than water.</p>' : ""}
       <h4>Circuits</h4>${table([["No.", 0], ["Side", 0], ["Used for", 0], ["Lines", 1], ["Length, m", 1], ["Flow, L/min", 1], ["Water in, °C", 1], ["Reynolds", 1], ["Pressure drop, bar", 1], ["Water rise, °C", 1], ["Result", 0]],
         r.circuits.map((x) => [x.no, esc(x.side), esc(x.role), x.lines.length, f(x.len_mm / 1000, 2), f(x.flow_l_min), f(x.water_in_c, 0), f(x.reynolds, 0), f(x.pressure_bar, 2), f(x.dt_c, 1),
           badge(x.status) + (x.why.length ? `<br/><span class="note">${esc(x.why.join(" "))}</span>` : "")]))}
