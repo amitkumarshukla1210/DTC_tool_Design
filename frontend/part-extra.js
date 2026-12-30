@@ -28,6 +28,9 @@ window.PartExtra = (function () {
     if (window.CoolingDesign && !ps.design.querySelector("#clBox") && ps.design.querySelector("#tdBox") && ["plastic"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {
       ps.design.insertAdjacentHTML("beforeend", window.CoolingDesign.block());      // Mould cooling: injection moulds
     }
+    if (window.SeparateInserts && !ps.design.querySelector("#siBox") && ps.design.querySelector("#tdBox") && ["plastic", "die_casting"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {
+      ps.design.insertAdjacentHTML("beforeend", window.SeparateInserts.block());
+    }
     if (window.MouldCompare && !ps.design.querySelector("#mpBox") && ps.design.querySelector("#tdBox") && ["plastic", "die_casting", "eps", "foundry"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {
       ps.design.insertAdjacentHTML("beforeend", window.MouldCompare.block());
     }
@@ -46,6 +49,7 @@ window.PartExtra = (function () {
     if (k === "analysis" && !loaded.analysis && document.getElementById("daBox")) { loaded.analysis = 1; window.DesignAnalysis?.load(p); }
     if (k === "stages" && !loaded.stages && document.getElementById("sgBox")) { loaded.stages = 1; window.StageDrawings?.load(p); }
     if (k === "design" && !loaded.compare && document.getElementById("mpBox")) { loaded.compare = 1; window.MouldCompare?.load(p); }
+    if (k === "design" && !loaded.inserts && document.getElementById("siBox")) { loaded.inserts = 1; window.SeparateInserts?.load(p); }
     if (k === "design" && !loaded.cooling && document.getElementById("clBox")) { loaded.cooling = 1; window.CoolingDesign?.load(p); }
     if (k === "history" && !loaded.history) { loaded.history = 1; history(); }
   }
