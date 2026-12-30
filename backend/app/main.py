@@ -3252,6 +3252,13 @@ def part_steps_run(part_id: int):
     return step_runner.start(part_id, "asked for on the Revisions tab", force=True)
 
 
+@app.get("/api/parts/{part_id}/gate")
+def part_gate(part_id: int):
+    """Which failed checks keep the Tool BOM, cost files and output pack blocked now."""
+    register.part_detail(part_id, with_rm=False)
+    return step_revs.gate(part_id)
+
+
 @app.post("/api/parts/{part_id}/steps/{step}/risk")
 def part_step_risk(part_id: int, step: str, data: dict):
     """Go with risk on a failed check: a written reason, by any logged-in user; kept for ever."""

@@ -746,7 +746,7 @@ _GATE_MEMO: dict = {}
 GATE_MEMO_S = 120
 
 
-def gate(part_id: int) -> dict:
+def gate(part_id: int, user: str | None = None) -> dict:
     """The checks (Simulation 1, Simulation 2, FEA) on the part's current data, recorded: {blocked, risks, not_run, warnings,
     message}. Kept for GATE_MEMO_S while the part's data (runs included) and its risks are the same: the output pack asks for
     it before each cost file."""
@@ -759,7 +759,7 @@ def gate(part_id: int) -> dict:
     hit = _GATE_MEMO.get(part_id)
     if hit and hit[0] == key and time.time() - hit[1] < GATE_MEMO_S:
         return hit[2]
-    st = refresh(part_id, only=CHECKS)
+    st = refresh(part_id, user=user, only=CHECKS)
     g = _gate_from([s for s in st["steps"] if s["check"]])
     _GATE_MEMO[part_id] = (key, time.time(), g)
     return g

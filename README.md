@@ -3059,3 +3059,14 @@ this browser, and never 100 % before the work is done. A new tab needs only `cla
 goes in `data-wait-pct`. The strength check (`fea._Steady`) now moves during one part by the time that part took before.
 
 Tests: `tests/test_separate_inserts.py`, `tests/test_die_buttons.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.
+
+## Go with risk, then the outputs (30 Dec 2026)
+
+- **Simulation 1 and Simulation 2** have the decision on their own page when they fail: reason + **Go with risk** (it was on the
+  Revisions tab only, and still is there too). The FEA keeps its decision per line. A saved decision opens the next steps, in any revision.
+- **Files:** a cost file that a failed check held back says *waiting for your decision* and names the check, not "not possible". After the
+  decision **Make output pack** makes the next pack (before: "nothing changed"), and with automatic packs it is made by itself.
+- **FEA page:** when its lines are decided but another check still blocks the outputs, the page names that check.
+
+Code: `output_pack.blocked_items` / `_decided`, `part_pages.outputs`, `GET /api/parts/{id}/gate`, `decide()` in `part-page.js`.
+Tests: `tests/test_outputs_after_decision.py`.
