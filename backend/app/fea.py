@@ -915,9 +915,20 @@ def _by_layers(c, shape, outline, face, patch, strip, R, title) -> dict | None:
     return res
 
 
+LAYER_NOTE = "Simplified model: the stress can be higher in reality, check with your tool designer."
+_LAYER_OLD = " of the steel): weaker than the real part, so the result is on the safe side."
+
+
+def _true_note(res: dict) -> dict:
+    """A result stored before 30 Dec 2026 called the flat-layer model the safe side; its numbers stay, the note says what is true."""
+    note = res.get("mesh_note") or ""
+    return res | {"mesh_note": note.replace(_LAYER_OLD, f" of the steel). {LAYER_NOTE}")} if _LAYER_OLD in note else res
+
+
 def _layered(shape, n: int = LAYERS) -> tuple:
     """(shape, note), or (None, why): the part built from n flat layers, each holding only the steel found at both its
-    bottom and its top (sections through the part). Steel is only taken away, never added, so the check is on the safe side
+    bottom and its top (sections through the part). Steel is only taken away, never added: it bends more, but its peak
+    stress can be lower than in the real part (core insert, 30 Dec 2026: 181 against 294 MPa)
     (real PP tub cover cavity insert: 76 % of the steel kept, 83,000 elements). Used only when Gmsh cannot mesh the part as
     designed (stage 78c)."""
     import cadquery as cq
@@ -958,8 +969,7 @@ def _layered(shape, n: int = LAYERS) -> tuple:
         out = solids[0].fuse(*solids[1:]).clean() if len(solids) > 1 else solids[0]
         kept = out.Volume() / shape.Volume() * 100 if shape.Volume() else 0
         return out, (f"Gmsh could not mesh this part as designed, so it was checked built from {n} flat layers, each with only "
-                     f"the steel found at both its top and bottom ({kept:.0f} % of the steel): weaker than the real part, so the "
-                     "result is on the safe side.")
+                     f"the steel found at both its top and bottom ({kept:.0f} % of the steel). {LAYER_NOTE}")
     except Exception as exc:  # noqa: BLE001 - the original meshing error is reported
         return None, str(exc)
 
@@ -1506,7 +1516,7 @@ def latest(part_id: int, rev: str | None = None) -> dict:
             q = q.where(db.tool_fea_runs.c.rev == rev)
         rows = conn.execute(q.order_by(db.tool_fea_runs.c.id)).mappings().all()
     return {(r["tool_key"], r["item"]): {"id": r["id"], "rev": r["rev"], "name": r["name"], "by": r["by"],
-                                         "at": r["at"].isoformat(timespec="seconds") if r["at"] else None} | dict(r["result"] or {}) for r in rows}
+                                         "at": r["at"].isoformat(timespec="seconds") if r["at"] else None} | _true_note(dict(r["result"] or {})) for r in rows}
 
 
 def picture(part_id: int, run_id: int) -> bytes:

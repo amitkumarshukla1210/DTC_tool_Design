@@ -169,7 +169,7 @@ def test_die_casting_and_its_small_insert_box(tmp_path):
     assert r.status_code == 200 and detail(pid)["tool_cost_inr"] > before              # the box added nothing before
 
 
-def test_a_part_without_pins_and_a_sheet_metal_part_say_so(tmp_path):
+def test_a_part_without_pins_and_a_foundry_part_say_so(tmp_path):
     plain = cq.Workplane("XY").box(120, 90, 30, centered=(True, True, False)).faces("<Z").shell(-2.5)
     pid = make(tmp_path, plain)
     s = designed(pid)
@@ -177,13 +177,18 @@ def test_a_part_without_pins_and_a_sheet_metal_part_say_so(tmp_path):
     r = client.post(f"/api/parts/{pid}/separate-inserts/use")
     assert r.status_code == 400 and "can be made separate" in r.json()["detail"]
     from tests.test_rm_cost import add_part
-    assert block(add_part(project("SM9"), file="sheet_metal_bracket.step", material="Mild steel CRCA / HR", process="sheet_metal_progressive"))["applies"] is False
+    assert block(add_part(project("SC9"), material="Grey cast iron FG260", process="foundry"))["applies"] is False      # Step 4, open
+    # press dies are Step 2 (test_die_buttons.py): the block is there, and asks for the tool design first
+    s = block(add_part(project("SM9"), file="sheet_metal_bracket.step", material="Mild steel CRCA / HR", process="sheet_metal_progressive", code="PC-2"))
+    assert s["applies"] is True and s["press"] is True and s["ready"] is False
 
 
 def test_the_rows_are_examples_and_seed_adds_nothing_twice():
+    from backend.app import die_buttons
+    assert set(si.TYPES) == {*si.MOULDS, "sheet_metal"}
     for pt in si.TYPES:
         rows = mould_db.design_rules(pt)
-        assert all(rows[k]["is_example"] for k, *_ in si.RULES)
+        assert all(rows[k]["is_example"] for k, *_ in (die_buttons.RULES if pt == "sheet_metal" else si.RULES))
     n = len(mould_db.tables()["bom_elements"])
     assert si.seed() == {"added": 0} and len(mould_db.tables()["bom_elements"]) == n
 

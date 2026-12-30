@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 import zipfile
 from datetime import date
@@ -146,10 +147,25 @@ def _plate_views(c, theme, W, H):
     return d, sc
 
 
+def _round_sides(shape) -> list:
+    """The outer lines of full round faces (upright pins, punches, buttons, holes): a cylinder has no edge there, so a side view
+    of its edges alone shows only the seam."""
+    out = []
+    for f in shape.Faces():
+        if f.geomType() != "CYLINDER":
+            continue
+        cyl = f._geomAdaptor().Cylinder()
+        ax, at, r, b = cyl.Axis().Direction(), cyl.Axis().Location(), cyl.Radius(), f.BoundingBox()
+        if abs(ax.Z()) < 0.999 or f.Area() < 0.999 * 2 * math.pi * r * b.zlen:
+            continue
+        out += [[(at.X() + dx * r, at.Y() + dy * r, z) for z in (b.zmin, b.zmax)] for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+    return out
+
+
 def _solid_views(c, theme, W, H):
     from reportlab.graphics.shapes import Drawing, PolyLine, String
     from .drawings import VIEWS, _dim, edge_polylines, project
-    lines = edge_polylines(c.shape)
+    lines = edge_polylines(c.shape) + _round_sides(c.shape)
     vs = []
     for title, h, v in VIEWS:
         polys, (w, ht) = project(lines, h, v)

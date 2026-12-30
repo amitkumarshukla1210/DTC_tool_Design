@@ -18,7 +18,8 @@ import math
 
 from . import mould_db
 
-TYPES = ("plastic", "die_casting")
+MOULDS = ("plastic", "die_casting")
+TYPES = MOULDS + ("sheet_metal",)          # press dies: die_buttons.py
 EX = "EXAMPLE - replace with your mould-shop practice"
 HALVES = {"core": ("Core insert",), "cavity": ("Cavity insert",)}
 
@@ -63,7 +64,7 @@ VARS = {      # name: (label, unit, sample)
     "ins_round": ("Separate inserts: round inserts in the mould", "pcs", 4), "ins_round_cm3": ("Separate inserts: average steel of a round insert", "cm³", 5),
     "ins_shape": ("Separate inserts: shaped inserts in the mould", "pcs", 2), "ins_shape_cm3": ("Separate inserts: average steel of a shaped insert", "cm³", 15),
     "ins_spare_round": ("Separate inserts: spare round inserts", "pcs", 1), "ins_spare_shape": ("Separate inserts: spare shaped inserts", "pcs", 1),
-    "ins_spare_cm3": ("Separate inserts: steel of all spares", "cm³", 20),
+    "ins_spare_cm3": ("Separate inserts: steel of all spares", "cm³", 20), "ins_spare_punch": ("Separate inserts: spare piercing punches", "pcs", 1),
 }
 
 
@@ -81,9 +82,15 @@ def seed() -> dict:
             if (pt, name) not in have:
                 d["design_rules"].append({"part_type": pt, "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
                 n += 1
+    from . import die_buttons
+    for name, v, unit, desc in die_buttons.RULES:
+        if ("sheet_metal", name) not in have:
+            d["design_rules"].append({"part_type": "sheet_metal", "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
+            n += 1
     have = {(r["part_type"], r["element"]) for r in d["bom_elements"]}
     note = EX + ". 0 until 'Use separate inserts' is pressed."
-    for pt, row, text in [(pt, r, note) for pt in TYPES for r in BOM] + [("die_casting", SMALL, EX + ". Tool features → Small inserts per cavity.")]:
+    for pt, row, text in [(pt, r, note) for pt in MOULDS for r in BOM] + [("sheet_metal", r, die_buttons.EX + ". 0 until 'Use separate inserts' is pressed.")
+                                                                            for r in die_buttons.BOM] + [("die_casting", SMALL, EX + ". Tool features → Small inserts per cavity.")]:
         if (pt, row["element"]) not in have:
             d["bom_elements"].append(_B | {"part_type": pt, "is_example": True, "notes": text} | row)
             n += 1
@@ -93,11 +100,12 @@ def seed() -> dict:
 
 
 def rules(part_type: str) -> dict:
-    r = mould_db.design_rules(part_type)
-    missing = [k for k, *_ in RULES if k not in r or r[k].get("value") in (None, "")]
+    from . import die_buttons
+    r, names = mould_db.design_rules(part_type), [k for k, *_ in (die_buttons.RULES if part_type == "sheet_metal" else RULES)]
+    missing = [k for k in names if k not in r or r[k].get("value") in (None, "")]
     if missing:
         raise InsertError(f"Mould & die database → Design rules ({part_type}) has no {', '.join(missing)}.")
-    return {k: float(r[k]["value"]) for k, *_ in RULES}
+    return {k: float(r[k]["value"]) for k in names}
 
 
 # ---------- find ----------
@@ -407,7 +415,7 @@ def split(des: dict, found: dict, part_type: str) -> dict:
 
 def design(des: dict, d: dict, part_type: str) -> dict:
     """The mould design with what can be separate (des["inserts"]); cut out only when "Use separate inserts" was pressed."""
-    if part_type not in TYPES:
+    if part_type not in MOULDS:
         return des
     try:
         found = find(des, part_type)
@@ -436,15 +444,24 @@ def validate(v) -> dict:
         return {}
     if not isinstance(v, dict):
         raise InsertError("The separate inserts are not readable.")
-    out = {"sig": str(v.get("sig") or "")[:40], "by": str(v.get("by") or "")[:100], "at": str(v.get("at") or "")[:40], "vars": {}}
+    out = {"sig": str(v.get("sig") or "")[:40], "by": str(v.get("by") or "")[:100], "at": str(v.get("at") or "")[:40], "vars": _numbers(v.get("vars"))}
+    if v.get("dies"):                               # press dies: the same numbers die by die
+        if not isinstance(v["dies"], dict) or len(v["dies"]) > 50:
+            raise InsertError("The separate inserts are not readable.")
+        out["dies"] = {str(k)[:80]: _numbers(x) for k, x in v["dies"].items()}
+    return out
+
+
+def _numbers(v) -> dict:
+    out = {}
     for k in VARS:
         try:
-            x = float((v.get("vars") or {}).get(k) or 0)
-        except (TypeError, ValueError):
+            x = float((v or {}).get(k) or 0)
+        except (TypeError, ValueError, AttributeError):
             raise InsertError(f"{VARS[k][0]}: not a number.") from None
         if not 0 <= x <= 1e6:
             raise InsertError(f"{VARS[k][0]}: out of range.")
-        out["vars"][k] = x
+        out[k] = x
     return out
 
 
@@ -461,22 +478,40 @@ def _design(part_id: int) -> dict:
 
 def _found(part_id: int, pt: str) -> dict:
     """The inserts of the kept design; a design kept from before this function is searched now (once per state of the part)."""
-    from . import register
+    from . import die_buttons, register
+    if pt == "sheet_metal":
+        dies = register.tool_designs(part_id)[2]
+        if all(des.get("inserts") for _, des in dies):
+            return die_buttons.merged(dies)
+        t = _thickness(part_id)
+        return register._kept_live("inserts", part_id, (), lambda: die_buttons.merged([(k, des | {"inserts": die_buttons.find(des, t, rules(pt))}) for k, des in dies]))
     des = _design(part_id)
     return des["inserts"] if des.get("inserts") else register._kept_live("inserts", part_id, (), lambda: find(des, pt))
 
 
-def _money(part_id: int, d: dict, v: dict) -> dict:
+def _thickness(part_id: int) -> float:
+    from . import register
+    return float(register._sheet_context(part_id)[4]["features"]["t"])
+
+
+def _value(found: dict, pt: str) -> dict:
+    """What "Use separate inserts" stores: {"vars"}, for press dies also {"dies"}."""
+    from . import die_buttons
+    return die_buttons.counts(found, rules(pt)) if pt == "sheet_metal" else {"vars": counts(found, pt)}
+
+
+def _money(part_id: int, d: dict, value: dict, pt: str) -> dict:
     """Mould cost, part cost and the cost of one repair, solid against separate: the software's own calculation, nothing stored."""
-    from . import formula, piece_cost, register, tool_cost
+    from . import die_buttons, formula, piece_cost, register, tool_cost
+    v = value["vars"]
     ti = {k: x for k, x in (d.get("tool_inputs") or {}).items() if k != "inserts"}
     try:
         was = register._tool_compute_live(part_id, patch={"tool_inputs": ti})
-        now = register._tool_compute_live(part_id, patch={"tool_inputs": ti | {"inserts": {"vars": v, "sig": part_sig(d)}}})
+        now = register._tool_compute_live(part_id, patch={"tool_inputs": ti | {"inserts": value | {"sig": part_sig(d)}}})
     except (tool_cost.ToolCostError, register.ToolNotApplicable, register.RegisterError) as exc:
         return {"note": f"The mould cost could not be worked out: {exc}"}
     fx = now["value_inr"] / now["value"] if now["value"] else 1.0
-    lines = [{"element": x["element"], "qty": x["quantity"], "inr": x["total"] * fx, "is_example": x["is_example"]} for x in now["lines"]]
+    lines = [{"element": x["element"], "qty": x["quantity"], "inr": x["total"] * fx, "is_example": x["is_example"], "die": x.get("die") or "", "die_key": x.get("die_key") or ""} for x in now["lines"]]
     new = [x for x in lines if MARK in x["element"] and x["qty"]]
     cav = max(1.0, float(now["nodes"]["cavities"]["value"]) if "cavities" in now["nodes"] else float((d.get("tool_inputs") or {}).get("cavities") or 1))
     steel = [x["inr"] for x in lines if x["element"].startswith(("Core insert (", "Ejector die insert"))]
@@ -486,6 +521,8 @@ def _money(part_id: int, d: dict, v: dict) -> dict:
     hard = sum(x["inr"] for x in new if x["element"].startswith("Insert hardening"))      # hardened alone: the whole charge again
     out = {"note": "", "tool_now_inr": was["value_inr"], "tool_new_inr": now["value_inr"], "tool_add_inr": now["value_inr"] - was["value_inr"], "lines": new,
            "repair_solid_inr": sum(steel) / cav + sum(work) / (2 * cav), "repair_separate_inr": one / n + hard if n else None}
+    if pt == "sheet_metal":
+        out |= die_buttons.repair(lines, value["dies"])
     try:
         p = piece_cost.run(part_id)
         env0 = {x["variable"]: p["nodes"][x["node"]]["value"] for x in p["inputs"]}
@@ -511,16 +548,17 @@ def state(part_id: int) -> dict:
     a = applied(d)
     typed = (d.get("tool_inputs") or {}).get("inserts") or {}
     out = {"applies": True, "ready": False, "used": bool(a), "used_old": bool(typed) and not a, "by": typed.get("by"), "at": typed.get("at"),
-           "word": "mould" if pt == "plastic" else "die"}
+           "word": "mould" if pt == "plastic" else "die", "press": pt == "sheet_metal"}
     if not register.tool_design_kept(part_id):
         return out
     found, R = _found(part_id, pt), rules(pt)
-    v = counts(found, pt)
+    value = _value(found, pt)
+    v = value["vars"]
     drop = ("shank", "back", "shoulder_z", "tip")
     return out | {"ready": True, "error": found.get("error") or "", "inserts": [{k: x for k, x in r.items() if k not in drop} for r in found["inserts"]],
-                  "solid": found["solid"], "cells": found["cells"], "changed": bool(a) and a["vars"] != v, "money": _money(part_id, d, v) if found["inserts"] else None,
-                  "spares": v["ins_spare_round"] + v["ins_spare_shape"], "stop_solid_h": R["ins_stop_solid_h"] or None, "stop_separate_h": R["ins_stop_separate_h"] or None,
-                  "limits": {k: R[k] for k in ("ins_small_mm", "ins_tall_width_mm", "ins_tall_ratio")}}
+                  "solid": found["solid"], "cells": found["cells"], "changed": bool(a) and (a["vars"] != v or (a.get("dies") or {}) != (value.get("dies") or {})), "money": _money(part_id, d, value, pt) if found["inserts"] else None,
+                  "spares": v["ins_spare_round"] + v["ins_spare_shape"], "spare_punches": v["ins_spare_punch"], "stop_solid_h": R["ins_stop_solid_h"] or None, "stop_separate_h": R["ins_stop_separate_h"] or None,
+                  "limits": {k: R.get(k) for k in ("ins_small_mm", "ins_tall_width_mm", "ins_tall_ratio", "ins_len_max_mm")}}
 
 
 def use(part_id: int, on: bool = True) -> dict:
@@ -530,15 +568,15 @@ def use(part_id: int, on: bool = True) -> dict:
     from . import register
     d, pt = _part(part_id)
     if pt not in TYPES:
-        raise InsertError("Separate inserts are worked out for injection moulds and die-casting dies.")
+        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies and press dies.")
     ti = {k: x for k, x in (d.get("tool_inputs") or {}).items() if k != "inserts"}
     if on:
         if not register.tool_design_kept(part_id):
             raise InsertError("Make the tool design first.")
         found = _found(part_id, pt)
         if not found["inserts"]:
-            raise InsertError("No pin, slot or rib of this part can be made separate.")
-        value = {"vars": counts(found, pt), "sig": part_sig(d), "by": register.user(), "at": datetime.now().isoformat(timespec="minutes")}
+            raise InsertError("No die opening of this part can get its own button." if pt == "sheet_metal" else "No pin, slot or rib of this part can be made separate.")
+        value = _value(found, pt) | {"sig": part_sig(d), "by": register.user(), "at": datetime.now().isoformat(timespec="minutes")}
         register.set_tool_inputs(part_id, ti | {"inserts": value}, None, "separate inserts used")
     else:
         register.set_tool_inputs(part_id, ti | {"inserts": {}}, None, "separate inserts taken out")
@@ -550,11 +588,25 @@ def view_html(part_id: int) -> str:
     from . import outputs3d
     d, pt = _part(part_id)
     if pt not in TYPES:
-        raise InsertError("Separate inserts are worked out for injection moulds and die-casting dies.")
+        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies and press dies.")
+    if pt == "sheet_metal":
+        from . import die_buttons, register
+        R, t, keep = rules(pt), _thickness(part_id), []
+        for _, des in register.tool_designs(part_id)[2]:
+            if not any(c.name.startswith("Separate insert") for c in des["components"]):
+                des = die_buttons.split(des, des.get("inserts") or die_buttons.find(des, t, R), R)
+            if any(c.name.startswith("Separate insert") for c in des["components"]) and not keep:     # one die at a time: they stand at the same place
+                keep = [c for c in des["components"] if c.name.startswith("Separate insert") or die_buttons._has_openings(c) or c.name.startswith("Die plate")]
+        return _coloured(d, keep)
     des, found = _design(part_id), _found(part_id, pt)
     if not any(c.name.startswith("Separate insert") for c in des["components"]) and found["inserts"]:
         des = split(des, found, pt)
     keep = [c for c in des["components"] if c.kind == "ref" or c.name.startswith(("Separate insert", "Core insert", "Cavity insert"))]
+    return _coloured(d, keep)
+
+
+def _coloured(d: dict, keep: list) -> str:
+    from . import outputs3d
     data = outputs3d.viewer_data(d, {"name": "Separate inserts", "components": keep, "motion": None}, d.get("rev") or "")
     for p, c in zip(data["parts"], keep):
         if c.name.startswith("Separate insert"):

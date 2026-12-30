@@ -388,7 +388,7 @@ def test_core_insert_of_the_filleted_part_is_still_strength_checked(tmp_path, mo
     """Flow check sample insert_moulding: after Fix part 3D (draft + fillets, rev B) the FEA of the core insert failed:
     "Gmsh took more than 5 minutes". Root cause (real geometry, rev B core insert): where three fillets meet, the corner patch
     has a zero-length edge and Gmsh never finished meshing it (rev A core insert: 0.6 s). Fix: like a part Gmsh cannot mesh,
-    a part Gmsh is too slow on is checked on the flat-layer shape (only less steel: the safe side)."""
+    a part Gmsh is too slow on is checked on the flat-layer shape (only less steel)."""
     from pathlib import Path
     from types import SimpleNamespace
     from backend.app import fea

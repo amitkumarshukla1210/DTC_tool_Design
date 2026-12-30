@@ -7,7 +7,7 @@ the FEA page offered no correction, although nothing was over a limit - the chec
   first the same size with the fine size kept at the holes (52,740 elements at 43 mm), then coarser.
 - Cavity insert: "Impossible to mesh periodic surface". Root cause: cutting the moulded part out of the block left an
   invalid sliver face; repair (ShapeFix, unify) and STL meshing also fail. Fix: the insert is checked built from flat
-  layers holding only the steel found at both the top and bottom of each layer - less steel, so on the safe side.
+  layers holding only the steel found at both the top and bottom of each layer - less steel; it bends more, its peak stress can be lower.
 Parts that meshed before are meshed exactly as before. Synthetic shapes only."""
 import shutil
 
@@ -50,7 +50,25 @@ def test_the_layered_shape_never_has_more_steel_than_the_part():
     assert 0.6 * s.Volume() < lay.Volume() < s.Volume()
     bb, lb = s.BoundingBox(), lay.BoundingBox()
     assert lb.zmin == pytest.approx(bb.zmin, abs=0.01) and lb.zmax == pytest.approx(bb.zmax, abs=0.01)
-    assert "safe side" in note and "8 flat layers" in note
+    assert "8 flat layers" in note and note.endswith(fea.LAYER_NOTE) and "safe side" not in note
+
+
+def test_a_result_stored_before_does_not_say_safe_side_any_more():
+    """30 Dec 2026: 181 MPa on the flat layers, 294 MPa on the exact core insert: the stress of the simplified model is not on the safe side."""
+    from sqlalchemy import insert
+    from backend.app import projects_db as db
+    from tests.test_fea_decisions import _tool
+    pid = _tool("FLN")
+    old = ("Gmsh could not mesh this part as designed, so it was checked built from 8 flat layers, each with only the steel found at both its top "
+           "and bottom (95 % of the steel): weaker than the real part, so the result is on the safe side. 2 flat elements left out.")
+    res = {"ok": True, "max_von_mises_mpa": 180.6, "mesh_note": old}
+    with db.engine().begin() as conn:
+        conn.execute(insert(db.tool_fea_runs).values(part_id=pid, rev="A", tool_key="mould", item="09", name="Core insert", result=res, by="x"))
+    r = fea.latest(pid)[("mould", "09")]
+    assert r["ok"] is True and r["max_von_mises_mpa"] == 180.6                      # only the words change
+    assert "safe side" not in r["mesh_note"] and fea.LAYER_NOTE in r["mesh_note"] and r["mesh_note"].endswith("2 flat elements left out.")
+    webs = "24 openings were taken as 1 larger opening(s): so the result is on the safe side; the webs"      # another note: not touched
+    assert fea._true_note({"mesh_note": webs}) == {"mesh_note": webs}
 
 
 @needs_solver
