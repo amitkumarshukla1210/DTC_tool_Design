@@ -69,7 +69,10 @@ window.PartTabs = (function () {
   function tabs() {
     const ps = panes();
     noSim2(ps);
-    ["sim", "sim2"].forEach((k) => decide(k, ps[k]));
+    ["sim", "sim2"].forEach((k) => {
+      decide(k, ps[k]);
+      window.NextRev?.draw(k, ps[k], steps && part && steps.part_id === part.id ? (steps.steps || []).find((x) => x.step === STEP[k]) : null);
+    });
     const ok = (k) => ["input", "bom", "files", "history"].includes(k) || (k === "revisions" && !part?.is_assembly) || has(ps[k]) || (k === "fea" && ps.fea.children.length);
     const shown = TABS.filter(([k]) => ok(k)).map(([k]) => k);
     if (!shown.includes(active)) active = "input";

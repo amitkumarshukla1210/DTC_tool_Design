@@ -3252,6 +3252,25 @@ def part_steps_run(part_id: int):
     return step_runner.start(part_id, "asked for on the Revisions tab", force=True)
 
 
+@app.get("/api/parts/{part_id}/next-rev/sim2")
+def part_next_rev(part_id: int):
+    """Next Rev. of Simulation 2: where the gate is and how it can be changed."""
+    from . import next_rev
+    return _design_error(lambda: next_rev.state(part_id))
+
+
+@app.post("/api/parts/{part_id}/next-rev/{step}")
+def part_next_rev_save(part_id: int, step: str, data: dict):
+    """sim2: {dx, dy, gates} = the next tool design revision (its simulation is started by the page); sim1: {material}."""
+    from . import next_rev
+    if step not in ("sim1", "sim2"):
+        raise HTTPException(404, "Next Rev. is for Simulation 1 and Simulation 2.")
+    try:
+        return _design_error(lambda: (next_rev.save_material if step == "sim1" else next_rev.save_gate)(part_id, data or {}))
+    except next_rev.NextRevError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.get("/api/parts/{part_id}/gate")
 def part_gate(part_id: int):
     """Which failed checks keep the Tool BOM, cost files and output pack blocked now."""

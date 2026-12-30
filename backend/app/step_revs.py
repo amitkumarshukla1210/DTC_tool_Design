@@ -620,7 +620,8 @@ def _close_risks(conn, part_id: int, rows: dict, who: str) -> None:
     for r in open_:
         hist = rows.get(r["step"]) or []
         later = [h for h in hist if h["rev"] > r["step_rev"]]
-        if later and later[-1]["result"] != "Fail":
+        # owner, 30 Dec 2026: a new revision of Simulation 1 / 2 that fails too needs its own decision (the FEA decides line by line)
+        if later and (later[-1]["result"] != "Fail" or r["step"] in ("sim1", "sim2")):
             conn.execute(db.risk_acceptances.update().where(db.risk_acceptances.c.id == r["id"]).values(
                 closed_at=_now(), closed_note=f"{LABEL[r['step']]} Rev{later[-1]['rev']:02d} {later[-1]['result']}"))
 
