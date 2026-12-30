@@ -417,7 +417,7 @@ def test_core_insert_of_the_filleted_part_is_still_strength_checked(tmp_path, mo
     assert not res.get("failed") and res["max_von_mises_mpa"] > 0
     # 30 Dec 2026: the corners are rounded in groups, so that corner has no zero-length edge any more: checked as designed
     assert "flat layers" not in res["mesh_note"]
-    # and a shape Gmsh is too slow on is still checked, on its flat layers (less steel: never a lower stress)
+    # and a shape Gmsh is too slow on is still checked, on its flat layers (less steel: it bends more; its peak stress can be lower)
     real, asked = fea.check_part, []
 
     def slow_once(shape, *a, **k):
@@ -428,4 +428,4 @@ def test_core_insert_of_the_filleted_part_is_still_strength_checked(tmp_path, mo
     monkeypatch.setattr(fea, "check_part", slow_once)
     layered = fea._solve_one(job)
     assert not layered.get("failed") and "flat layers" in layered["mesh_note"] and len(asked) == 2
-    assert layered["max_von_mises_mpa"] >= res["max_von_mises_mpa"]
+    assert layered["max_deflection_mm"] >= res["max_deflection_mm"]

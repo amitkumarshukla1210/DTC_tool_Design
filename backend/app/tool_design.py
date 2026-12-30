@@ -1274,7 +1274,7 @@ def drawn_pierce_design(part: dict, shape, t: float, die: dict, lines: list, str
     from .sheet_layout import _drawn_bottom_holes
     DL, DW = float(die["die_plate"]["die_l"]), float(die["die_plate"]["die_w"])
     filled, _ = close_pierced_holes(shape, t)
-    sp = split_core_cavity(filled, draw_axis(shape), 0.0, DL, DW, 20.0)
+    sp = split_core_cavity(filled, draw_axis(shape), 0.0, DL, DW, 20.0, shut_top=False)
     s, bb = sp["part"], sp["bb"]
     inside = sp["enclosed"] or _outline_punch(s, bb, sp["pl"], t)
     if inside is None:
@@ -2239,7 +2239,7 @@ def draw_die_design(part: dict, shape, t: float, die: dict, lines: list, trim: b
     back = rules("draw_die_backing_mm", 60)
     axis = draw_axis(shape)
     filled, closed = close_pierced_holes(shape, t)    # perforated part: holes link inside and outside (piercing die makes them)
-    sp = split_core_cavity(filled if closed else shape, axis, 0.0, DL, DW, back)   # the split is the slow step: done once
+    sp = split_core_cavity(filled if closed else shape, axis, 0.0, DL, DW, back, shut_top=False)   # the split is the slow step: done once
     s, bb, pl, cavity, ha = sp["part"], sp["bb"], sp["pl"], sp["cavity"], sp["ha"]
     notes = list(sp["notes"])
     if sp["enclosed"] is None and not trim:      # open corners / sides: forming punch = inside of the part within its outline

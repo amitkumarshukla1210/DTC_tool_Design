@@ -270,12 +270,13 @@ def _cavity_first(solids, il: float, iw: float) -> list:
 
 
 def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, backing: float, middle: bool = False,
-                      close_mm: float = 0.0, step_mm: float = 1.0) -> dict:
+                      close_mm: float = 0.0, step_mm: float = 1.0, shut_top: bool = True) -> dict:
     """Core and cavity of one cavity (also the punch and die of a drawing die).
 
     The part (× 1 + shrink) is turned so its opening direction is +Z and its open side is down; the parting plane is the
     bottom of the part (middle = through the middle, blow moulds). cavity = upper block − part; core = lower block − part
-    + whatever the part encloses above the parting plane."""
+    + whatever the part encloses above the parting plane. shut_top = a hole through the top is shut off by the core (moulds, not
+    press dies: there the piercing die makes the holes, close_pierced_holes)."""
     s = _orient(shape.copy(), axis)             # the copy has no picture mesh: with one the part is measured 0.1 mm off and floats over the parting plane
     ops = [("orient", axis)]                    # stage 46: how the model was moved, to map design points back (to_model)
     if shrink:
@@ -316,7 +317,7 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
     if not middle and len(pieces) == 1:
         # 30 Dec 2026: a hole through the top joins the inside to the outside too. It is closed for the split; the steel in it
         # belongs to the core, whose pin meets the cavity there
-        shuts = top_holes(s, bb, pl)
+        shuts = top_holes(s, bb, pl) if shut_top else []
         if shuts:
             s = s.fuse(*[h["slab"] for h in shuts]).clean()
             pieces = _cavity_first(upper.cut(s).Solids(), il, iw)

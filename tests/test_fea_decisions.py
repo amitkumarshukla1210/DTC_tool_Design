@@ -210,6 +210,28 @@ def test_stop_ends_the_solver_at_once(monkeypatch, tmp_path):
     assert not alive()
 
 
+def test_stop_that_meets_a_progress_message_ends_the_solver_too(monkeypatch, tmp_path):
+    """30 Dec 2026: a percent that came in just after Stop raised it past the line that ends the process: 10 s, the solver left running."""
+    from backend.app import apart
+    ccx = tmp_path / "ccx"
+    ccx.write_text('#!/bin/sh\n[ "$1" = "-v" ] && { echo "This is Version 2.21"; exit 0; }\necho $$ >> "' + str(tmp_path) + '/pids"\nexec sleep 300\n')
+    ccx.chmod(0o755)
+    monkeypatch.setenv("DTC_CCX", str(ccx))
+    monkeypatch.setenv("DTC_PACK_PROCESS", "1")
+    monkeypatch.delenv("DTC_NO_DISK_KEEP", raising=False)
+    pid, at = _tool("FD8"), []
+
+    def progress(pct, text):
+        if (tmp_path / "pids").exists():                # the solver runs: Stop was pressed, this message meets it
+            at.append(time.time())
+            raise sim_jobs.Stopped("Stopped")
+    with pytest.raises(sim_jobs.Stopped):
+        apart.call("fea", "run", pid, progress=progress)
+    assert time.time() - at[0] < 5
+    time.sleep(0.5)
+    assert not [p for p in (tmp_path / "pids").read_text().split() if os.path.exists(f"/proc/{p}") and "sleep" in open(f"/proc/{p}/cmdline").read()]
+
+
 def test_a_finished_part_is_stored_while_a_long_one_before_it_still_runs(monkeypatch):
     _solver(monkeypatch, shoe_from=0.0, plates_fail=False)
     monkeypatch.setenv("DTC_FEA_PARALLEL", "2")
