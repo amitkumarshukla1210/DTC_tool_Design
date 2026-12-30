@@ -200,3 +200,10 @@ def test_ejector_pins_and_cooling_lines_move_away_from_a_thin_pin(tmp_path):
     assert len(pins) == 6
     for r in s["inserts"]:
         assert min(((q[0] - r["x"]) ** 2 + (q[1] - r["y"]) ** 2) ** 0.5 for _, q in pins) >= 3 + 1.5 + 2 + 3
+
+
+def test_the_block_on_the_page(tmp_path):
+    from tests.test_fea_decisions import _browser
+    pid = make(tmp_path, housing())
+    designed(pid)
+    _browser("separate_inserts_check.js", pid)

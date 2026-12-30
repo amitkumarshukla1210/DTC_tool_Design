@@ -3029,3 +3029,22 @@ foundry pattern is taken from its cope and drag halves. Up to 0.1 mm counts as t
 checks the design, not a real moulding: no warpage, no sink marks. It runs in the background with Cancel; table `mould_compares`.
 
 Tests: `tests/test_shrinkage.py`.
+
+## Separate pins, slots and ribs, and progress in % (30 Dec 2026)
+
+**Separate inserts** (Tool design tab, `separate_inserts.py`; plastic moulds and die casting dies, Step 1 of 4). A small or a tall and thin
+pin, slot or rib of the core or cavity is shown as its own piece with shoulder, key, fit and spare, so a broken pin is changed, not the
+whole block. A large strong shape, or one with too little steel or a cooling line in the way, stays solid and the reason is said.
+
+- Nothing changes by itself: cost, BOM, 3D, drawings and release pack have the inserts only after **Use separate inserts**; **Back to
+  solid steel** undoes it. The limits are Design rules `ins_*` (Example); the hours the mould stands (`ins_stop_solid_h`,
+  `ins_stop_separate_h`) are blank until typed.
+- Ejector pins and core cooling lines keep clear of thin core pins. This moves their places in new designs also without inserts.
+- A through hole in the top of a part is shut off by a pin of the core, so the part has a real core (`mould_design.top_holes`).
+
+**Progress in %** (`frontend/wait-progress.js`, on every page): every waiting line ("Working…", "Making…", "Calculating…") gets a bar. A
+background job shows its own number. Where the server cannot tell, the bar says **about n %**, from the time the same work took before in
+this browser, and never 100 % before the work is done. A new tab needs only `class="status"` or `"note"` and such a text; a real number
+goes in `data-wait-pct`. The strength check (`fea._Steady`) now moves during one part by the time that part took before.
+
+Tests: `tests/test_separate_inserts.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.

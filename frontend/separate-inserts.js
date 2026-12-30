@@ -69,6 +69,7 @@ window.SeparateInserts = (function () {
     try {
       await window.DTC.api(url(`/${b.dataset.si}`), { method: "POST" });
       await window.PartTools.reopen(part.id);                      // the costs on the page are the new ones
+      await window.PartTools.makeDesign();                         // the 3D too: this block is worked out from it
     } catch (err) { b.disabled = false; $("siStatus").textContent = ""; $("siBox").insertAdjacentHTML("beforeend", `<p class="cl-warn">${esc(err.message)}</p>`); }
   });
 

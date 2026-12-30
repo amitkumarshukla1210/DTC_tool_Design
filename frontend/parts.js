@@ -2489,6 +2489,8 @@ function tdProblemHtml(msg) {
 // software again I must click Run"); only a part without one asks the cavities and the machine first, as the button does
 window.PartTools = {
   async reopen(id) { await openPart(id); },              // the costs changed: the part is drawn again
+  // a button of the tab changed the design (separate inserts used / taken out): it is made again at once, nothing is asked
+  makeDesign() { return toolDesignLoad("again"); },
   async openDesign() {
     let kept = null;
     try { kept = (await api(`/api/parts/${part.id}/tool-design/kept`)).kept; } catch { kept = null; }

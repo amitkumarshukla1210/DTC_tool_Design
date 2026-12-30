@@ -25,6 +25,7 @@ const { chromium } = require("playwright");
   }, sel, { timeout: 45000 }).then((h) => h.jsonValue(), () => { fail("no percent: " + sel); return { n: NaN }; });
   const d = await bar("[data-td-wait]");
   if (!(d.n >= 10 && d.n < 60 && Math.abs(d.v - d.n) < 1 && /estimated/.test(d.t))) fail("tool design: " + JSON.stringify(d));
+  if (!((await bar('.pp-tile [data-wait]')).n >= 0)) fail("part cost tile");
   await shot("p1_design");
   await page.waitForTimeout(4000);
   const d2 = await bar("[data-td-wait]");                   // drawn again by the poll: it goes on, it does not start again

@@ -189,7 +189,7 @@ window.CoolingDesign = (function () {
     try {
       const was = st.used;
       st = await post(`/${a}`);
-      if (was !== st.used || a === "use") { await window.PartTools.reopen(part.id); return; }       // the costs on the page are the new ones
+      if (was !== st.used || a === "use") { await window.PartTools.reopen(part.id); await window.PartTools.makeDesign(); return; }       // the costs on the page are the new ones
       draw();
       if (a === "on" && !st.result) run();
     } catch (err) { draw(); if ($("clJob")) $("clJob").innerHTML = `<p class="cl-warn">${esc(err.message)}</p>`; }

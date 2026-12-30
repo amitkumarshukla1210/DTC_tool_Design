@@ -32,7 +32,7 @@ window.WaitProgress = (function () {
       if (el.dataset.waitPct !== undefined) { const p = Math.round(Number(el.dataset.waitPct) || 0); bar(el, p, [`${p} %`, ""]); continue; }
       const text = [...el.childNodes].filter((n) => !n.classList?.contains("wp")).map((n) => n.textContent).join("");
       const own = el.dataset.wait !== undefined || (WORDS.test(text) && !/ \d+ %/.test(text));
-      if (!own || el.closest("button") || el.parentElement?.querySelector(":scope > progress")) { el.querySelector(":scope > .wp")?.remove(); continue; }
+      if (!own || (el.dataset.wait === undefined && el.closest("button")) || el.parentElement?.querySelector(":scope > progress")) { el.querySelector(":scope > .wp")?.remove(); continue; }
       const kind = (el.dataset.wait || text).replace(/[\d(].*$/s, "").trim().slice(0, 60), key = `${location.pathname}?${kind}`;
       seen.add(key);
       const from = now - 1000 * (Number(el.dataset.waitS) || 0);

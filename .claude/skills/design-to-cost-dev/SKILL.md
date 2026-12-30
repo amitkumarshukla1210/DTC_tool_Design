@@ -307,5 +307,8 @@ When a stage is merged, update this memory (stage list, State line) in `.claude/
    BOM quantities of forming steels use the feature `form_count` (ribs + lips + collars), never `ribs`.
    Parts list: anything slow or refused is said in `deleteNote` (always on screen), never only above the list; pages and scripts are sent with no-cache.
    The dies shown anywhere come from `register.dies_in_use`, never from `die_cost.plan` directly. Check with `tests/test_die_forms.py`.
+   30 Dec 2026: `separate_inserts.py` = the one rule for separate pins / slots / ribs (Design rules `ins_*`, BOM rows "(separate inserts)", 0 cost until used); steps 2-4
+   (sheet metal, forging + fin, blow / EPS / foundry) extend it. Every waiting line gets its % from `frontend/wait-progress.js` (`data-wait-pct` = real number, `data-wait-s` = seconds already run);
+   a job that stands long on one step reports in between as `fea._Steady` does.
 9. Latest full suite: 684 passed, 1 skipped (~50 min, with Gmsh + CalculiX). projects_db.engine() sets a new database up under a lock (a request + the output-pack watcher thread raced). Run a scratch server only on COPIES of
    master data (COSTING_DB_PATH / MASTER_DATA_PATH), never on `master_data/` itself.
