@@ -42,7 +42,9 @@ from . import projects_db as db
 
 AUTO_DELAY_S = float(os.environ.get("DTC_PACK_DELAY_S", "120"))     # auto: start after the part has not changed this long
 WATCH_S = float(os.environ.get("DTC_PACK_WATCH_S", "30"))           # how often the auto watcher looks
-JOB_TIMEOUT_S = 3600
+JOB_TIMEOUT_S = 3600                  # a simulation / FEA that says nothing new for this long is ended
+ITEM_MAX_S = float(os.environ.get("DTC_PACK_ITEM_MAX_S", "1800"))     # an output that is not ready after this is left out
+STOP_WAIT_S = 20                      # Stop: the output being made may finish within this, then the pack is ended
 # Tables the pack's own jobs write (simulation and FEA runs): not a change of the part for the auto start.
 JOB_TABLES = {"sim_runs", "tool_fea_runs", "fin_fea_part_runs", "fin_fea_runs"}
 MOULDS = {"plastic", "die_casting", "foundry", "eps", "blow"}
@@ -462,31 +464,82 @@ def _child(pack_id: int, stop_flag: str) -> None:
         _update(pack_id, status="failed", error=str(exc)[:500], finished_at=datetime.utcnow())
 
 
+def _row_of(pack_id: int) -> dict:
+    with db.engine().connect() as conn:
+        return dict(conn.execute(select(db.output_packs).where(db.output_packs.c.id == pack_id)).mappings().first() or {})
+
+
 def _run_isolated(pack_id: int, target=None) -> None:
     """Make the pack in its own process and wait for it; Stop is passed on with a file; a process that ends without
-    finishing the pack (e.g. Windows ended it for lack of memory) leaves the pack failed with the reason, not "running"."""
+    finishing the pack (e.g. Windows ended it for lack of memory) leaves the pack failed with the reason, not "running".
+    An output that never ends (30 Dec 2026: a pack stood at 33 % for a day) is left out and the pack goes on with the others."""
     if not _own_process():
         return _run(pack_id)
+    while _make_apart(pack_id, target):
+        pass
+
+
+def _leave_out(pack_id: int) -> bool:
+    """The output being made took too long: say so in the pack. False = no output is being made (the pack ends here)."""
+    p = _row_of(pack_id)
+    items = [dict(x) for x in p.get("items") or []]
+    now = [x for x in items if x.get("status") == "running"]
+    for x in now:
+        x |= {"status": "failed", "gave_up": True, "reason": f"left out: not ready after {round(_longest(x) / 60)} min. The other outputs are made."}
+    if now:
+        _update(pack_id, items=items, step="Going on with the next output")
+    return bool(now)
+
+
+def _longest(item: dict) -> float:
+    return JOB_TIMEOUT_S + ITEM_MAX_S if item.get("kind") == "job" else ITEM_MAX_S     # a job says itself when it is too late
+
+
+def _make_apart(pack_id: int, target=None) -> bool:
+    """One process of the pack; True = it was ended because an output never came: start again, without that output."""
     import multiprocessing
+    from . import apart
     flag = _stop_file(pack_id)
     flag.unlink(missing_ok=True)
     proc = multiprocessing.get_context("spawn").Process(target=target or _child, args=(pack_id, str(flag)),
                                                         name=f"output-pack-{pack_id}", daemon=True)
     proc.start()
+    seen, since, asked, again = None, time.time(), None, False
     try:
         while proc.is_alive():
             proc.join(1.0)
             if pack_id in _STOP and not flag.exists():
                 flag.touch()
+                asked = time.time()
+            if asked and time.time() - asked > STOP_WAIT_S and proc.is_alive():      # it hangs, or its simulation goes on
+                apart._end(proc)
+                p = _row_of(pack_id)
+                if p.get("status") in ("queued", "running"):
+                    _update(pack_id, status="stopped", step="Stopped by you", finished_at=datetime.utcnow(),
+                            items=[x | {"status": "stopped"} if x.get("status") == "running" else x for x in p.get("items") or []])
+                break
+            if asked or time.time() - since < min(5.0, ITEM_MAX_S):
+                continue
+            p = _row_of(pack_id)
+            news = (p.get("status"), p.get("step"), p.get("progress"), [(x.get("status"), x.get("pct")) for x in p.get("items") or []])
+            if news != seen:
+                seen, since = news, time.time()
+            elif time.time() - since > max([_longest(x) for x in p.get("items") or [] if x.get("status") == "running"] or [ITEM_MAX_S]):
+                apart._end(proc)
+                again = _leave_out(pack_id)
+                break
     finally:
         flag.unlink(missing_ok=True)
-        _STOP.discard(pack_id)
-    with db.engine().connect() as conn:
-        status = conn.execute(select(db.output_packs.c.status).where(db.output_packs.c.id == pack_id)).scalar()
+        if not again:                       # Stop pressed just now reaches the next process
+            _STOP.discard(pack_id)
+    if again:
+        return True
+    status = _row_of(pack_id).get("status")
     if status in ("queued", "running"):
         _update(pack_id, status="failed", finished_at=datetime.utcnow(),
                 error=f"The pack's own process ended before the pack was made (exit code {proc.exitcode}; most likely the PC "
                       "ran out of memory). Make the pack again.")
+    return False
 
 
 def _service_cookie(user_id: int | None) -> dict:
@@ -610,6 +663,9 @@ def _run(pack_id: int) -> None:
         nonlocal done_w
         w = float(it.get("weight") or 1)
         if it.get("status") == "done":              # a pack started again after a restart: what is made stays
+            done_w += w
+            return
+        if it.get("gave_up"):                       # it never ended: not tried again in this pack
             done_w += w
             return
         before = it.get("status")
@@ -789,13 +845,15 @@ def _do_job(client, base, it, progress, stopped) -> None:
     if not jid:
         it |= {"status": "done", "note": "finished at once"}
         return
-    t0 = time.time()
+    t0, last = time.time(), None
     while time.time() - t0 < JOB_TIMEOUT_S:
         j = client.get(f"{base}sim-jobs/{jid}")
         if j.status_code != 200:
             it |= {"status": "failed", "reason": _detail_text(j)}
             return
         j = j.json()
+        if last != (last := (j.get("status"), j.get("pct"), j.get("text"))):
+            t0 = time.time()                             # it moves: only a job that stands still is ended
         progress(float(j.get("pct") or 0) / 100.0)
         if j.get("status") == "done":
             it |= {"status": "done", "note": j.get("text") or "", "run_id": j.get("run_id")}
@@ -805,9 +863,11 @@ def _do_job(client, base, it, progress, stopped) -> None:
             return
         if stopped():
             it |= {"status": "stopped"}
+            client.post(f"{base}sim-jobs/{jid}/stop")
             return
         time.sleep(1.0)
-    it |= {"status": "failed", "reason": f"no answer within {JOB_TIMEOUT_S // 60} min"}
+    client.post(f"{base}sim-jobs/{jid}/stop")            # else the next simulation would wait behind it for ever
+    it |= {"status": "failed", "reason": f"no progress for {JOB_TIMEOUT_S // 60} min"}
 
 
 def _current_rev(part_id: int) -> dict | None:

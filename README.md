@@ -2626,6 +2626,8 @@ Now each pack is made in a separate Python process; the app (log in, pages) answ
 pack through a small file, and a pack process that ends early (e.g. the PC ran out of memory) leaves the pack *failed* with
 the reason instead of *running*. `DTC_PACK_PROCESS=0` makes packs inside the app again.
 
+**A pack is never stuck (30 Dec 2026).** An output that is not ready after `DTC_PACK_ITEM_MAX_S` (1800 s) is left out with the reason and the pack goes on; a simulation / FEA is ended only when it shows no progress for 60 min; Stop ends a pack within about 20 s, also in the middle of an output. The part 3D corrections ("List for CAD") work at most `fix_time_max_s` (Master data → Parameters, 180 s, EXAMPLE); what is not made by then is on the list for CAD.
+
 **The tool design is kept over restarts and updates (stage 77m).** The kept tool design used to belong to one software version
 and to the master file dates, and an update rewrites both, so every update threw all kept designs away and opening *Tool design*
 made it again inside the app (minutes of a stuck page). Now a kept design is used until the **part's own data** changes, after a

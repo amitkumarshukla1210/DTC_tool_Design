@@ -22,6 +22,7 @@ geometric tolerances of the model checks.
 from __future__ import annotations
 
 import math
+import time
 
 import cadquery as cq
 import numpy as np
@@ -48,9 +49,13 @@ PARAMETERS = {
     **{(pt, "fix_block_plate_ratio"): (4.0, "x", "Part 3D correction: a thick section is a solid block (cored) when its smaller "
                                                    "side is at most this x its depth; wider = a thick wall (made thinner)")
        for pt in ("plastic", "die_casting")},
+    **{(pt, "fix_time_max_s"): (180.0, "s", "Part 3D correction: longest time the software works on the corrections of one part; "
+                                            "what is not made by then goes on the list for CAD")
+       for pt in FILLET_TYPES + ("sheet_metal",)},
 }
 
 TOL = 1e-3
+TIME_UP = " (time limit reached: Parameters, fix_time_max_s)"
 
 
 class CorrectError(ValueError):
@@ -101,8 +106,21 @@ def _unit(x) -> np.ndarray:
     return x / n if n > 1e-12 else x
 
 
+def _kept(shape, name: str, make):
+    """An OpenCascade tool of the solid, made once and kept with it (made again for every point it took most of the time)."""
+    kept = shape.__dict__.setdefault("_dtc_tools", {})
+    if name not in kept:
+        kept[name] = make(shape.wrapped)
+    return kept[name]
+
+
 def _inside(shape, p) -> bool:
-    return bool(shape.isInside(cq.Vector(*map(float, p)), 1e-4))
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.gp import gp_Pnt
+    from OCP.TopAbs import TopAbs_IN
+    k = _kept(shape, "inside", BRepClass3d_SolidClassifier)
+    k.Perform(gp_Pnt(*map(float, p)), 1e-4)
+    return bool(k.State() == TopAbs_IN or k.IsOnAFace())
 
 
 def _plane(f):
@@ -174,49 +192,105 @@ def _edge_faces(shape) -> dict:
 
 def _depth(shape, p, d, reach: float) -> float:
     """Length of material from point p (on the surface) along direction d."""
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+    def make(wrapped):
+        k = IntCurvesFace_ShapeIntersector()
+        k.Load(wrapped, 1e-6)
+        return k
     q0 = np.asarray(p, float) + 1e-3 * d
-    edge = cq.Edge.makeLine(cq.Vector(*q0), cq.Vector(*(q0 + reach * d)))
-    try:
-        segs = shape.intersect(edge).Edges()
-    except Exception:  # noqa: BLE001
+    ray = _kept(shape, "ray", make)
+    ray.Perform(gp_Lin(gp_Pnt(*map(float, q0)), gp_Dir(*map(float, d))), 0.0, float(reach))
+    if not ray.IsDone():
         return 0.0
-    best = 0.0
-    for s in segs:
-        a, b = _v(s.startPoint()), _v(s.endPoint())
-        if min(np.linalg.norm(a - q0), np.linalg.norm(b - q0)) < 0.05:
-            best = max(best, float(np.linalg.norm(a - b)))
-    return best + 1e-3 if best else 0.0
+    stops = sorted({0.0, *(round(float(ray.WParameter(i)), 6) for i in range(1, ray.NbPnt() + 1))})
+    depth = 0.0
+    for a, b in zip(stops, stops[1:]):                      # from face to face: the material ends where the middle is empty
+        if not _inside(shape, q0 + (a + b) / 2 * d):
+            if a < 0.05 and not depth:                      # the ray starts in a gap thinner than the tolerance
+                continue
+            break
+        depth += b - a
+    return depth + 1e-3 if depth else 0.0
 
 
 # ---------- 1. sharp inside corners ----------
 
+def _into(face, n, e) -> np.ndarray:
+    """Direction in the face, square to its edge e, that points into the face (e as it runs round this face; n = outward normal)."""
+    from OCP.TopAbs import TopAbs_REVERSED
+    along = _v(e.positionAt(0.505)) - _v(e.positionAt(0.495))
+    return _unit(np.cross(n, -along if e.wrapped.Orientation() == TopAbs_REVERSED else along))
+
+
 def sharp_edges(shape, turn_deg: float) -> list:
-    """Concave edges with no radius: the faces turn by more than turn_deg there and the material is on the far side."""
+    """Concave edges with no radius: the faces turn by more than turn_deg there, each rising out of the other.
+
+    Read from the two faces alone. Before 30 Dec 2026 two points beside every edge were tested against the whole solid,
+    which is slow on a large part (same corners found on 24 sample parts)."""
     out = []
     cos_lim = math.cos(math.radians(turn_deg))
-    for e, faces in _edge_faces(shape).values():
-        if len(faces) != 2 or e.Length() < 0.05:
+    sides: dict = {}
+    for f in shape.Faces():
+        for e in f.Edges():
+            sides.setdefault(e.hashCode(), []).append((e, f))
+    for pair in sides.values():
+        if len(pair) != 2 or pair[0][0].Length() < 0.05:
             continue
+        (e, f1), (_, f2) = pair
         p = _v(e.positionAt(0.5))
         try:
-            n1 = _unit(_v(faces[0].normalAt(cq.Vector(*p))))
-            n2 = _unit(_v(faces[1].normalAt(cq.Vector(*p))))
+            n1 = _unit(_v(f1.normalAt(cq.Vector(*p))))
+            n2 = _unit(_v(f2.normalAt(cq.Vector(*p))))
         except Exception:  # noqa: BLE001
             continue
         if float(n1 @ n2) > cos_lim:
             continue                              # tangent or nearly flat: already rounded
-        size = min(e.Length(), 1.0) * 0.05 + 0.02
-        d = _unit(n1 - n2)
-        if np.linalg.norm(n1 - n2) < 1e-6:
-            continue
-        # outward normals n1, n2: at a concave edge the material fills both p + δ(n1 − n2) and p + δ(n2 − n1)
-        if _inside(shape, p + size * d) and _inside(shape, p - size * d):
+        if float(_into(f1, n1, e) @ n2) > 1e-6:
             out.append(e)
     return out
 
 
-def fix_fillets(shape, radius: float, turn_deg: float):
-    """(new shape, filleted edges, edges left for CAD) - all at once, else edge by edge."""
+def _groups(edges: list) -> list[list]:
+    """The edges in chains that share a corner: a chain is rounded together."""
+    at: dict = {}
+    for k, e in enumerate(edges):
+        for v in e.Vertices():
+            at.setdefault(v.hashCode(), []).append(k)
+    todo, out = set(range(len(edges))), []
+    while todo:
+        chain, new = [], [min(todo)]
+        todo.discard(new[0])
+        while new:
+            k = new.pop()
+            chain.append(k)
+            for v in edges[k].Vertices():
+                for j in at[v.hashCode()]:
+                    if j in todo:
+                        todo.discard(j)
+                        new.append(j)
+        out.append([edges[k] for k in chain])
+    return out
+
+
+def _halves(edges: list) -> list[list]:
+    """Two halves of the edges, whole chains kept together while there are two or more."""
+    chains = _groups(edges)
+    if len(chains) == 1:
+        chains = [[e] for e in chains[0]]
+    half, first, rest = len(edges) / 2, [], []
+    for c in chains:
+        (first if len(first) < half and (not first or len(first) + len(c) <= half + 1) else rest).extend(c)
+    return [first, rest] if rest else [first[:len(first) // 2], first[len(first) // 2:]]
+
+
+def fix_fillets(shape, radius: float, turn_deg: float, until: float | None = None):
+    """(new shape, filleted edges, edges left for CAD) - all at once, else in halves until the corners that cannot take the
+    radius stand alone; until = time.monotonic() at which it stops with what is made.
+
+    Before 30 Dec 2026 it went edge by edge and looked through the whole part before each one: an output pack of a part with many
+    ribs stood at "List for CAD" (33 %) for a day."""
     edges = sharp_edges(shape, turn_deg)
     if not edges:
         raise CorrectError("no sharp inside corner")
@@ -225,20 +299,36 @@ def fix_fillets(shape, radius: float, turn_deg: float):
         return _one_solid(shape.fillet(radius, edges), v0), len(edges), 0
     except Exception:  # noqa: BLE001 - one edge spoils the whole set: go one by one
         pass
-    s, done, left = shape, 0, 0
-    for e in edges:
-        p = _v(e.positionAt(0.5))
-        cur = next((x for x in sharp_edges(s, turn_deg) if np.linalg.norm(_v(x.positionAt(0.5)) - p) < 1e-3), None)
-        if cur is None:
+    s, done = shape, 0
+    todo = _halves(edges) if len(edges) > 1 else []
+    while todo and (until is None or time.monotonic() < until):
+        group = todo.pop(0)
+        here = _same_edges(s, group)                 # an edge an earlier round changed is not touched again
+        if not here:
             continue
         try:
-            s = _one_solid(s.fillet(radius, [cur]), v0)
-            done += 1
+            s = _one_solid(s.fillet(radius, here), v0)
+            done += len(here)
         except Exception:  # noqa: BLE001
-            left += 1
+            if len(here) > 1:
+                todo = _halves(here) + todo
     if not done:
-        raise CorrectError(f"the fillet R{radius:g} could not be made on any of the {len(edges)} sharp inside corners")
-    return s, done, left
+        raise CorrectError(f"the fillet R{radius:g} could not be made on any of the {len(edges)} sharp inside corners"
+                           + (TIME_UP if todo else ""))
+    return s, done, len(sharp_edges(s, turn_deg))
+
+
+def _same_edges(shape, edges: list) -> list:
+    """The edges of the shape that are still where the given edges were (same middle)."""
+    now = shape.Edges()
+    mid = np.array([_v(e.positionAt(0.5)) for e in now])
+    out = []
+    for e in edges:
+        gap = np.linalg.norm(mid - _v(e.positionAt(0.5)), axis=1)
+        k = int(gap.argmin())
+        if gap[k] < 1e-3:
+            out.append(now[k])
+    return out
 
 
 # ---------- 2. sheet metal: holes near an edge or a bend ----------
@@ -462,13 +552,20 @@ def corner_radius_needed(r_now: float, depth: float, t: float, material: str, st
 
 # ---------- 4/5. ribs and walls: pairs of parallel flat faces with the material between them ----------
 
-def _overlap(fa, fb, n) -> float:
+def _overlap(fa, fb, n, seen: dict | None = None) -> float:
     """Area of fa and fb seen along n (shapely), as a share of the smaller face."""
     from shapely.geometry import Polygon
     e1, e2 = _basis(n)
+    seen = {} if seen is None else seen
 
     def poly(f):                      # the face's own triangles: holes and edge order need no care
         from shapely.ops import unary_union
+        key = (f.hashCode(), tuple(np.round(n, 9)))
+        if key not in seen:
+            seen[key] = _poly(f, unary_union)
+        return seen[key]
+
+    def _poly(f, unary_union):
         vs, tris = f.tessellate(0.1, 0.5)
         q = [(v.toTuple()[0] * e1[0] + v.toTuple()[1] * e1[1] + v.toTuple()[2] * e1[2],
               v.toTuple()[0] * e2[0] + v.toTuple()[1] * e2[1] + v.toTuple()[2] * e2[2]) for v in vs]
@@ -485,17 +582,17 @@ def flat_pairs(shape, max_gap: float, min_area: float) -> list[dict]:
     """Pairs of flat faces facing away from each other, parallel, the material between them, at most max_gap apart."""
     faces = [f for f in shape.Faces() if f.geomType() == "PLANE" and f.Area() >= min_area]
     nb = _neighbours(shape)
-    out = []
+    out, seen = [], {}
+    planes = [_plane(f) for f in faces]
+    centres, normals = np.array([p[0] for p in planes]).reshape(-1, 3), np.array([p[1] for p in planes]).reshape(-1, 3)
     for i, fa in enumerate(faces):
-        ca, na = _plane(fa)
-        for fb in faces[i + 1:]:
-            cb, nbv = _plane(fb)
-            if na @ nbv > -0.999:
+        ca, na = planes[i]
+        gaps = (ca - centres) @ na                    # fa's outside faces away from fb: the material lies between them
+        for j in np.flatnonzero((normals @ na <= -0.999) & (gaps > TOL) & (gaps <= max_gap)):
+            if j <= i:
                 continue
-            gap = float((ca - cb) @ na)               # fa's outside faces away from fb: the material lies between them
-            if gap <= TOL or gap > max_gap:
-                continue
-            ov_small, ov_big = _overlap(fa, fb, na)
+            fb, cb, gap = faces[j], planes[j][0], float(gaps[j])
+            ov_small, ov_big = _overlap(fa, fb, na, seen)
             if ov_small < 0.6:
                 continue
             if not _inside(shape, (ca + cb) / 2):
@@ -652,12 +749,12 @@ def blocks(shape, wall: float, sink_ratio: float, plate_ratio: float, opening: n
         c, n = _plane(f)
         if abs(abs(n @ opening) - 1) > 1e-3:
             continue
-        depth = _depth(shape, c, -n, reach)
-        if depth <= sink_ratio * wall:
-            continue
         fb = f.BoundingBox()
         dims = sorted((fb.xlen, fb.ylen, fb.zlen))[1:]
-        if min(dims) > plate_ratio * depth or min(dims) <= 2 * wall + 1:
+        if min(dims) <= 2 * wall + 1:
+            continue
+        depth = _depth(shape, c, -n, reach)
+        if depth <= sink_ratio * wall or min(dims) > plate_ratio * depth:
             continue
         out.append({"face": f, "centre": c, "n": n, "depth": depth, "size": dims})
     return out
@@ -846,8 +943,12 @@ def apply(shape, items: list[dict], chosen: set[str], ctx: dict):
     done, cad = [], [i for i in items if not i["fixable"]]
     todo = sorted((i for i in items if i["fixable"] and i["id"] in chosen), key=lambda i: ORDER.index(i["kind"]))
     wall = float(ctx.get("wall") or 0)
+    until = time.monotonic() + param(ctx["part_type"], "fix_time_max_s")
     for i in todo:
         d = i["_data"]
+        if time.monotonic() >= until:
+            cad.append(i | {"fixable": False, "why_not": "not tried" + TIME_UP})
+            continue
         try:
             k = i["kind"]
             if k == "core":
@@ -876,11 +977,12 @@ def apply(shape, items: list[dict], chosen: set[str], ctx: dict):
                 if ch and ch[0].get("faces_skipped"):
                     i = i | {"note": f"{ch[0]['faces_skipped']} wall face(s) the draft could not take: add it there in CAD"}
             elif k == "fillet":
-                s, n, left = fix_fillets(s, d["r"], d["turn"])
+                s, n, left = fix_fillets(s, d["r"], d["turn"], until)
+                late = TIME_UP if left and time.monotonic() >= until else ""
                 i = i | {"note": f"{n} edge(s) filleted" + (f"; {left} could not take R{d['r']:.2f}: round them in CAD" if left else "")}
                 if left:
                     cad.append(i | {"id": "fillet-left", "fixable": False, "where": f"{left} edge(s)",
-                                    "why_not": f"the fillet R{d['r']:.2f} could not be made on these edges (too little room)"})
+                                    "why_not": f"the fillet R{d['r']:.2f} could not be made on these edges (too little room)" + late})
             s = solid(s)
             done.append(i)
         except Exception as exc:  # noqa: BLE001 - CorrectError, FixError or an OpenCascade failure: the item goes to CAD
