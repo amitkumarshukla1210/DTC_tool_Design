@@ -3070,3 +3070,16 @@ Tests: `tests/test_separate_inserts.py`, `tests/test_die_buttons.py`, `tests/tes
 
 Code: `output_pack.blocked_items` / `_decided`, `part_pages.outputs`, `GET /api/parts/{id}/gate`, `decide()` in `part-page.js`.
 Tests: `tests/test_outputs_after_decision.py`.
+
+## Next Rev. and run: Simulation 1 and 2 (30 Dec 2026)
+
+- **Simulation 2:** *Next Rev. and run* moves the gate of the mould design and / or adds hot-runner nozzles, edge gates or fill guns. It is the
+  real gate: mould 3D, drawings, tool BOM and cost follow (tool design Rev. n+1), then Simulation 2 runs on it as the next Rev.
+  A place off the part, or on a cooling line, is refused with the reason and nothing is changed. Vents, overflows, coolers and an added edge
+  gate stay in *Fix mould design*. A blow mould has no gate.
+- **Simulation 1:** another material grade; the shape is changed with *Fix part 3D* or a new 3D file.
+- Nothing changed = no new Rev. The earlier Rev. and its decision are kept. **A new Rev. of Simulation 1 or 2 that fails too needs its own
+  decision** (before, the old one was carried over). A Simulation 2 made with another grade is now *Run again*.
+- Master data: two BOM elements added (plastic, EXAMPLE prices): *Hot runner nozzle (added gate)*, *Hot runner manifold drops (added gate)*.
+
+Code: `next_rev.py` (`tool_inputs.gate_place`), `mould_features._gating`, `frontend/next-rev.js`. Tests: `tests/test_next_rev.py`.
