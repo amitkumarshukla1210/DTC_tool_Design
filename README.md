@@ -3042,9 +3042,20 @@ whole block. A large strong shape, or one with too little steel or a cooling lin
 - Ejector pins and core cooling lines keep clear of thin core pins. This moves their places in new designs also without inserts.
 - A through hole in the top of a part is shut off by a pin of the core, so the part has a real core (`mould_design.top_holes`).
 
+**Die buttons in press dies** (`die_buttons.py`, Step 2 of 4; stage, compound and progressive dies). Punches and forming steels were
+separate parts already; the openings were cut into the die plate. A small hole, pilot hole, slot or notch now gets its own button: usual
+outside size when round, a rectangle when shaped, held by a shoulder from below on the backing plate. It stays in the die plate, with
+the reason, when it is large or long, or when another opening, a screw or the edge is too near (perforated fields).
+
+- Same block, button and rule as above; the buttons are counted **die by die**. Limits: Design rules `ins_*` of part type sheet_metal,
+  nine BOM lines "(separate inserts)" with spare buttons and spare piercing punches (Example).
+- The repair table takes the die with the dearest die plate. Its solid side counts steel and wire cut only, not hardening and grinding.
+- Progressive against stage dies, and clubbed against single dies, are compared without the buttons, like with like.
+- Drawings: a round part now shows its outer lines in the side views (`tool_drawings._round_sides`).
+
 **Progress in %** (`frontend/wait-progress.js`, on every page): every waiting line ("Working…", "Making…", "Calculating…") gets a bar. A
 background job shows its own number. Where the server cannot tell, the bar says **about n %**, from the time the same work took before in
 this browser, and never 100 % before the work is done. A new tab needs only `class="status"` or `"note"` and such a text; a real number
 goes in `data-wait-pct`. The strength check (`fea._Steady`) now moves during one part by the time that part took before.
 
-Tests: `tests/test_separate_inserts.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.
+Tests: `tests/test_separate_inserts.py`, `tests/test_die_buttons.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.

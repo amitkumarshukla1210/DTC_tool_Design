@@ -28,7 +28,7 @@ window.PartExtra = (function () {
     if (window.CoolingDesign && !ps.design.querySelector("#clBox") && ps.design.querySelector("#tdBox") && ["plastic"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {
       ps.design.insertAdjacentHTML("beforeend", window.CoolingDesign.block());      // Mould cooling: injection moulds
     }
-    if (window.SeparateInserts && !ps.design.querySelector("#siBox") && ps.design.querySelector("#tdBox") && ["plastic", "die_casting"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {
+    if (window.SeparateInserts && !ps.design.querySelector("#siBox") && ps.design.querySelector("#tdBox") && ["plastic", "die_casting", "sheet_metal"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {
       ps.design.insertAdjacentHTML("beforeend", window.SeparateInserts.block());
     }
     if (window.MouldCompare && !ps.design.querySelector("#mpBox") && ps.design.querySelector("#tdBox") && ["plastic", "die_casting", "eps", "foundry"].includes(p.tool?.live?.part_type || p.tool?.latest?.part_type)) {

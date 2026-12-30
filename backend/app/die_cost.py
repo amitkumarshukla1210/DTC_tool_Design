@@ -315,10 +315,12 @@ def run(inp: ToolInput, sheet: dict, layout: dict | None, sources: dict | None =
             # like with like: an FEA correction of a single die that the clubbed set has not (yet) is left out
             typed, now = sheet.get("typed") or {}, {d["key"] for d in dies}
             ds = typed.get("die_support") or {}
+            bare = inp.model_copy(update={"inserts": {}})            # the die buttons belong to the clubbed set: compared without them
             same = ds | {k: {a: b for a, b in (ds.get(k) or {}).items() if a in now} for k in ("dies", "concepts") if ds.get(k)}
             try:
-                before = _run_dies(inp, sheet | {"typed": typed | {"die_support": same}} if ds else sheet, apart, sources)["value_inr"]
-                out["club"] |= {"dies_before": len(apart), "before_inr": before, "saving_inr": before - out["value_inr"]}
+                before = _run_dies(bare, sheet | {"typed": typed | {"die_support": same}} if ds else sheet, apart, sources)["value_inr"]
+                value = _run_dies(bare, sheet, dies, sources)["value_inr"] if inp.inserts else out["value_inr"]
+                out["club"] |= {"dies_before": len(apart), "before_inr": before, "value_inr": value, "saving_inr": before - value}
             except (ToolCostError, ValueError):                       # only the comparison is missing
                 out["club"] |= {"dies_before": len(apart)}
     return out
@@ -334,7 +336,8 @@ def _run_dies(inp: ToolInput, sheet: dict, dies: list[dict], sources: dict | Non
     results = []
     for die in dies:
         pre = f"{die['key']}:"
-        die_inp = inp.model_copy(update={"overrides": {k[len(pre):]: v for k, v in (inp.overrides or {}).items() if k.startswith(pre)}})
+        die_inp = inp.model_copy(update={"overrides": {k[len(pre):]: v for k, v in (inp.overrides or {}).items() if k.startswith(pre)},
+                                           "inserts": {"vars": v} if (v := ((inp.inserts or {}).get("dies") or {}).get(die["key"])) else {}})
         try:
             results.append(_DieRun(die_inp, sources, die, sheet).run())
         except ToolCostError as exc:

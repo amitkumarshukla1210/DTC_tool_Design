@@ -2631,6 +2631,8 @@ def _cooling_in_use(d: dict) -> dict:
 
 def _inserts_in_use(d: dict) -> dict:
     from . import separate_inserts
+    if _SHEET_MODE.get():                         # progressive against stage dies: like with like, both without the die buttons
+        return {}
     return separate_inserts.applied(d) if (d.get("tool_inputs") or {}).get("inserts") else {}
 
 
@@ -2815,7 +2817,7 @@ def _die_compute(part_id, d, rev, t, g, cap, volume, volume_note, typed, country
         layout = None
     f = sheet["features"]
     inp = tool_cost.ToolInput(
-        part_type="sheet_metal", cavities=1, part_length_mm=max(f["part_l"], 1), part_width_mm=max(f["part_w"], 1),
+        part_type="sheet_metal", inserts=_inserts_in_use(d), cavities=1, part_length_mm=max(f["part_l"], 1), part_width_mm=max(f["part_w"], 1),
         part_height_mm=max(f["part_h"], 0.1), part_weight_g=t.value("weight"), part_volume_cm3=g["volume_cm3"],
         part_surface_cm2=g["surface_area_mm2"] / 100, warranty=typed.get("warranty", True),
         tools_count=cap["tool_sets_over_programme"], country=country, as_of=as_of, material=d["material"],
@@ -4702,6 +4704,8 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
             die_fixing.hold(des)
         sups, cons = (die_support.current(d.get("sheet_inputs"))[k] for k in ("dies", "concepts"))
         out = [(k, des if cons.get(des["key"]) else die_support.refit(des, sups.get(des["key"]))) for k, des in out]
+        from . import die_buttons               # the small die openings that can be buttons of their own; cut out only when used
+        out = die_buttons.design(out, d, res["features"]["t"])
         return d, rev, drawing_data.attach(part_id, clamping.add(out, "sheet_metal"))
     part_type = (register_setup.processes().get(d["process"]) or {}).get("part_type")
     if part_type == "forging":                 # stage 71b: finisher, blocker, fuller, trim & pierce dies

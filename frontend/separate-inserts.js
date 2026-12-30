@@ -14,6 +14,8 @@ window.SeparateInserts = (function () {
     <tbody>${rows.map((r) => `<tr>${r.map((v, i) => `<td${cols[i][1] ? ' class="num"' : ""}>${v}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
   const size = (r) => (r.round ? `Ø${f(r.w)}` : `${f(r.w)} × ${f(r.l)}`) + ` × ${f(r.h)} high`;
 
+  const side = (r) => (st.press ? `${esc(r.half)}: ${esc(r.what)}` : r.half === "core" ? "Core" : "Cavity");
+
   async function load(p) {
     part = p;
     clearTimeout(timer);
@@ -32,29 +34,30 @@ window.SeparateInserts = (function () {
     if (!st.ready) { box.innerHTML = head + old + used + '<p class="note">This is worked out by itself when the tool design above is ready.</p>'; return; }
     if (st.error) { box.innerHTML = head + `<p class="cl-warn">Could not be worked out: ${esc(st.error)}</p>`; return; }
     const L = st.limits;
-    let h = head + `<p class="note">A small pin cut from the solid block means a new block when it breaks. Made separate, only the pin is changed. Separate: up to ${f(L.ins_small_mm)} mm wide, or up to
-      ${f(L.ins_tall_width_mm)} mm wide and at least ${f(L.ins_tall_ratio)} times as high (Master data → Design rules, Example).</p>` + old + used;
+    let h = head + (st.press ? `<p class="note">The punches of this die are separate parts already. A die opening cut into the die plate means a new plate when its edge chips. With its own button, only the button is
+      changed. Own button: openings up to ${f(L.ins_small_mm)} mm wide and ${f(L.ins_len_max_mm)} mm long (Master data → Design rules, Example).</p>` : `<p class="note">A small pin cut from the solid block means a new block when it breaks. Made separate, only the pin is changed. Separate: up to ${f(L.ins_small_mm)} mm wide, or up to
+      ${f(L.ins_tall_width_mm)} mm wide and at least ${f(L.ins_tall_ratio)} times as high (Master data → Design rules, Example).</p>`) + old + used;
     if (st.changed) h += '<p class="cl-warn">The tool design changed after the button was pressed, so the inserts in the cost are not the ones of the design. Press "Use separate inserts" again.</p>';
-    if (!st.inserts.length) h += "<p>No pin, slot or rib of this part can be made separate.</p>";
+    if (!st.inserts.length) h += st.press ? "<p>No die opening of this part can get its own button.</p>" : "<p>No pin, slot or rib of this part can be made separate.</p>";
     else {
-      h += `<div class="cl-cards"><div><small>Separate inserts</small><b>${st.inserts.length} per cavity</b><span>${st.cells} cavit${st.cells === 1 ? "y" : "ies"}, ${f(st.spares, 0)} spare(s)</span></div>`;
+      h += `<div class="cl-cards"><div><small>${st.press ? "Die buttons" : "Separate inserts"}</small><b>${st.inserts.length} ${st.press ? "in the die set" : "per cavity"}</b><span>${
+        st.press ? `${f(st.spares, 0)} spare button(s), ${f(st.spare_punches, 0)} spare punch(es)` : `${st.cells} cavit${st.cells === 1 ? "y" : "ies"}, ${f(st.spares, 0)} spare(s)`}</span></div>`;
       if (m && m.tool_add_inr != null) {
         h += `<div><small>${w === "die" ? "Die" : "Mould"} cost</small><b>+ ${inr(m.tool_add_inr)}</b><span>${inr(m.tool_now_inr)} → ${inr(m.tool_new_inr)}</span></div>`;
         if (m.part_new_inr != null) h += `<div><small>Part cost</small><b>+ ${inr(m.part_new_inr - m.part_now_inr, 3)}</b><span>${inr(m.part_now_inr, 3)} → ${inr(m.part_new_inr, 3)}</span></div>`;
-        h += `</div><h4>If one pin breaks</h4>` + table([["", 0], ["Solid steel", 1], ["Separate insert", 1]], [
+        h += `</div><h4>${st.press ? `If one cutting edge chips (${esc(m.repair_die)})` : "If one pin breaks"}</h4>` + table([["", 0], ["Solid steel", 1], ["Separate insert", 1]], [
           ["Steel and work (toolroom, before overheads)", inr(m.repair_solid_inr), inr(m.repair_separate_inr)],
-          ["What is made again", "the whole core or cavity insert", "one insert (the spare goes in at once)"],
+          ["What is made again", st.press ? "the whole die plate" : "the whole core or cavity insert", st.press ? "one button (the spare goes in at once)" : "one insert (the spare goes in at once)"],
           [`Hours the ${w} stands`, st.stop_solid_h ? f(st.stop_solid_h) : "not given yet", st.stop_separate_h ? f(st.stop_separate_h) : "not given yet"]]);
         if (!st.stop_solid_h || !st.stop_separate_h) h += '<p class="note">Hours: type your own in Master data → Mould &amp; die database → Design rules, ins_stop_solid_h and ins_stop_separate_h.</p>';
       } else h += "</div>";
       if (m?.note) h += `<p class="cl-warn">${esc(m.note)}</p>`;
-      h += "<h4>Separate</h4>" + table([["No", 0], ["Side", 0], ["Size, mm", 0], ["Shank", 0], ["Why", 0], ["Look at", 0]], st.inserts.map((r) => [
-        esc(r.id) + (r.kind !== r.id ? ` (same as ${esc(r.kind)})` : ""), r.half === "core" ? "Core" : "Cavity", size(r), esc(r.shank_text) + (r.std ? ", standard pin" : ""), esc(r.why),
-        [r.weak ? `<span class="cl-badge cl-watch">thin for its height: ${f(r.stress_mpa, 0)} MPa, keep a spare</span>` : "",
-          r.visible ? '<span class="cl-badge cl-watch">visible side: a fine line round it, the customer must approve</span>' : ""].join(" ")]));
+      h += "<h4>Separate</h4>" + table([["No", 0], [st.press ? "Die" : "Side", 0], ["Size, mm", 0], [st.press ? "Outside" : "Shank", 0], ["Why", 0]].concat(st.press ? [] : [["Look at", 0]]), st.inserts.map((r) => [
+        esc(r.id) + (r.kind !== r.id ? ` (same as ${esc(r.kind)})` : ""), side(r), size(r), esc(r.shank_text) + (r.std ? (st.press ? ", usual size" : ", standard pin") : ""), esc(r.why)].concat(st.press ? [] : [[r.weak ? `<span class="cl-badge cl-watch">thin for its height: ${f(r.stress_mpa, 0)} MPa, keep a spare</span>` : "",
+          r.visible ? '<span class="cl-badge cl-watch">visible side: a fine line round it, the customer must approve</span>' : ""].join(" ")])));
       if (m?.lines?.length) h += `<details class="cl-form"><summary>Cost lines</summary>${table([["Line", 0], ["Quantity", 1], ["Cost, before overheads", 1]], m.lines.map((x) => [esc(x.element) + (x.is_example ? ' <span class="cl-badge">Example</span>' : ""), f(x.qty), inr(x.inr)]))}</details>`;
     }
-    if (st.solid.length) h += "<h4>Stays solid</h4>" + table([["Side", 0], ["Size, mm", 0], ["Reason", 0]], st.solid.map((r) => [r.half === "core" ? "Core" : "Cavity", size(r), esc(r.why)]));
+    if (st.solid.length) h += "<h4>Stays solid</h4>" + table([[st.press ? "Die" : "Side", 0], ["Size, mm", 0], ["Reason", 0]], st.solid.map((r) => [side(r), size(r), esc(r.why)]));
     if (st.inserts.length) h += `<div class="cl-actions">${!st.used || st.changed ? '<button type="button" class="btn btn-primary" data-si="use">Use separate inserts</button>' : ""}
       ${st.used ? '<button type="button" class="btn btn-outline" data-si="undo">Back to solid steel</button>' : ""}
       <a class="btn btn-outline" href="${url("/view.html")}" target="_blank" rel="noopener">View in 3D</a></div><p class="note" id="siStatus" role="status"></p>`;
