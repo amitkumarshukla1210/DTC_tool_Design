@@ -168,6 +168,41 @@ def _standing(shape, face: float, up: int, R: dict) -> list:
     return out
 
 
+def posts(core, pl: float, part_type: str) -> list:
+    """The feet of the thin steel standing on a core: an ejector pin keeps clear of them (and of the shank of a separate insert)."""
+    R = rules(part_type)
+    return [f["poly"] for f in _standing(core, pl, 1, R) if f["l"] <= R["ins_len_max_mm"] and
+            (f["w"] <= R["ins_small_mm"] or (f["w"] <= R["ins_tall_width_mm"] and f["h"] >= R["ins_tall_ratio"] * f["w"]))]
+
+
+def clear_line(y: float, d: float, feet: list, part_type: str) -> float:
+    """A cooling line along X at y, moved sideways by up to its own diameter so that it is clear of the thin pins above it; y itself
+    when it is clear, or when no place is (then those pins stay solid)."""
+    need = d / 2 + rules(part_type)["ins_wall_mm"] + 0.5
+    span = [(q.bounds[1], q.bounds[3]) for q in feet]
+    tries = [y] + [y + s * k for k in range(1, int(d) + 1) for s in (1, -1)]
+    return next((t for t in tries if all(a - t >= need or t - b >= need for a, b in span)), y)
+
+
+def clear_place(x: float, y: float, d: float, feet: list, part_type: str, reach: float, under):
+    """The ejector place itself when it is clear of the thin pins, else the nearest clear one with a flat face over the whole pin
+    (under(x, y) = height of the part there, None = no part); None when there is none within reach."""
+    from shapely.geometry import Point
+    R = rules(part_type)
+    need = d / 2 + R["ins_shoulder_mm"] + R["ins_wall_mm"] + 0.5
+    free = lambda px, py: all(q.distance(Point(px, py)) >= need for q in feet)
+    if free(x, y):
+        return x, y
+    for k in range(1, int(reach) + 1):
+        for a in range(16):
+            px, py = x + k * math.cos(a * math.pi / 8), y + k * math.sin(a * math.pi / 8)
+            if free(px, py):
+                hs = [under(px + dx * d / 2, py + dy * d / 2) for dx, dy in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1))]
+                if None not in hs and max(hs) - min(hs) < 0.05:
+                    return px, py
+    return None
+
+
 def _round(q) -> float | None:
     """The diameter when an outline is a circle."""
     c = q.centroid

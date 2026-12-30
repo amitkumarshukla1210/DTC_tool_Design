@@ -11,7 +11,7 @@ from backend.app import separate_inserts as si
 from tests.test_rm_cost import client, detail, project
 
 DIE_CAST = "Aluminium ADC12 / A383"
-WATER = 32.5          # a pin here stands over the cooling line of the core
+WATER = 34.6          # a pin here stands over the cooling line of the core
 
 
 def housing(water=False):
@@ -186,3 +186,17 @@ def test_the_rows_are_examples_and_seed_adds_nothing_twice():
         assert all(rows[k]["is_example"] for k, *_ in si.RULES)
     n = len(mould_db.tables()["bom_elements"])
     assert si.seed() == {"added": 0} and len(mould_db.tables()["bom_elements"]) == n
+
+
+def test_ejector_pins_and_cooling_lines_move_away_from_a_thin_pin(tmp_path):
+    """The sample cover: a grid place of the ejector pins was 7 mm from every boss pin, so no boss pin had room for a shank;
+    the cooling line of the core was 1.9 mm from them."""
+    from tests.test_rm_cost import add_part
+    pid = add_part(project())
+    client.post(f"/api/parts/{pid}/tool-cost", json={"tool_inputs": {"cavities": 1}})
+    s = designed(pid)
+    assert len(s["inserts"]) == 4 and not s["solid"], s["solid"]
+    pins = [(c, loc) for c in mould(pid)["components"] if c.name.startswith("Ejector pin") for loc in c.locs]
+    assert len(pins) == 6
+    for r in s["inserts"]:
+        assert min(((q[0] - r["x"]) ** 2 + (q[1] - r["y"]) ** 2) ** 0.5 for _, q in pins) >= 3 + 1.5 + 2 + 3

@@ -532,9 +532,15 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     # cooling channels in the inserts, kept clear of the part
     cd = rules("cooling_d_mm")
     depth = rules("cooling_depth_factor") * cd
-    chans, tried = [], 0
+    chans, tried, feet, shifted = [], 0, [], 0
+    if part_type in ("plastic", "die_casting"):              # 30 Dec 2026: thin pins of the core: lines and ejector pins keep clear
+        from . import separate_inserts
+        feet = separate_inserts.posts(core, pl, part_type)
     for z, half in ((bb.zmax + depth, "cavity"), (pl - depth if pl - depth > pl - hb + cd else pl - hb / 2, "core")):
         for y in (-iw / 4, iw / 4):
+            if half == "core" and feet:
+                y0, y = y, separate_inserts.clear_line(y, cd, feet, part_type)
+                shifted += y != y0
             cyl = cq.Solid.makeCylinder(cd / 2, il + 2, cq.Vector(-il / 2 - 1, y, z), cq.Vector(1, 0, 0))
             tried += 1
             if cyl.intersect(s).Volume() > 1e-6:
@@ -644,13 +650,23 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     max_pins = rules("ejector_max_pins", 48)
     pitch = max(pitch, (bb.xlen * bb.ylen / max_pins) ** 0.5)          # large parts: fewer, bigger-spaced pins
     nx, ny = max(2, int(bb.xlen // pitch)), max(1, int(bb.ylen // pitch))
+    moved = 0
     for i in range(nx):
         for j in range(ny):
             x = bb.xmin + bb.xlen * (i + 0.5) / nx
             y = bb.ymin + bb.ylen * (j + 0.5) / ny
             ztop = _ray_top(s, x, y, pl - hb - 1)
+            if feet and ztop is not None:              # 30 Dec 2026: not beside (or in) a thin pin of the core
+                place = separate_inserts.clear_place(x, y, epd, feet, part_type, pitch / 2, lambda a, b: _ray_top(s, a, b, pl - hb - 1))
+                if place and place != (x, y):
+                    (x, y), moved = place, moved + 1
+                    ztop = _ray_top(s, x, y, pl - hb - 1)
             if ztop is not None and ztop > pl - hb:
                 pins.append((x, y, ztop))
+    if shifted:
+        notes.append(f"{shifted} cooling line(s) of the core moved sideways, away from thin pins of the core.")
+    if moved:
+        notes.append(f"{moved} ejector pin(s) per cavity moved away from thin pins of the core.")
     if len(pins) < 2:
         notes.append("Ejector pins: fewer than 2 found under the part - place them by hand.")
     ej_ret_h, ej_h = tej / 2, tej / 2
