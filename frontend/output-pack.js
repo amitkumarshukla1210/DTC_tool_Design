@@ -93,7 +93,9 @@ window.OutputPacks = (function () {
     const word = (it) => {
       const files = it.files || (it.file_id ? [it] : []);
       if (files.length || (it.kind === "job" && it.status === "done") || it.reused) return '<span class="badge status">ready</span>';
-      if (it.status === "running" || (busy && it.status === "waiting")) return '<span class="note">making…</span>';
+      // 30 Dec 2026: every output still waiting was called "making…", so a pack that stood at one of them could not be read
+      if (it.status === "running") return `<b class="note">making… ${it.pct || 0} %</b>`;
+      if (busy && it.status === "waiting") return '<span class="note">waiting its turn</span>';
       if (it.status === "not made") return '<span class="note">not made yet</span>';
       return `<span class="badge missing" title="${esc(it.reason || "")}">${esc(it.status === "failed" ? "failed" : "not available")}</span>`;
     };

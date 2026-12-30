@@ -70,8 +70,25 @@ def _end(proc) -> None:
     proc.join(10)
 
 
+def _end_with(parent) -> None:
+    """The process that asked for this work was ended (a pack stopped, the app closed): end too, with the programs started here."""
+    parent.join()
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/PID", str(os.getpid()), "/T", "/F"], capture_output=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    for pid in _children(os.getpid()) if os.name != "nt" else ():
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    os._exit(1)
+
+
 def _child(conn, module: str, func: str, args: tuple, wants_progress: bool, user: dict | None, tmp: str = "") -> None:
     _step_back()
+    import multiprocessing
+    if multiprocessing.parent_process() is not None:
+        threading.Thread(target=_end_with, args=(multiprocessing.parent_process(),), daemon=True).start()
     if tmp:                                         # its working files: taken away by the app when it is stopped
         os.environ.update(TMPDIR=tmp, TEMP=tmp, TMP=tmp)
         tempfile.tempdir = tmp
@@ -94,6 +111,9 @@ def call(module: str, func: str, *args, progress=None):
     import multiprocessing
     from . import auth, sim_jobs
     ctx = multiprocessing.get_context("spawn")
+    # An output pack is itself such a process, and Python lets none of them start another ("daemonic processes are not allowed to
+    # have children"): the flow simulation, the video and the FEA of every pack failed (30 Dec 2026). Safe here: _child ends with us.
+    multiprocessing.current_process()._config["daemon"] = False
     while not _AT_ONCE.acquire(timeout=0.5):
         if sim_jobs.stopping():
             raise sim_jobs.Stopped("Stopped")
