@@ -35,7 +35,7 @@ window.DesignAnalysis = (function () {
     }
     if (data && data.working) {
       box.innerHTML = `<h3 class="block-title" style="margin-top:0">Design analysis</h3>
-        <p class="note" data-da-wait>Working… reading the 3D model and working out the design rules (${esc(data.seconds || 0)} s).
+        <p class="note" data-da-wait data-wait-s="${Number(data.seconds) || 0}">Working… reading the 3D model and working out the design rules.
         This is done once; after that the tab opens at once until the part or the master data changes. You can use the other tabs meanwhile.</p>`;
       setTimeout(() => { if (document.getElementById("daBox") === box && part?.id === p.id) load(p); }, 3000);
       return;

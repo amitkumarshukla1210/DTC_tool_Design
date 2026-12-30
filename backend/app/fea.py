@@ -1337,7 +1337,7 @@ def run(part_id: int, progress=None, everything: bool = False) -> dict:
     av = available()
     if not av["available"]:
         raise FeaError(av["message"])
-    say = progress or (lambda pct, text: None)
+    say = _Steady(progress)
     say(2, "Designing the tool(s)")
     d, rev, designs = register.tool_designs(part_id)
     tr = register.tool_trace(part_id)
@@ -1363,6 +1363,7 @@ def run(part_id: int, progress=None, everything: bool = False) -> dict:
     say(5, f"{jobs[0][0]['name']}: {jobs[0][1].name} - meshing (Gmsh) and solving (CalculiX), part 1 of {todo}{at_once}"
         if jobs else "Nothing to check")
     pool = ThreadPoolExecutor(max_workers=n_side, thread_name_prefix="fea")
+    say.go(90 / max(1, todo), [_usual_s(j[1].name) for j in jobs])
     try:
         futures = {}
         for i, j in enumerate(jobs):
@@ -1401,16 +1402,74 @@ def run(part_id: int, progress=None, everything: bool = False) -> dict:
                 auth.log(conn, "part", part_id, "fea_run", {"tool": des["key"], "item": c.no, "ok": res["ok"]})
             out.append({"id": rid, "tool_key": des["key"], "tool": des["name"], "item": c.no, "name": c.name, "_i": i} | res)
             left = [j for k, j in enumerate(jobs) if k not in {x["_i"] for x in out}]
+            say.part(done)
             if left:                                           # after the result is stored: a Stop keeps it
                 say(5 + 90 * done / max(1, todo), f"{left[0][0]['name']}: {left[0][1].name} - meshing (Gmsh) and solving (CalculiX), "
                                                   f"part {done + 1} of {todo}{at_once}")
         out.sort(key=lambda x: x.pop("_i"))
     finally:
+        say.end()
         pool.shutdown(wait=True, cancel_futures=True)
         _SIDE["n"] = 1
     if errors and len(errors) == len(out) and len(out) == _all_lines(designs):      # a few lines checked again: the others keep their results
         raise FeaError("No part could be checked. " + " | ".join(errors))
     return {"part_id": part_id, "rev": rev["rev"], "runs": out, "failed": len(errors)}
+
+
+def _usual_s(name: str) -> float:
+    """Seconds the last strength checks of this tool part took on this PC (300 when it was never checked)."""
+    with db.engine().connect() as conn:
+        rows = conn.execute(select(db.tool_fea_runs.c.result).where(db.tool_fea_runs.c.name == name).order_by(db.tool_fea_runs.c.id.desc()).limit(3)).all()
+    took = sorted(float(r[0].get("seconds") or 0) for r in rows if r[0] and not r[0].get("failed"))
+    return max(5.0, took[len(took) // 2]) if took and took[len(took) // 2] else 300.0
+
+
+class _Steady:
+    """The progress of a check. 30 Dec 2026 (owner: "not able to see progress in %"): it moved only when a whole part was finished, so a
+    part of 11 minutes stood at 35 % all the time. Between two parts it now goes on by the time the part took before, never past its share."""
+
+    def __init__(self, progress):
+        self._to, self._lock, self._stop, self._text = progress, threading.Lock(), threading.Event(), ""
+        self._base, self._share, self._since, self._usual, self._thread = 5.0, 0.0, 0.0, [300.0], None
+
+    def __call__(self, pct, text):
+        self._text = text
+        self._send(pct, text)
+
+    def _send(self, pct, text):
+        if self._to:
+            with self._lock:
+                self._to(pct, text)
+
+    def go(self, share: float, usual: list) -> None:
+        if not self._to or not usual:
+            return
+        self._share, self._usual, self._since = share, usual, time.time()
+        self._thread = threading.Thread(target=self._tick, name="fea-progress", daemon=True)
+        self._thread.start()
+
+    def part(self, done: int) -> None:
+        self._base, self._since = 5 + self._share * done, time.time()
+        self._usual = self._usual[1:] or self._usual
+
+    def now(self, s: float) -> float:
+        u = self._usual[0]
+        return self._base + self._share * (0.9 * s / u if s <= u else 0.98 - 0.08 * u / s)
+
+    def _tick(self):
+        while not self._stop.wait(3):
+            s = time.time() - self._since
+            if s > max(1800, 3 * self._usual[0]):
+                continue                                       # far too long: it stands still again, so an output pack can end it
+            try:
+                self._send(self.now(s), f"{self._text}, {s / 60:.0f} min on this part" if s >= 60 else self._text)
+            except Exception:  # noqa: BLE001 - Stop was pressed: the check itself is told at its next part
+                return
+
+    def end(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(5)
 
 
 def _all_lines(designs: list) -> int:
@@ -1526,7 +1585,7 @@ def last_job(part_id: int) -> dict | None:
                     return {"status": "failed", "pct": 0, "text": "", "error": it.get("reason") or "", "source": f"output pack {p.get('rev')}"}
                 if it.get("kind") == "job" and it.get("path") == "fea" and it.get("status") == "running" and p.get("status") == "running":
                     # stage 77m: a pack makes its FEA in its own process, so the job is not in this one
-                    return {"status": "running", "pct": it.get("pct") or 0, "text": f"made by output pack {p.get('rev')}",
+                    return {"status": "running", "pct": it.get("pct") or 0, "text": f"made by output pack {p.get('rev')}" + (f": {it['text']}" if it.get("text") else ""),
                             "error": "", "source": f"output pack {p.get('rev')}"}
     except Exception:  # noqa: BLE001 - the tab still shows the table
         return None
