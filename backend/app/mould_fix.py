@@ -230,7 +230,8 @@ def validate(v) -> dict | None:
 def design_rev(tool_inputs: dict | None) -> int:
     """The tool design revision of a mould: FEA corrections (stage 78c) and mould fixes (stage 80) count the same revision."""
     ti = tool_inputs or {}
-    return max(int(((ti.get("mould_support") or {}).get("rev")) or 0), int(((ti.get("mould_fix") or {}).get("rev")) or 0))
+    return max(int(((ti.get("mould_support") or {}).get("rev")) or 0), int(((ti.get("mould_fix") or {}).get("rev")) or 0),
+               int(((ti.get("gate_place") or {}).get("rev")) or 0))
 
 
 def counts(fix: dict | None) -> dict:

@@ -75,6 +75,7 @@ class ToolInput(mould.MouldInput):
     learned: dict = Field(default_factory=dict)    # learned from your earlier parts: {element: {grade, make, std_part, note}}
     overrides: dict = Field(default_factory=dict)  # your changes of traced values for this part: {node id: {value | formula}}
     mould_support: dict = Field(default_factory=dict)  # stage 78c: support pillars under the B plate (FEA correction)
+    gate_place: dict = Field(default_factory=dict)     # Next Rev. of Simulation 2: gate moved / gates added (next_rev.py)
     mould_fix: dict = Field(default_factory=dict)      # stage 80: fixes of 'Fix mould design' (vents, overflows, coolers …)
     cooling: dict = Field(default_factory=dict)        # cooling design in use (cooling_design.py): {vars, cycle_s}
     inserts: dict = Field(default_factory=dict)        # separate inserts in use (separate_inserts.py): {vars}
@@ -377,6 +378,12 @@ class _Run:
             value = float(((i.inserts or {}).get("vars") or {}).get(name) or 0)
             t.add_input(nid, separate_inserts.VARS[name][0], value, separate_inserts.VARS[name][1],
                         {"type": "register", "note": "Separate inserts in use" if i.inserts else "No separate inserts in use"})
+        elif name.startswith("gp_"):                  # gates added by Next Rev. of Simulation 2 (hot runner)
+            from . import next_rev
+            gp = i.gate_place or {}
+            value = next_rev.nozzles(gp) if i.hot_runner else 0.0
+            t.add_input(nid, next_rev.VARS[name], value, "pcs", {"type": "register", "note":
+                        f"Next Rev. of Simulation 2 (tool design Rev{int(gp.get('rev') or 0):02d})" if value else "One nozzle per cavity"})
         elif name.startswith("mf_"):                  # stage 80 / R6: fixes of Fix mould design (mould_fix.VARS)
             from . import mould_fix
             fx = i.mould_fix or {}

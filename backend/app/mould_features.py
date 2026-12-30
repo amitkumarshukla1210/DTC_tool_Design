@@ -232,10 +232,24 @@ def _gate_side(cx, cy, hx, hy):
     return (math.copysign(1, dx), 0.0) if abs(dx) >= abs(dy) else (0.0, math.copysign(1, dy))
 
 
+def _on_water(ctx, points, r) -> list[str]:
+    """Moved nozzles / sprue that would cut a cooling line of the cavity side. (A cooling design in use puts its lines round them.)"""
+    cd, out = ctx["rules"]("cooling_d_mm"), []
+    for c in ctx.get("cooling") or []:
+        if c["half"] != "cavity":
+            continue
+        for y in c["ys"]:
+            wy, need = c["row_y"] + y, r + cd / 2 + 3
+            out += [f"the gate at Y {py:.0f} mm cuts the cooling line at Y {wy:.0f} mm (keep {need:.0f} mm away)" for _, py in points if abs(py - wy) < need]
+    return out
+
+
 def _gating(ctx):
     R, comps, notes, bb, pl, cells = ctx["rules"], ctx["comps"], ctx["notes"], ctx["bb"], ctx["pl"], ctx["cells"]
     pt, s = ctx["part_type"], ctx["part"]
     hot = pt == "plastic" and ctx["val"]("v:hot_runner", 0) > 0
+    place = ctx.get("place") or {}                       # Next Rev. of Simulation 2: the gate moved, more nozzles
+    dx, dy = float(place.get("dx") or 0), float(place.get("dy") or 0)
     if hot:
         mp = R("hot_manifold_plate_mm", 80)
         nd = R("hot_nozzle_d_mm", 30)
@@ -245,31 +259,39 @@ def _gating(ctx):
         ctx["stack"] += mp
         L, W = ctx["L"], ctx["W"]
         frame = _box(-L / 2, -W / 2, z_tc, L / 2, W / 2, z_tc + mp)
-        xs = [cx for cx, _ in cells]
-        ys = [cy for _, cy in cells]
+        n = max(1, int(place.get("gates") or 1))         # nozzles per cavity: spread over the longer side of the part
+        spread = [((g + 1) / (n + 1) - 0.5) if n > 1 else 0.0 for g in range(n)]
+        drops = [(dx + f * bb.xlen, dy) if bb.xlen >= bb.ylen else (dx, dy + f * bb.ylen) for f in spread]
+        xs = [cx + a for cx, _ in cells for a, _ in drops] + [0.0] * bool(place)          # the manifold is fed in the middle
+        ys = [cy + b for _, cy in cells for _, b in drops] + [0.0] * bool(place)
         ml, mw = max(xs) - min(xs) + 2 * nd + 80, max(ys) - min(ys) + 2 * nd + 80
-        hole = _box(-ml / 2 - 10, -mw / 2 - 10, z_tc, ml / 2 + 10, mw / 2 + 10, z_tc + mp - 20)
+        mx, my = (max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2
+        hole = _box(mx - ml / 2 - 10, my - mw / 2 - 10, z_tc, mx + ml / 2 + 10, my + mw / 2 + 10, z_tc + mp - 20)
         comps.append(Comp("Manifold plate", frame.cut(hole).translate(cq.Vector(L / 2, W / 2, -z_tc)), [(-L / 2, -W / 2, z_tc)],
                           material=ctx["base_mat"], make=ctx["base_make"], color="plate", size=(L, W, mp), drawing="solid",
                           notes=["Frame round the hot-runner manifold"]))
         ml_line = _line(ctx["lines"], "Hot runner manifold")
-        comps.append(Comp("Hot runner manifold", _box(-ml / 2, -mw / 2, 0, ml / 2, mw / 2, mp - 30), [(0.0, 0.0, z_tc + 5)], kind="std",
+        comps.append(Comp("Hot runner manifold", _box(-ml / 2, -mw / 2, 0, ml / 2, mw / 2, mp - 30), [(mx, my, z_tc + 5)], kind="std",
                           make=ml_line.get("make") or "", std=" ".join(v for v in (ml_line.get("std_part") or "", ml_line.get("part_number") or "") if v)
                           or "Hot runner manifold (heated)", size=(ml, mw, mp - 30), color="std", drawing="none"))
         nz_line = _line(ctx["lines"], "Hot runner nozzle")
         locs = []
+        ctx["gates"] = []
         for cx, cy in cells:
-            zs = _hits(s, 0, 0)
-            ztop = max(zs) if zs else bb.zmax
-            locs.append((cx, cy, ztop))
-            tool = _bar((cx, cy, ztop - 0.01), (cx, cy, z_tc + 5), nd + 2)
-            cut(comps, ("A plate", "Cavity insert"), tool, "Hot-runner nozzle bore")
-        ctx["gates"] = [{"cell": (cx, cy), "x": 0.0, "y": 0.0, "z": z, "kind": "hot-runner nozzle"} for cx, cy, z in locs]
+            for a, b in drops:
+                zs = _hits(s, a, b)
+                ztop = max(zs) if zs else bb.zmax
+                locs.append((cx + a, cy + b, ztop))
+                tool = _bar((cx + a, cy + b, ztop - 0.01), (cx + a, cy + b, z_tc + 5), nd + 2)
+                cut(comps, ("A plate", "Cavity insert"), tool, "Hot-runner nozzle bore")
+                ctx["gates"].append({"cell": (cx, cy), "x": a, "y": b, "z": ztop, "kind": "hot-runner nozzle"})
+        if place:
+            ctx["gate_clash"] = _on_water(ctx, [(x, y) for x, y, _ in locs], (nd + 2) / 2)
         nl = z_tc + 5 - min(z for _, _, z in locs)
         comps.append(Comp(f"Hot runner nozzle Ø{nd:g}", cq.Solid.makeCylinder(nd / 2, nl), locs, kind="std", make=nz_line.get("make") or "",
                           std=" ".join(v for v in (nz_line.get("std_part") or "", nz_line.get("part_number") or "") if v) or
                           f"Hot runner nozzle Ø{nd:g} × {nl:.0f}", size=(nd, nd, nl), color="std", drawing="none"))
-        notes.append(f"Hot runner: manifold plate {mp:g} mm, {len(cells)} nozzle(s) gating on the top of the part.")
+        notes.append(f"Hot runner: manifold plate {mp:g} mm, {len(locs)} nozzle(s) gating on the top of the part.")
         return
     # stage 46: sizes from the Mould systems formulas (typed values win), else the Design rules
     sv = lambda k, d: mould_systems.value(ctx.get("systems"), k, d)
@@ -300,19 +322,21 @@ def _gating(ctx):
                           size=(ssd + 30, ssd + 30, sl), color="std", drawing="none"))
     else:
         hx, hy = 0.0, 0.0
-        if len(cells) == 1:
-            zs = _hits(s, 0, 0)
+        if len(cells) == 1 and _hits(s, 0, 0):           # a part closed in the middle: direct sprue, on the place chosen
+            zs = _hits(s, dx, dy)
             if zs:
                 gd = R("sprue_bush_d_mm") * 0.375
-                sprue_gate = _bar((0, 0, max(zs) - 0.01), (0, 0, pl + ctx["ha"] + 1), gd)
+                sprue_gate = _bar((dx, dy, max(zs) - 0.01), (dx, dy, pl + ctx["ha"] + 1), gd)
                 cut(comps, ("Cavity insert",), sprue_gate, "Direct sprue gate")
                 ctx.setdefault("feed", []).append(("Direct sprue gate", sprue_gate))
                 if ctx.get("tc"):        # stage 78b: and the sprue on up through the top clamp plate to the nozzle (shot 3D)
                     z0, z1 = ctx["z_tc"], ctx["z_tc"] + ctx["tc"]
                     ctx["feed"].append((f"Sprue Ø{R('sprue_top_d_mm', 4):g} - Ø{gd:g}",
-                                        cq.Solid.makeCone(gd / 2, R("sprue_top_d_mm", 4) / 2, z1 - z0, cq.Vector(0, 0, z0), cq.Vector(0, 0, 1))))
+                                        cq.Solid.makeCone(gd / 2, R("sprue_top_d_mm", 4) / 2, z1 - z0, cq.Vector(dx, dy, z0), cq.Vector(0, 0, 1))))
                 notes.append(f"Gate: direct sprue gate Ø{gd:g} on the top of the part.")
-                ctx["gates"] = [{"cell": cells[0], "x": 0.0, "y": 0.0, "z": max(zs), "kind": "direct sprue"}]
+                ctx["gates"] = [{"cell": cells[0], "x": dx, "y": dy, "z": max(zs), "kind": "direct sprue"}]
+                if place:
+                    ctx["gate_clash"] = _on_water(ctx, [(dx, dy)], R("sprue_bush_d_mm") / 2)
                 return
     gates = []
     for cx, cy in cells:
@@ -322,7 +346,7 @@ def _gating(ctx):
         side = bb.ylen if ux else bb.xlen                    # length of the side the gates are on
         for g in range(ngate):
             f = (g + 1) / (ngate + 1) - 0.5 if ngate > 1 else 0.0
-            gx_, gy_ = (ex, cy + f * side) if ux else (cx + f * side, ey)
+            gx_, gy_ = (ex, cy + f * side + dy) if ux else (cx + f * side + dx, ey)
             out = (gx_ + ux * 3, gy_ + uy * 3)
             runner = _bar((hx, hy, pl), (out[0], out[1], pl), rd)
             cut(comps, ("A plate", "B plate", "Cavity insert", "Core insert"), runner, f"Runner Ø{rd:.1f} on the parting plane")
@@ -779,6 +803,7 @@ def _eps(ctx):
     for name, z in (("Steam chamber back plate (cavity side)", z_top + ch), ("Steam chamber back plate (core side)", z_bot - ch - back)):
         comps.append(Comp(name, _box(0, 0, 0, L, W, back), [(-L / 2, -W / 2, z)], material=ctx["base_mat"], color="shoe",
                           size=(L, W, back), drawing="solid"))
+    place = ctx.get("place") or {}                                          # Next Rev. of Simulation 2: the guns moved
     guns = mould_systems.value(ctx.get("systems"), "fill_guns", None)       # stage 46: fill guns per cavity by formula
     if guns is None:
         nfill = int(_line(ctx["lines"], "Fill gun").get("quantity") or len(cells))
@@ -792,7 +817,7 @@ def _eps(ctx):
         for k in range(per):
             fx = ((k % cols_) + 0.5) / cols_ - 0.5
             fy = ((k // cols_) + 0.5) / max(1, math.ceil(per / cols_)) - 0.5
-            x, y = cx + fx * bb.xlen * 0.6, cy + fy * bb.ylen * 0.6
+            x, y = cx + fx * bb.xlen * 0.6 + float(place.get("dx") or 0), cy + fy * bb.ylen * 0.6 + float(place.get("dy") or 0)
             zs = _hits(s, x - cx, y - cy)
             if not zs:
                 continue

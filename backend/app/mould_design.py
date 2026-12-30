@@ -559,6 +559,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
         "cool_circuits": float(len(cooling)) if part_type != "eps" else 2.0,
         "circuit_len_mm": max((c["len_mm"] for c in cooling), default=0.0)}
     systems = mould_systems.compute(part_type, facts, part.get("material") or "", part.get("mould_typed") or {})
+    gate_mv = part.get("gate_place") or {}                     # Next Rev. of Simulation 2: the gate moved (mm, mould axes)
     # stage 78c R3: a die-casting die names its inserts "Cover die insert" / "Ejector die insert" in the BOM - before, the
     # design found no line, so its inserts carried no steel (and the FEA could not take the steel's allowed stress)
     cav_line, core_line = _line(lines, "Cavity insert", "Cover die insert"), _line(lines, "Core insert", "Ejector die insert")
@@ -687,8 +688,11 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
         TC.openings.append({"pts": A.openings[0]["pts"], "label": f"Insert pocket {pocket_l:g} × {pocket_w:g}, depth {ha - ta:.1f} "
                             "from the A-plate face", "tol": rules.text("fit_insert")})
     if sprue:
-        TC.hole(L / 2, W / 2, sprue_d, "fit", f"Ø{sprue_d:g} sprue bush seat")
-        A.hole(L / 2, W / 2, sprue_d * 0.75, "thru", f"Ø{sprue_d * 0.75:g} sprue bush body")
+        # a direct sprue goes where its gate is; with a runner the sprue stays in the middle of the mould
+        spx, spy = (float(gate_mv.get("dx") or 0), float(gate_mv.get("dy") or 0)) if (
+            len(cells) == 1 and val("v:hot_runner", 0) <= 0 and mould_features._hits(s, 0, 0)) else (0.0, 0.0)
+        TC.hole(L / 2 + spx, W / 2 + spy, sprue_d, "fit", f"Ø{sprue_d:g} sprue bush seat")
+        A.hole(L / 2 + spx, W / 2 + spy, sprue_d * 0.75, "thru", f"Ø{sprue_d * 0.75:g} sprue bush body")
     # clamp plate screws in the corners, moved along the edge until they are clear of the guide bush seat
     px, py = L / 2 - pe, W / 2 - pe
     need = bush_od / 2 + 0.8 * sd + 1.5
@@ -783,7 +787,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
                           [(x, y, z_ret) for x, y in rp], kind="std", make=rp_line.get("make") or "",
                           std=f"Return pin Ø{rpd:g} × {_round_up(rl, 5):g}", size=(rpd + 6, rpd + 6, rl), color="std", drawing="none"))
     if sprue:
-        _sprue_parts(comps, lines, sprue_d, ring_d, ta, tc, ha, z_tc)
+        _sprue_parts(comps, lines, sprue_d, ring_d, ta, tc, ha, z_tc, (spx, spy))
     if tc:
         _clamp_screws(comps, sd, corner, tc, L, W, z_tc)
     # process features: gates / runners / hot runner / shot sleeve / overflows, slides, lifters, EPS chambers, blow inserts
@@ -793,7 +797,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
            "z_tc": z_tc, "z_ret": z_ret, "ej_ret_h": ej_ret_h, "ejection": ejection, "pocket_w": pocket_w, "base_mat": base_mat,
            "base_make": base_make, "core_mat": km, "stack": z_tc + (tc or 0) - z_bc if tc else (pl + ta) - (pl - tb),
            "systems": systems, "cooling": cooling, "pocket_l": pocket_l, "side_holes": sp.get("side_holes") or [],
-           "split": sp}
+           "split": sp, "place": gate_mv}
     mould_features.apply(ctx)
     from . import mould_seats                    # every part that goes through a plate has its hole, every insert its screws
     mould_seats.apply(comps, sd, pl, notes, rules("screw_slender", 25))
@@ -808,6 +812,7 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     des["internals"] = {"pins_wanted": (nx * ny) if ejection else 0, "pins_placed": len(pins), "cool_wanted": tried, "cool_placed": len(chans)}
     des["systems"] = systems
     des["gates"] = ctx.get("gates") or []
+    des["gate_clash"] = ctx.get("gate_clash") or []
     des["cooling"] = [{k: v for k, v in c.items() if k != "xs"} for c in cooling]
     des["ops"] = sp["ops"]
     des["shrinkage"] = shr
@@ -842,17 +847,17 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     return des
 
 
-def _sprue_parts(comps, lines, sprue_d, ring_d, ta, tc, ha, z_tc):
+def _sprue_parts(comps, lines, sprue_d, ring_d, ta, tc, ha, z_tc, at=(0.0, 0.0)):
     sb_line = _line(lines, "Sprue bush")
     sb_len = ta + tc - ha if ha < ta else tc
     sb = cq.Workplane("XY").circle(sprue_d * 0.375).extrude(max(sb_len, 10)).union(
         cq.Workplane("XY").workplane(offset=max(sb_len, 10) - 10).circle(sprue_d / 2).extrude(10))
-    comps.append(Comp(f"Sprue bush Ø{sprue_d:g}", sb.val(), [(0.0, 0.0, z_tc + tc - max(sb_len, 10))], kind="std",
+    comps.append(Comp(f"Sprue bush Ø{sprue_d:g}", sb.val(), [(*at, z_tc + tc - max(sb_len, 10))], kind="std",
                       make=sb_line.get("make") or "", std=f"Sprue bush Ø{sprue_d:g} × {max(sb_len, 10):g}", size=(sprue_d, sprue_d, sb_len),
                       color="std", drawing="none"))
     lr_line = _line(lines, "Locating ring")
     comps.append(Comp(f"Locating ring Ø{ring_d:g}", cq.Workplane("XY").circle(ring_d / 2).circle(sprue_d / 2 + 2).extrude(10).val(),
-                      [(0.0, 0.0, z_tc + tc)], kind="std", make=lr_line.get("make") or "", std=f"Locating ring Ø{ring_d:g} × 10",
+                      [(*at, z_tc + tc)], kind="std", make=lr_line.get("make") or "", std=f"Locating ring Ø{ring_d:g} × 10",
                       size=(ring_d, ring_d, 10), color="std", drawing="none"))
 
 
@@ -951,13 +956,14 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     igw, igt = sv("ingate_width", rules("ingate_w_mm")), sv("ingate_thk", rw * 0.4)
     rd = sv("riser_dia", max(40.0, rules("riser_d_factor") * wall))
     sx = -(il / 2) + spd + 10
-    gating = []
-    for cx, cy in cells:
+    gating, gdy = [], float((part.get("gate_place") or {}).get("dy") or 0)       # the ingate moved along its side, sprue and runner with it
+    for cx, cy0 in cells:
+        cy = cy0 + gdy
         gx = cx + sx
         sprue = cq.Solid.makeCylinder(spd / 2, hc - 10, cq.Vector(gx, cy, pl + tp / 2), cq.Vector(0, 0, 1))
         runner = _box(gx, cy - rw / 2, pl + tp / 2, cx - bb.xlen / 2 - igw * 0.2, cy + rw / 2, pl + tp / 2 + rw)
         ingate = _box(cx - bb.xlen / 2 - igw * 0.2, cy - igw / 2, pl + tp / 2, cx - bb.xlen / 2 + 3, cy + igw / 2, pl + tp / 2 + min(igt, rw))
-        riser = cq.Solid.makeCylinder(rd / 2, max(rd * 1.5, 40), cq.Vector(cx, cy, cb.zmax + tp / 2 - 2), cq.Vector(0, 0, 1))
+        riser = cq.Solid.makeCylinder(rd / 2, max(rd * 1.5, 40), cq.Vector(cx, cy0, cb.zmax + tp / 2 - 2), cq.Vector(0, 0, 1))
         gating.append(sprue.fuse(runner).fuse(ingate).fuse(riser).clean())
     gl = _line(lines, "Gating & riser patterns")
     for k, g in enumerate(gating, start=1):
@@ -1024,7 +1030,7 @@ def foundry_design(part: dict, shape, tr: dict, axis: str = "z") -> dict:
     feed = [("Sprue, runner, ingate and riser", g.translate(cq.Vector(0, 0, -tp / 2))) for g in gating]
     # stage 80 R6: where the metal enters each casting (the ingate mouth at the casting edge on the parting plane) and the
     # riser on its top, in cavity coordinates - Simulation 2 (gate_from 'design') and Fix mould design use them
-    gates = [{"cell": (cx, cy), "x": round(-bb.xlen / 2, 2), "y": 0.0, "z": round(pl, 2), "kind": "ingate"} for cx, cy in cells]
+    gates = [{"cell": (cx, cy), "x": round(-bb.xlen / 2, 2), "y": gdy, "z": round(pl, 2), "kind": "ingate"} for cx, cy in cells]
     risers = [{"cell": (cx, cy), "x": 0.0, "y": 0.0, "z": round(bb.zmax, 2), "d_mm": round(rd, 1), "h_mm": round(max(rd * 1.5, 40), 1),
                "kind": "riser"} for cx, cy in cells]
     return {"feed": feed, "systems": systems, "ops": ops, "gates": gates, "risers": risers, "pl": pl, "name": f"Pattern equipment · {len(cells)} pattern{'s' if len(cells) > 1 else ''}", "key": "pattern", "components": order,

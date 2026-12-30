@@ -2759,7 +2759,8 @@ async function feaLoad(again) {
       <p><button type="button" class="btn btn-primary small" id="feFupShow" data-fea-fix-until-pass>Fix until pass…</button>
         <button type="button" class="btn btn-outline small" id="feFixShow" data-chosen="${r.to_correct || 0}">${r.to_correct ? `Correct the ${r.to_correct} line(s) marked Do correction` : "One correction only"} → tool design ${tdNo((r.design_rev || 0) + 1)}</button></p>
       <div id="feFupOut"></div><div id="feFixOut"></div></div>` : ""}
-    ${!r.fix_offered && r.undecided === 0 && bad.length && !open && bad.every((p) => p.decision?.decision === "risk") ? '<p class="status" data-fea-all-risk>Every failed line goes with risk: Tool BOM, cost and output are open.</p>' : ""}
+    ${!r.fix_offered && r.undecided === 0 && bad.length && !open && bad.every((p) => p.decision?.decision === "risk") ? '<p class="status" data-fea-all-risk>Every failed line goes with risk.</p>' : ""}
+    <div id="feOther"></div>
     <div id="feFupLast"></div>
     ${(r.corrections || []).length ? `<details class="card"><summary><b>Tool design revisions</b> · ${r.corrections.length} correction(s) after the strength check</summary>
       <div class="table-wrap"><table class="cost-table"><thead><tr><th>Tool design</th><th>Die</th><th>Before</th><th>After</th><th>Why</th><th>By</th></tr></thead><tbody>
@@ -2768,6 +2769,13 @@ async function feaLoad(again) {
         <td>${x.after.base ? `mould base ${esc(x.after.base)}, B plate ${fmt(x.after.b_plate_mm, 0)} mm` : x.after.b_plate_mm != null ? `B plate ${fmt(x.after.b_plate_mm, 0)} mm (thicker), ${esc(x.after.pillars)} pillars` : x.after.pillars != null ? `${esc(x.after.pillars)} support pillars Ø${fmt(x.after.pillar_d_mm, 0)} in ${esc(x.after.rows)} row(s), span ${fmt(x.after.span_mm, 0)} mm` : `shoe ${fmt(x.after.shoe_mm, 0)} mm on ${esc(x.after.parallels)} parallels, span ${fmt(x.after.span_mm, 0)} mm`}</td>
         <td class="note">${esc(x.why)}</td><td>${esc(h.by)}${h.note ? `<br/><span class="note">${esc(h.note)}</span>` : ""}</td></tr>`).join("")).join("")}
       </tbody></table></div></details>` : ""}`;
+  // the FEA is decided, but another failed check may still block the outputs (owner, 30 Dec 2026: "I decided, still output not completed")
+  if (bad.length && r.undecided === 0) api(`/api/parts/${pid}/gate`).then((g) => {
+    if (part?.id !== pid || !$("feOther")) return;
+    const other = g.blocked.filter((b) => b.step !== "fea").map((b) => `${b.label}${b.rev != null ? ` Rev.${String(b.rev).padStart(2, "0")}` : ""}`);
+    $("feOther").innerHTML = other.length ? window.RevTab?.banner({ blocked: g.blocked, warnings: [], message: `Your FEA decision is saved. The cost files and the output pack still wait for: ${other.join(" and ")}. Choose Fix or Go with risk there.` }) || ""
+      : g.blocked.length || open ? "" : '<p class="status">Tool BOM, cost and output are open.</p>';
+  }).catch(() => {});
   $("feFixShow")?.addEventListener("click", () => feaFixShow(pid, Number($("feFixShow").dataset.chosen) > 0));
   if (bad.length && !running) feaDecideWire(box, pid, bad);
   $("feFupShow")?.addEventListener("click", () => feaFixUntilPass(pid));

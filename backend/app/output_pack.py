@@ -190,6 +190,21 @@ def _same_auto(latest: dict, st: dict, auto_h: str) -> bool:
     return latest.get("auto_hash") == auto_h or saved_files.same_data(latest.get("state"), st, JOB_TABLES)
 
 
+def blocked_items(pack: dict) -> list:
+    """Files the pack could not make because a failed check waited for a decision. Such a pack is not complete: a decision (Go with
+    risk) is a record, not a change of the part's data, so the data alone would say "nothing changed" for ever."""
+    return [it for it in pack.get("items") or [] if it.get("status") == "n/a" and str(it.get("reason") or "").startswith("Blocked:")]
+
+
+def _decided(part_id: int, pack: dict) -> bool:
+    """The checks blocked files of this pack to its end, and block nothing now. (A pack that ended with open checks is not made again
+    by itself: that could go round for ever.)"""
+    if pack["status"] != "done" or not blocked_items(pack) or not (pack.get("gate") or {}).get("blocked"):
+        return False
+    from . import step_revs
+    return not step_revs.gate(part_id, user="output pack")["blocked"]
+
+
 def _row(r) -> dict:
     d = dict(r)
     for k in ("created_at", "started_at", "finished_at"):
@@ -315,7 +330,7 @@ def start(part_id: int, user: dict | None, auto: bool = False, force: bool = Fal
     latest = ps[0] if ps else None
     if latest and latest["status"] in ("queued", "running"):
         return _public(latest)
-    if latest and not force and latest["status"] == "done" and _same_auto(latest, st, auto_h):
+    if latest and not force and latest["status"] == "done" and _same_auto(latest, st, auto_h) and not blocked_items(latest):
         return _public(latest)
     g = _gate(part_id, pt)                  # stage 78b: a failed check without Go with risk blocks the pack (step_revs.Blocked)
     items = [dict(x, status="waiting") for x in catalogue(pt)]
@@ -1085,8 +1100,10 @@ def watch_once(now: float | None = None) -> list[int]:
         except Exception:  # noqa: BLE001 - a deleted part
             continue
         if _same_auto(ps[0], st, auto_h):
-            _PENDING.pop(part_id, None)
-            continue
+            if not _decided(part_id, ps[0]):
+                _PENDING.pop(part_id, None)
+                continue
+            auto_h += ":decided"
         seen = _PENDING.get(part_id)
         if not seen or seen[0] != auto_h:
             _PENDING[part_id] = (auto_h, now)

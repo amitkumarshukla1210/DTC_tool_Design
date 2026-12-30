@@ -620,7 +620,8 @@ def _close_risks(conn, part_id: int, rows: dict, who: str) -> None:
     for r in open_:
         hist = rows.get(r["step"]) or []
         later = [h for h in hist if h["rev"] > r["step_rev"]]
-        if later and later[-1]["result"] != "Fail":
+        # owner, 30 Dec 2026: a new revision of Simulation 1 / 2 that fails too needs its own decision (the FEA decides line by line)
+        if later and (later[-1]["result"] != "Fail" or r["step"] in ("sim1", "sim2")):
             conn.execute(db.risk_acceptances.update().where(db.risk_acceptances.c.id == r["id"]).values(
                 closed_at=_now(), closed_note=f"{LABEL[r['step']]} Rev{later[-1]['rev']:02d} {later[-1]['result']}"))
 
@@ -746,7 +747,7 @@ _GATE_MEMO: dict = {}
 GATE_MEMO_S = 120
 
 
-def gate(part_id: int) -> dict:
+def gate(part_id: int, user: str | None = None) -> dict:
     """The checks (Simulation 1, Simulation 2, FEA) on the part's current data, recorded: {blocked, risks, not_run, warnings,
     message}. Kept for GATE_MEMO_S while the part's data (runs included) and its risks are the same: the output pack asks for
     it before each cost file."""
@@ -759,7 +760,7 @@ def gate(part_id: int) -> dict:
     hit = _GATE_MEMO.get(part_id)
     if hit and hit[0] == key and time.time() - hit[1] < GATE_MEMO_S:
         return hit[2]
-    st = refresh(part_id, only=CHECKS)
+    st = refresh(part_id, user=user, only=CHECKS)
     g = _gate_from([s for s in st["steps"] if s["check"]])
     _GATE_MEMO[part_id] = (key, time.time(), g)
     return g

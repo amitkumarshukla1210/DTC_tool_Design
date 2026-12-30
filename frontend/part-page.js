@@ -69,6 +69,10 @@ window.PartTabs = (function () {
   function tabs() {
     const ps = panes();
     noSim2(ps);
+    ["sim", "sim2"].forEach((k) => {
+      decide(k, ps[k]);
+      window.NextRev?.draw(k, ps[k], steps && part && steps.part_id === part.id ? (steps.steps || []).find((x) => x.step === STEP[k]) : null);
+    });
     const ok = (k) => ["input", "bom", "files", "history"].includes(k) || (k === "revisions" && !part?.is_assembly) || has(ps[k]) || (k === "fea" && ps.fea.children.length);
     const shown = TABS.filter(([k]) => ok(k)).map(([k]) => k);
     if (!shown.includes(active)) active = "input";
@@ -94,6 +98,35 @@ window.PartTabs = (function () {
       <p>Simulation 2 checks how the material fills a mould. This part is not made in a mould that is filled, so there is nothing to calculate here.</p>
       <p class="note">${part.sheet ? "The forming and crack check of a press part is in Simulation 1." : "The checks of this part are in Simulation 1 and FEA analysis, as far as its process has them."}</p></div>`);
   }
+
+  // Simulation 1 / 2 failed: the decision stands on its own page (owner, 30 Dec 2026: "in sim2 there is no option to go with risk,
+  // I am stuck"; it was on the Revisions tab only). The FEA has its decision per line.
+  function decide(k, pane) {
+    const s = steps && part && steps.part_id === part.id ? (steps.steps || []).find((x) => x.step === STEP[k]) : null;
+    const l = s?.latest, sig = s && ["Fail", "Risk"].includes(s.state) ? `${part.id}|${s.state}|${l?.rev}|${s.risk?.id || ""}` : "";
+    const had = pane.querySelector("[data-decide]");
+    if ((had?.dataset.sig || "") === sig) return;
+    had?.remove();
+    if (!sig) return;
+    const name = `${esc(SUB[k])} ${no(l?.rev)}`;
+    pane.insertAdjacentHTML("afterbegin", s.state === "Fail" ? `<div class="card" data-decide="${k}" data-sig="${esc(sig)}"><b>${name} failed: your decision</b>
+      <p>${esc(l?.detail || s.now || "")}</p>
+      <p class="note">Correct it on this page, or go with the risk. Tool BOM, cost and output stay blocked until then.</p>
+      <label>Reason for going with the risk <input data-decide-why maxlength="500" placeholder="a few words, kept with your name and the date" /></label>
+      <p><button type="button" class="btn btn-primary small" data-decide-risk>Go with risk</button> <span class="note" data-decide-msg></span></p></div>`
+      : `<div class="card" data-decide="${k}" data-sig="${esc(sig)}"><b>${name}: you go with the risk. Saved.</b>
+      <p class="note">${esc(s.risk?.reason || "")} · ${esc(s.risk?.accepted_by || "")} · ${esc(String(s.risk?.accepted_at || "").slice(0, 16).replace("T", " "))}. This check blocks the next steps no more.</p></div>`);
+  }
+  document.addEventListener("click", async (e) => {
+    const box = e.target.closest("[data-decide-risk]")?.closest("[data-decide]");
+    if (!box) return;
+    const msg = box.querySelector("[data-decide-msg]"), reason = box.querySelector("[data-decide-why]").value.trim();
+    if (reason.length < 5) { msg.textContent = "Write the reason first (at least a few words)."; return; }
+    e.target.disabled = true;
+    msg.textContent = "Saving…";
+    try { setSteps(await window.DTC.api(`/api/parts/${part.id}/steps/${STEP[box.dataset.decide]}/risk`, { method: "POST", body: JSON.stringify({ reason }) })); }
+    catch (err) { msg.textContent = err.message; e.target.disabled = false; }
+  });
 
   // ---------- the revisions of the open step ----------
   const no = (n) => `Rev.${String(n ?? 0).padStart(2, "0")}`;

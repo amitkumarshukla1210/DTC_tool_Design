@@ -308,6 +308,11 @@ def outputs(part_id: int) -> dict:
         for k, it in enumerate(pk.get("items") or []):
             if it.get("status") == "done" and it["label"] not in older:
                 older[it["label"]] = (pk, k)
+    # a file that waited for a decision (failed check) is not "not possible": say which check, as it is now
+    gate = None
+    if latest and output_pack.blocked_items(latest):
+        from . import step_revs
+        gate = step_revs.gate(part_id)
     groups = []
     for col in ov["columns"]:
         items = []
@@ -321,6 +326,10 @@ def outputs(part_id: int) -> dict:
             if it:
                 state = {"done": "ready", "n/a": "not_possible", "failed": "failed"}.get(it.get("status"), it.get("status") or "unchecked")
                 reason = it.get("reason") or it.get("note") or ""
+                if gate is not None and it in output_pack.blocked_items(latest):
+                    names = " and ".join(b["label"] + (f" Rev.{b['rev']:02d}" if b["rev"] is not None else "") for b in gate["blocked"])
+                    state, reason = ("blocked", f"{names} failed: open it on the left and choose Fix or Go with risk") if names else (
+                        "unchecked", "The failed check is decided now. Press Make output pack to make this file.")
             link = f"/api/parts/{part_id}/{x['path']}" if x["kind"] == "get" else None
             pack_file = (f"/api/parts/{part_id}/output-packs/{latest['id']}/items/{it.get('n', list(done).index(x['label']))}"
                          if it and it.get("status") == "done" and latest else None)
@@ -346,7 +355,7 @@ def outputs(part_id: int) -> dict:
                           "tab": {"sim": "sim", "fea": "fea"}.get(x["group"]) if x["kind"] != "get" else None})
         groups.append({"key": col["key"], "label": col["label"], "items": items})
     every = [it for g in groups for it in g["items"]]
-    return {"part_id": part_id, "part_type": ov["part_type"], "groups": groups, "out_of_date": ov["out_of_date"],
+    return {"part_id": part_id, "part_type": ov["part_type"], "groups": groups, "out_of_date": ov["out_of_date"], "gate": gate,
             "files_ready": sum(1 for it in every if it["state"] == "ready"), "files_total": len(every),
             "files_with_file": sum(1 for it in every if it["pack_file"]),
             "files_earlier": sum(1 for it in every if it["earlier"]),

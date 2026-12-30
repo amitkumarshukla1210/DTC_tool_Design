@@ -131,7 +131,7 @@ window.PartExtra = (function () {
   });
 
   // ---------- Output: every file of the part's process ----------
-  const STATE = { ready: ["ok", "ready"], not_possible: ["na", "not possible"], failed: ["bad", "failed"], unchecked: ["", "not checked yet"] };
+  const STATE = { ready: ["ok", "ready"], not_possible: ["na", "not possible"], blocked: ["na", "waiting for your decision"], failed: ["bad", "failed"], unchecked: ["", "not checked yet"] };
   async function files() {
     const box = document.getElementById("ofBox");
     if (!box) return;
@@ -148,6 +148,7 @@ window.PartExtra = (function () {
       ${o.latest?.status === "queued" && o.latest.line_text ? `<p class="note of-line"><b>${esc(o.latest.line_text)}</b>
         ${o.latest.place > 1 ? ' <button type="button" class="btn btn-outline small" id="ofNext" title="Run this pack right after the one being made now">Make this pack next</button>' : ""}</p>` : ""}
       <p class="status" id="ofStatus"></p>
+      ${o.gate?.blocked?.length ? window.RevTab?.banner({ blocked: o.gate.blocked, message: o.gate.message, warnings: [] }) || "" : ""}
       <div class="of-groups">${o.groups.filter((g) => g.items.length).map((g) => `<section class="of-group"><h4>${esc(g.label)}</h4>
         ${g.items.map((it) => { const [c, w] = STATE[it.state] || ["", it.state];
           return `<div class="of-card ${c} of-${esc(it.band || "wait")}"><div><b>${esc(it.label)}</b><div class="note">${esc(w)}${it.pct != null ? ` · ${it.pct} %` : ""}${it.reason ? ` · ${esc(it.reason)}` : ""}</div>

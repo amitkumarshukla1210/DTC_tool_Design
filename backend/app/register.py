@@ -916,6 +916,8 @@ def update_part(part_id: int, data: dict, refresh: bool = True, direct: bool = F
         if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("cooling") and "cooling" not in (data.get("tool_inputs") or {}):
             # nor the cooling design in use: only its own Undo takes it out (sent empty)
             vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"cooling": old["tool_inputs"]["cooling"]}
+        if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("gate_place") and "gate_place" not in (data.get("tool_inputs") or {}):
+            vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"gate_place": old["tool_inputs"]["gate_place"]}      # nor the moved gate
         if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("inserts") and "inserts" not in (data.get("tool_inputs") or {}):
             vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"inserts": old["tool_inputs"]["inserts"]}      # nor the separate inserts in use
         changes = {k: {"old": old[k], "new": v} for k, v in vals.items() if not _same(old[k], v)}
@@ -2498,6 +2500,15 @@ def _tool_inputs(v, where):
             if ms:
                 out["mould_support"] = ms
             continue
+        if k == "gate_place":                    # the gate moved by Next Rev. of Simulation 2
+            from . import next_rev
+            try:
+                gp = next_rev.validate(val)
+            except (next_rev.NextRevError, TypeError, ValueError) as exc:
+                raise RegisterError(f"{where}: {exc}") from None
+            if gp:
+                out["gate_place"] = gp
+            continue
         if k == "mould_fix":                     # stage 80: the fixes of 'Fix mould design', tool design Rev n
             from . import mould_fix
             try:
@@ -2691,7 +2702,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
-        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, cooling=_cooling_in_use(d), inserts=_inserts_in_use(d),
+        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, gate_place=typed.get("gate_place") or {}, cooling=_cooling_in_use(d), inserts=_inserts_in_use(d),
         unscrew=_unscrew_input(found, typed, cavities or typed.get("cavities") or cap["cavities_per_tool"], part_type),
         stepped={"steps": int(found.get("steps") or 0), "step_mm": float(found.get("step_mm") or 0.0)},
         part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
@@ -4731,10 +4742,11 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
         axis = "z"
     if part_type == "blow":
         axis = blow_opening_axis(rev.get("geometry") or {}, axis)
-    from . import mould_systems
+    from . import mould_systems, next_rev
     density, _ = _density(d["material"])
     info = d | {"wall_mm": (rev.get("geometry") or {}).get("wall_mm"), "density_g_cm3": density,
-                "mould_typed": mould_systems.typed(part_id)}         # stage 46: facts and typed values of the Mould systems
+                "gate_place": next_rev.current(d.get("tool_inputs")),
+                "mould_typed": mould_systems.typed(part_id) | next_rev.typed(part_type, d.get("tool_inputs"))}         # stage 46: facts and typed values of the Mould systems
     try:
         des = (mould_design.foundry_design(info, shape, tr, axis)
                if part_type == "foundry" else mould_design.mould_design(info, shape, tr, part_type, axis))
@@ -4745,6 +4757,7 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
     from . import mould_fix                      # stage 80: the fixes of 'Fix mould design' (same tool design revision count)
     if part_type in mould_fix.TYPES:
         des = mould_fix.apply_design(des, mould_fix.current(d.get("tool_inputs")), des.get("ops"), part_type)
+    des["design_rev"] = max(int(des.get("design_rev") or 0), int(info["gate_place"].get("rev") or 0))
     from . import separate_inserts               # small pins, slots and ribs that can be parts of their own; cut out only when used
     des = separate_inserts.design(des, d, part_type)
     from . import drawing_data
@@ -4764,10 +4777,11 @@ def tool_design_state(part_id: int) -> str:
 
 def tool_design_changes(d: dict) -> list[dict]:
     """The corrections in the tool design, newest first: [{rev, by, what: [...]}] of every tool type."""
-    from . import die_support, mould_fix, mould_support
+    from . import die_support, mould_fix, mould_support, next_rev
     ti = d.get("tool_inputs") or {}
     out = []
-    for h in die_support.current(d.get("sheet_inputs"))["history"] + mould_support.current(ti)["history"] + mould_fix.current(ti)["history"]:
+    for h in die_support.current(d.get("sheet_inputs"))["history"] + mould_support.current(ti)["history"] + mould_fix.current(ti)["history"] \
+            + (next_rev.current(ti).get("history") or []):
         what = [f"{x.get('name') or x.get('key') or 'Tool'}: {x.get('why') or 'corrected'}" for x in h.get("dies") or []]
         what += [f"{x.get('label') or x.get('kind') or 'Fix'}{' at ' + str(x['where']) if x.get('where') else ''}" for x in h.get("fixes") or []]
         c = h.get("concept")

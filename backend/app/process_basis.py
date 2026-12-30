@@ -64,12 +64,16 @@ def _sim2_run(part_id: int, part_type: str, rev: str, check: bool = False) -> di
         rows = conn.execute(select(db.sim_runs.c.id, db.sim_runs.c.rev, db.sim_runs.c.summary, db.sim_runs.c.created_at)
                             .where(db.sim_runs.c.part_id == part_id, db.sim_runs.c.kind == "flow")
                             .order_by(db.sim_runs.c.id.desc())).mappings().all()
+        material = conn.execute(select(db.parts.c.material).where(db.parts.c.id == part_id)).scalar()
     sig = None
     for r in rows:
         if r["rev"] != rev:
             continue
         s = r["summary"] or {}
         st = s.get("settings") or {}
+        ran = (s.get("material") or {}).get("material")
+        if ran and material and ran != material:          # 30 Dec 2026: made with another grade: out of date
+            continue
         if part_type in DESIGN_GATE_TYPES:
             if st.get("gate_from") != "design":
                 continue
