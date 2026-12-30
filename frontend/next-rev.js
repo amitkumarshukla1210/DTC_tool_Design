@@ -10,14 +10,18 @@ window.NextRev = (() => {
   function draw(k, pane, step) {
     const l = step?.latest, had = pane.querySelector("[data-nextrev]");
     const sig = l && ["Pass", "Watch", "Fail", "Risk"].includes(step.state) ? `${page().id}|${l.rev}|${step.state}` : "";
-    if (jobs[key(k)]?.busy && had) return;
+    const next = `Rev.${String((l?.rev ?? -1) + 1).padStart(2, "0")}`;
+    if (jobs[key(k)]?.busy && had) {                 // running: the form stays, only the names follow
+      had.dataset.sig = sig;
+      had.querySelectorAll("[data-nr-next]").forEach((x) => { x.textContent = next; });
+      return;
+    }
     if ((had?.dataset.sig || "") === sig && had) return;
     had?.remove();
     if (!sig && !jobs[key(k)]) return;
-    const next = `Rev.${String((l?.rev ?? -1) + 1).padStart(2, "0")}`;
     const html = `<div class="card" data-nextrev="${k}" data-sig="${esc(sig)}">
-      <p><button type="button" class="btn btn-outline small" data-nr-open ${jobs[key(k)]?.busy ? "disabled" : ""}>Next Rev. and run (${next})</button>
-        <span class="note">Change something, then ${next} is made and run. The earlier revision and your decision are kept.</span></p>
+      <p><button type="button" class="btn btn-outline small" data-nr-open ${jobs[key(k)]?.busy ? "disabled" : ""}>Next Rev. and run (<span data-nr-next>${next}</span>)</button>
+        <span class="note">Change something, then <span data-nr-next>${next}</span> is made and run. The earlier revision and your decision are kept.</span></p>
       <div data-nr-form></div><div data-nr-job>${jobs[key(k)]?.html || ""}</div></div>`;
     const after = pane.querySelector("[data-decide]");
     if (after) after.insertAdjacentHTML("afterend", html); else pane.insertAdjacentHTML("afterbegin", html);
@@ -56,6 +60,8 @@ window.NextRev = (() => {
         ${esc(s.count_note)}</p><p>Or: ${fix}</p></form>`;
   }
 
+  const shown = (id, steps) => { if (page()?.id === id) window.PartTabs?.steps?.(steps); };
+
   async function run(k, form) {
     const id = page().id, data = Object.fromEntries(new FormData(form));
     const post = (url, body) => api(url, { method: "POST", body: JSON.stringify(body) });
@@ -63,6 +69,7 @@ window.NextRev = (() => {
       if (k === "sim") {
         say(id, k, '<p class="status">Changing the material and running Simulation 1…</p>', true);
         const r = await post(`/api/parts/${id}/next-rev/sim1`, { material: data.material });
+        shown(id, r.status);
         say(id, k, `<p class="status">${r.new_rev ? `Simulation 1 Rev.${String(r.rev).padStart(2, "0")} is made` : "Simulation 1 gives the same result, so no new Rev."} (${esc(r.was)} → ${esc(r.material)}).</p>`, false);
       } else {
         say(id, k, '<p class="status">Making the mould with the new gate and its cost…</p>', true);
@@ -75,6 +82,7 @@ window.NextRev = (() => {
           await new Promise((ok) => setTimeout(ok, 2000));
           j = await api(`/api/parts/${id}/sim-jobs/${j.id}`);
         }
+        shown(id, await api(`/api/parts/${id}/steps`));         // first the new Rev. on the page, then "ready"
         say(id, k, `<p class="status">${esc(done)} ${j.status === "done" ? "Simulation 2 is ready: see the new Rev. above." : `Simulation 2 did not finish: ${esc(j.error || j.status)}`}</p>`, false);
       }
       if (page()?.id === id) { await openPart(id); }

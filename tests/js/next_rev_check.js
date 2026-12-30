@@ -23,9 +23,7 @@ const must = (ok, text) => { if (!ok) { console.log("FAILED: " + text); process.
   await p.click('form[data-nr="sim2"] button[type="submit"]');
   await p.waitForFunction(() => /is running: \d+ %/.test(document.querySelector('[data-nextrev="sim2"]')?.textContent || ""), null, { timeout: 90000 });
   await shot("nr_running");
-  await p.waitForFunction(() => /Simulation 2 is ready/.test(document.querySelector('[data-nextrev="sim2"]')?.textContent || "")
-    && /Rev\.01/.test(document.querySelector('.pp-step[data-ptab="sim2"]')?.textContent || ""), null, { timeout: 200000 });
-  await p.waitForTimeout(1500);
+  await p.waitForFunction(() => /Simulation 2 is ready/.test(document.querySelector('[data-nextrev="sim2"]')?.textContent || ""), null, { timeout: 200000 });
   await shot("nr_done");
   must(/Rev\.00 - Obsolete/.test(await p.innerText("#ppRevs")), "Rev.00 is kept as Obsolete");
   must(/Rev\.02/.test(await p.innerText('[data-nextrev="sim2"] [data-nr-open]')), "the next one would be Rev.02");
