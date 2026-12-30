@@ -2470,11 +2470,12 @@ function tdBoxes(html) {
 function tdWorkingHtml(r) {
   const mins = Math.floor((r.seconds || 0) / 60);
   const text = r.by_pack
-    ? `Working… output pack ${esc(r.by_pack)} is making the tool design (${fmt(r.pct || 0, 0)} %). This tab fills in by itself when it is ready.`
+    ? `Working… output pack ${esc(r.by_pack)} is making the tool design. This tab fills in by itself when it is ready.`
     : `Working… designing the tool(s) in 3D${mins >= 1 ? ` (${mins} min so far)` : ""}. A large tool takes some minutes, only the first time:
        after that the design is kept. You can use the other pages meanwhile.`;
-  return `<p class="status" data-td-wait>${text}</p>
-    <div id="feBox" class="card" data-tab="fea"><h4>Strength check (FEA)</h4><p class="status" data-fea-wait>${text}</p>
+  const wait = r.by_pack ? `data-wait-pct="${Number(r.pct) || 0}"` : `data-wait-s="${Number(r.seconds) || 0}"`;       // the bar: wait-progress.js
+  return `<p class="status" data-td-wait ${wait}>${text}</p>
+    <div id="feBox" class="card" data-tab="fea"><h4>Strength check (FEA)</h4><p class="status" data-fea-wait ${wait}>${text}</p>
       <p class="note">The strength check needs the tool design; its table shows here by itself when the design is ready.</p></div>`;
 }
 function tdProblemHtml(msg) {
@@ -2488,6 +2489,8 @@ function tdProblemHtml(msg) {
 // software again I must click Run"); only a part without one asks the cavities and the machine first, as the button does
 window.PartTools = {
   async reopen(id) { await openPart(id); },              // the costs changed: the part is drawn again
+  // a button of the tab changed the design (separate inserts used / taken out): it is made again at once, nothing is asked
+  makeDesign() { return toolDesignLoad("again"); },
   async openDesign() {
     let kept = null;
     try { kept = (await api(`/api/parts/${part.id}/tool-design/kept`)).kept; } catch { kept = null; }
@@ -2728,7 +2731,7 @@ async function feaLoad(again) {
   const runText = stoppedLine ? `Start again · ${open} of ${all.length} lines` : some ? `Run strength check · ${open} of ${all.length} lines` : open ? "Run strength check" : "Run strength check again · all lines";
   const jobLine = !lj || lj.status === "stopped" ? stoppedLine : lj.status === "failed"
     ? `<p class="status error" data-fea-stopped>The last strength check stopped${lj.source && lj.source !== "job" ? ` (${esc(lj.source)})` : ""}: ${esc(lj.error || "no reason given")}</p>`
-    : `<p class="status">Strength check running: ${esc(lj.pct)} %${lj.text ? ` · ${esc(lj.text)}` : ""}. Each line is stored as soon as it is finished.
+    : `<p class="status" data-fea-running data-wait-pct="${Number(lj.pct) || 0}">Strength check running${lj.text ? ` · ${esc(lj.text)}` : ""}. Each line is stored as soon as it is finished.
       ${lj.id ? `<button type="button" class="btn btn-outline small" data-job-stop="${esc(lj.id)}">Stop</button>` : ""}</p>`;
   box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
     <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load: press tools - the press force on the part's outline; moulds - the melt load (Simulation 2 clamp × <code>fea_melt_load_factor</code>) on the outline and the rest of the machine force over the B plate's parting face; limits, steel data,
@@ -2769,7 +2772,7 @@ async function feaLoad(again) {
   if (bad.length && !running) feaDecideWire(box, pid, bad);
   $("feFupShow")?.addEventListener("click", () => feaFixUntilPass(pid));
   if (typeof feaFixUntilPassLast === "function") feaFixUntilPassLast(pid);     // stage 78c R3: the last Fix until pass
-  if (running) setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 15000);
+  if (running) setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 8000);
   const run = (body) => {
     $("feRun").disabled = true;
     $("feRunAll")?.remove();

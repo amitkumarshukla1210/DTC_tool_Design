@@ -138,7 +138,11 @@ def call(module: str, func: str, *args, progress=None):
                     raise RuntimeError(f"Its own process ended before it was ready (exit code {proc.exitcode}; most likely the PC ran "
                                        "out of memory). Try again.") from None
                 if msg[0] == "progress":
-                    progress(msg[1], msg[2])
+                    try:
+                        progress(msg[1], msg[2])
+                    except BaseException:                # Stop was pressed as this message came in: nothing may be left running
+                        _end(proc)
+                        raise
                 elif msg[0] == "done":
                     return msg[1]
                 else:

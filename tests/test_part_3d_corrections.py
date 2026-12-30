@@ -388,8 +388,7 @@ def test_core_insert_of_the_filleted_part_is_still_strength_checked(tmp_path, mo
     """Flow check sample insert_moulding: after Fix part 3D (draft + fillets, rev B) the FEA of the core insert failed:
     "Gmsh took more than 5 minutes". Root cause (real geometry, rev B core insert): where three fillets meet, the corner patch
     has a zero-length edge and Gmsh never finished meshing it (rev A core insert: 0.6 s). Fix: like a part Gmsh cannot mesh,
-    a part Gmsh is too slow on is checked on the flat-layer shape (only less steel: the safe side). Mesh time limited to 20 s
-    here so the test is quick; on the old code the check of this insert raises."""
+    a part Gmsh is too slow on is checked on the flat-layer shape (only less steel: the safe side)."""
     from pathlib import Path
     from types import SimpleNamespace
     from backend.app import fea
@@ -412,9 +411,21 @@ def test_core_insert_of_the_filleted_part_is_still_strength_checked(tmp_path, mo
     assert rev["rev"] == "B"
     des = designs[0][1]
     c = next(c for c in fea.targets(des, des["part_type"]) if c.name.lower().startswith("core insert"))
-    monkeypatch.setattr(fea, "MESH_SECONDS", 20)
     R = fea.rules(des["part_type"])
     job = (des, c, 800000.0, "test", None, (1e9, 1e9), R, "core insert rev B", c.shape, "", "k", None)
     res = fea._solve_one(job)
     assert not res.get("failed") and res["max_von_mises_mpa"] > 0
-    assert "flat layers" in res["mesh_note"]
+    # 30 Dec 2026: the corners are rounded in groups, so that corner has no zero-length edge any more: checked as designed
+    assert "flat layers" not in res["mesh_note"]
+    # and a shape Gmsh is too slow on is still checked, on its flat layers (less steel: it bends more; its peak stress can be lower)
+    real, asked = fea.check_part, []
+
+    def slow_once(shape, *a, **k):
+        asked.append(shape)
+        if len(asked) == 1:
+            raise fea.FeaError("Gmsh took more than 5 minutes")
+        return real(shape, *a, **k)
+    monkeypatch.setattr(fea, "check_part", slow_once)
+    layered = fea._solve_one(job)
+    assert not layered.get("failed") and "flat layers" in layered["mesh_note"] and len(asked) == 2
+    assert layered["max_deflection_mm"] >= res["max_deflection_mm"]

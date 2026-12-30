@@ -77,6 +77,7 @@ class ToolInput(mould.MouldInput):
     mould_support: dict = Field(default_factory=dict)  # stage 78c: support pillars under the B plate (FEA correction)
     mould_fix: dict = Field(default_factory=dict)      # stage 80: fixes of 'Fix mould design' (vents, overflows, coolers …)
     cooling: dict = Field(default_factory=dict)        # cooling design in use (cooling_design.py): {vars, cycle_s}
+    inserts: dict = Field(default_factory=dict)        # separate inserts in use (separate_inserts.py): {vars}
     unscrew: dict = Field(default_factory=dict)        # R6 stage 82b: {cores, turns, drive, why} of the unscrewing cores
     stepped: dict = Field(default_factory=dict)        # R6 stage 82d: {steps, step_mm} of the stepped parting line
 
@@ -371,6 +372,11 @@ class _Run:
             value = float(((i.cooling or {}).get("vars") or {}).get(name) or 0)
             t.add_input(nid, cooling_design.VARS[name][0], value, cooling_design.VARS[name][1],
                         {"type": "register", "note": "Cooling design in use" if i.cooling else "No cooling design in use"})
+        elif name.startswith("ins_"):                 # the separate inserts in use (separate_inserts.VARS); 0 = not used
+            from . import separate_inserts
+            value = float(((i.inserts or {}).get("vars") or {}).get(name) or 0)
+            t.add_input(nid, separate_inserts.VARS[name][0], value, separate_inserts.VARS[name][1],
+                        {"type": "register", "note": "Separate inserts in use" if i.inserts else "No separate inserts in use"})
         elif name.startswith("mf_"):                  # stage 80 / R6: fixes of Fix mould design (mould_fix.VARS)
             from . import mould_fix
             fx = i.mould_fix or {}

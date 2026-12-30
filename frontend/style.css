@@ -195,3 +195,8 @@ tr.tf-hidden { display: none; }
 .pk-thumb { display: block; margin-bottom: 6px; }
 .pk-thumb img.thumb, .pk-thumb span.thumb { width: 72px; height: 72px; object-fit: contain; border-radius: 6px; background: var(--grey-light);
   display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted, #667); }
+/* a waiting line of any tab: its bar and percent (wait-progress.js) */
+.wp { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 400; }
+.wp progress { width: min(320px, 60%); height: 10px; }
+.wp b { white-space: nowrap; }
+.pp-tile .wp { font-size: 12px; margin-top: 2px; } .pp-tile .wp progress { width: 60px; } .pp-tile .wp small { display: none; }

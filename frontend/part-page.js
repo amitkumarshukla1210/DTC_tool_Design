@@ -404,7 +404,7 @@ window.PartTabs = (function () {
           ${ex ? ' · <span class="badge badge-example">EXAMPLE rates</span>' : ""}</p>
         <label class="pp-rev" title="The rates of this month are used in every cost of the part">Month <select id="ppMonth" data-no-search>${window.DTC.monthOptions(p.cost_month, rmMeta.month)}</select></label>
         <label class="pp-rev">Revision <select id="ppRev">${p.revisions.map((r) => `<option value="${r.id}" ${r.id === (rev || p.current_revision_id) ? "selected" : ""}>Rev ${esc(r.rev)}${r.id === p.current_revision_id ? " (current)" : ""}</option>`).join("")}</select></label></div>
-      <div class="pp-tiles">${tiles.map(([l, v, t]) => `<button type="button" class="pp-tile" data-ptab="${t}"><span>${esc(l)}</span><b>${esc(v)}</b></button>`).join("")}</div>`;
+      <div class="pp-tiles">${tiles.map(([l, v, t]) => `<button type="button" class="pp-tile" data-ptab="${t}"><span>${esc(l)}</span><b${v === "working…" ? ' data-wait="Part cost"' : ""}>${esc(v)}</b></button>`).join("")}</div>`;
     if ($("ppTabs").children.length) tabs();        // the part cost arrives later: its revisions
   }
   function procName(code) {

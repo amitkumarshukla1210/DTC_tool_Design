@@ -2514,6 +2514,35 @@ def parts_cooling_file(part_id: int, kind: str):
     return Response(data, media_type=media[kind], headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+# ---------- separate pins, slots and ribs of a mould (separate_inserts.py) ----------
+
+def _inserts(fn):
+    from . import separate_inserts
+    try:
+        return fn(separate_inserts)
+    except (separate_inserts.InsertError, register.RegisterError, register.ToolNotApplicable) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/api/parts/{part_id}/separate-inserts")
+def parts_inserts(part_id: int):
+    """What can be separate, what stays solid and why, the cost and the repair cost. Changes nothing."""
+    return _inserts(lambda s: s.state(part_id))
+
+
+@app.post("/api/parts/{part_id}/separate-inserts/{action}")
+def parts_inserts_action(part_id: int, action: str):
+    """use = "Use separate inserts" (mould cost and tool design); undo = back to solid steel."""
+    if action not in ("use", "undo"):
+        raise HTTPException(404, "Unknown action.")
+    return _inserts(lambda s: s.use(part_id, action == "use"))
+
+
+@app.get("/api/parts/{part_id}/separate-inserts/view.html")
+def parts_inserts_view(part_id: int):
+    return Response(_inserts(lambda s: s.view_html(part_id)), media_type="text/html")
+
+
 # ---------- shrinkage of a part, and the moulded part against the part (shrinkage.py, mould_compare.py) ----------
 
 @app.get("/api/parts/{part_id}/shrinkage")

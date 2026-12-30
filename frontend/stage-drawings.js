@@ -3,7 +3,7 @@
 window.StageDrawings = (function () {
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
   const n1 = (v, d = 1) => (v == null ? "—" : Number(v).toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const block = () => '<div id="sgBox" data-making><p class="note">Making the stages of this part. The first time can take a minute; after that they open at once.</p></div>';
+  const block = () => '<div id="sgBox" data-making><p class="note">Making the stages of this part… The first time can take a minute; after that they open at once.</p></div>';
 
   function view(p, file, type, name, text) {
     const src = encodeURIComponent(`/api/parts/${p.id}/stage-drawings/${file}`);

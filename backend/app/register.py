@@ -916,6 +916,8 @@ def update_part(part_id: int, data: dict, refresh: bool = True, direct: bool = F
         if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("cooling") and "cooling" not in (data.get("tool_inputs") or {}):
             # nor the cooling design in use: only its own Undo takes it out (sent empty)
             vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"cooling": old["tool_inputs"]["cooling"]}
+        if "tool_inputs" in vals and (old["tool_inputs"] or {}).get("inserts") and "inserts" not in (data.get("tool_inputs") or {}):
+            vals["tool_inputs"] = dict(vals["tool_inputs"] or {}) | {"inserts": old["tool_inputs"]["inserts"]}      # nor the separate inserts in use
         changes = {k: {"old": old[k], "new": v} for k, v in vals.items() if not _same(old[k], v)}
         if "process" in changes:
             from . import scope
@@ -2468,6 +2470,13 @@ def _tool_inputs(v, where):
     for k, val in v.items():
         if val in (None, "", {}):
             continue
+        if k == "inserts":                       # the separate inserts in use ("Use separate inserts")
+            from . import separate_inserts
+            try:
+                out["inserts"] = separate_inserts.validate(val)
+            except separate_inserts.InsertError as exc:
+                raise RegisterError(f"{where}: {exc}") from None
+            continue
         if k == "cooling":                       # the cooling design in use ("Use this cooling design")
             from . import cooling_design
             try:
@@ -2620,6 +2629,11 @@ def _cooling_in_use(d: dict) -> dict:
     return cooling_design.applied(d) if (d.get("tool_inputs") or {}).get("cooling") else {}
 
 
+def _inserts_in_use(d: dict) -> dict:
+    from . import separate_inserts
+    return separate_inserts.applied(d) if (d.get("tool_inputs") or {}).get("inserts") else {}
+
+
 def _tool_compute_live(part_id: int, country: str | None = None, cavities: int | None = None, capture: dict | None = None,
                        patch: dict | None = None) -> dict:
     d = part_detail(part_id, with_rm=False)
@@ -2675,7 +2689,7 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     inp = tool_cost.ToolInput(
         annual_volume=cap["inputs"]["annual_volume"], programme_years=cap["inputs"]["programme_years"],
         bom=typed.get("bom") or {}, learned=learned, overrides=(d.get("trace_overrides") or {}).get("tool") or {},
-        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, cooling=_cooling_in_use(d),
+        mould_support=typed.get("mould_support") or {}, mould_fix=typed.get("mould_fix") or {}, cooling=_cooling_in_use(d), inserts=_inserts_in_use(d),
         unscrew=_unscrew_input(found, typed, cavities or typed.get("cavities") or cap["cavities_per_tool"], part_type),
         stepped={"steps": int(found.get("steps") or 0), "step_mm": float(found.get("step_mm") or 0.0)},
         part_type=part_type, cavities=cavities or typed.get("cavities") or cap["cavities_per_tool"],
@@ -4727,6 +4741,8 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
     from . import mould_fix                      # stage 80: the fixes of 'Fix mould design' (same tool design revision count)
     if part_type in mould_fix.TYPES:
         des = mould_fix.apply_design(des, mould_fix.current(d.get("tool_inputs")), des.get("ops"), part_type)
+    from . import separate_inserts               # small pins, slots and ribs that can be parts of their own; cut out only when used
+    des = separate_inserts.design(des, d, part_type)
     from . import drawing_data
     return d, rev, drawing_data.attach(part_id, clamping.add([(1, des)], part_type))
 

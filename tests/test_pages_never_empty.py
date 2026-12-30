@@ -236,7 +236,8 @@ def test_while_the_output_pack_makes_the_design_the_tab_says_so():
   await toolDesignLoad();
   out.td = els.tdOut.innerHTML;
 """)
-    assert "Working… output pack Rev.02 is making the tool design (40 %)" in _text(out["td"])
+    assert "Working… output pack Rev.02 is making the tool design" in _text(out["td"])
+    assert out["td"].count('data-wait-pct="40"') == 2          # 30 Dec 2026: the % is a bar now (wait-progress.js), on both tabs
 
 
 def test_a_design_that_could_not_be_made_says_why_in_both_tabs_with_try_again():

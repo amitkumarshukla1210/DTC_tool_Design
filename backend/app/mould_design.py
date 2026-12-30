@@ -224,6 +224,42 @@ def side_holes(s, bb, pl: float, close_mm: float, step_mm: float, margin: float 
     return out
 
 
+def top_holes(s, bb, pl: float) -> list:
+    """The holes seen right through a part along the opening direction, out of its inside (a hole in the top of a cover): each joins
+    the inside to the outside. Returns [{"slab": thin closing plate at the outside end of the narrowest place of the hole, "z": its
+    top, "centre": (x, y)}]: there the pin of the core meets the cavity (shut-off)."""
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    if not _has_inside(s, bb, pl):
+        return []
+    cut = _Slicer(s)
+
+    def rings(g):
+        return [Polygon(r) for q in (g.geoms if hasattr(g, "geoms") else [g]) if q.geom_type == "Polygon" for r in q.interiors]
+    shadow = unary_union([q.buffer(1e-4) for q in (Polygon(tri) for tri in cut.v[cut.t][:, :, :2]) if q.area > 1e-9])
+    inside = unary_union(rings(cut.at(pl + max(0.5, 0.02 * (bb.zmax - pl)))))
+    levels = [pl + (bb.zmax - pl) * (k + 0.5) / 200 for k in range(200)]
+    around = [rings(cut.at(z)) for z in levels]
+    step = levels[1] - levels[0]
+    out = []
+    for q in rings(shadow):
+        c = q.representative_point()
+        if q.area < 0.1 or not inside.contains(c):
+            continue
+        narrow = [(z, r) for z, rs in zip(levels, around) for r in rs if r.contains(c) and r.area <= 1.05 * q.area + 0.05]
+        if not narrow:
+            continue
+        z, r = narrow[-1]
+        thick = min(0.5, step * len(narrow) / 2)
+        top = min(bb.zmax, z + step / 2)
+        if top < bb.zmax - step:                       # it widens above (a countersink): the narrow place itself, not the step
+            top = z
+        slab = _prism(r.buffer(0.2, join_style=2, mitre_limit=5), top - thick, top)
+        if slab is not None:
+            out.append({"slab": slab, "z": top, "centre": (c.x, c.y)})
+    return out
+
+
 def _cavity_first(solids, il: float, iw: float) -> list:
     """The pieces of the upper block, the cavity first: the piece that reaches the sides of the insert (il × iw), then by
     volume."""
@@ -234,12 +270,13 @@ def _cavity_first(solids, il: float, iw: float) -> list:
 
 
 def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, backing: float, middle: bool = False,
-                      close_mm: float = 0.0, step_mm: float = 1.0) -> dict:
+                      close_mm: float = 0.0, step_mm: float = 1.0, shut_top: bool = True) -> dict:
     """Core and cavity of one cavity (also the punch and die of a drawing die).
 
     The part (× 1 + shrink) is turned so its opening direction is +Z and its open side is down; the parting plane is the
     bottom of the part (middle = through the middle, blow moulds). cavity = upper block − part; core = lower block − part
-    + whatever the part encloses above the parting plane."""
+    + whatever the part encloses above the parting plane. shut_top = a hole through the top is shut off by the core (moulds, not
+    press dies: there the piercing die makes the holes, close_pierced_holes)."""
     s = _orient(shape.copy(), axis)             # the copy has no picture mesh: with one the part is measured 0.1 mm off and floats over the parting plane
     ops = [("orient", axis)]                    # stage 46: how the model was moved, to map design points back (to_model)
     if shrink:
@@ -276,7 +313,14 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
         if len(fp) > 1:
             s, pieces, bb = f, fp, f.BoundingBox()
             ops.append(("flip", H))
-    side = []
+    side, shuts, part = [], [], s
+    if not middle and len(pieces) == 1:
+        # 30 Dec 2026: a hole through the top joins the inside to the outside too. It is closed for the split; the steel in it
+        # belongs to the core, whose pin meets the cavity there
+        shuts = top_holes(s, bb, pl) if shut_top else []
+        if shuts:
+            s = s.fuse(*[h["slab"] for h in shuts]).clean()
+            pieces = _cavity_first(upper.cut(s).Solids(), il, iw)
     if not middle and len(pieces) == 1 and close_mm > 0:
         # stage 78d: holes through the side walls join the inside of the part to the outside, so the block was one piece and
         # the inside of the part went to the cavity. The holes are closed for the split; the steel in each hole is a side
@@ -315,6 +359,11 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
                                  "steel in each is a side core on a slide.")
             else:
                 side = []
+    s = part
+    if shuts and len(pieces) > 1:
+        plugs = [q for h in shuts for q in h["slab"].cut(s).intersect(upper).Solids()]
+        pieces = [pieces[0], pieces[1].fuse(*pieces[2:], *plugs).clean()]
+        notes.append(f"{len(shuts)} hole(s) through the top of the part: formed by pins of the core that shut off on the cavity.")
     cavity = pieces[0]
     core = lower.cut(s) if middle or pl > bb.zmin + 1e-6 else lower
     enclosed = None
@@ -484,9 +533,15 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     # cooling channels in the inserts, kept clear of the part
     cd = rules("cooling_d_mm")
     depth = rules("cooling_depth_factor") * cd
-    chans, tried = [], 0
+    chans, tried, feet, shifted = [], 0, [], 0
+    if part_type in ("plastic", "die_casting"):              # 30 Dec 2026: thin pins of the core: lines and ejector pins keep clear
+        from . import separate_inserts
+        feet = separate_inserts.posts(core, pl, part_type)
     for z, half in ((bb.zmax + depth, "cavity"), (pl - depth if pl - depth > pl - hb + cd else pl - hb / 2, "core")):
         for y in (-iw / 4, iw / 4):
+            if half == "core" and feet:
+                y0, y = y, separate_inserts.clear_line(y, cd, feet, part_type)
+                shifted += y != y0
             cyl = cq.Solid.makeCylinder(cd / 2, il + 2, cq.Vector(-il / 2 - 1, y, z), cq.Vector(1, 0, 0))
             tried += 1
             if cyl.intersect(s).Volume() > 1e-6:
@@ -596,13 +651,23 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     max_pins = rules("ejector_max_pins", 48)
     pitch = max(pitch, (bb.xlen * bb.ylen / max_pins) ** 0.5)          # large parts: fewer, bigger-spaced pins
     nx, ny = max(2, int(bb.xlen // pitch)), max(1, int(bb.ylen // pitch))
+    moved = 0
     for i in range(nx):
         for j in range(ny):
             x = bb.xmin + bb.xlen * (i + 0.5) / nx
             y = bb.ymin + bb.ylen * (j + 0.5) / ny
             ztop = _ray_top(s, x, y, pl - hb - 1)
+            if feet and ztop is not None:              # 30 Dec 2026: not beside (or in) a thin pin of the core
+                place = separate_inserts.clear_place(x, y, epd, feet, part_type, pitch / 2, lambda a, b: _ray_top(s, a, b, pl - hb - 1))
+                if place and place != (x, y):
+                    (x, y), moved = place, moved + 1
+                    ztop = _ray_top(s, x, y, pl - hb - 1)
             if ztop is not None and ztop > pl - hb:
                 pins.append((x, y, ztop))
+    if shifted:
+        notes.append(f"{shifted} cooling line(s) of the core moved sideways, away from thin pins of the core.")
+    if moved:
+        notes.append(f"{moved} ejector pin(s) per cavity moved away from thin pins of the core.")
     if len(pins) < 2:
         notes.append("Ejector pins: fewer than 2 found under the part - place them by hand.")
     ej_ret_h, ej_h = tej / 2, tej / 2
