@@ -3030,6 +3030,18 @@ checks the design, not a real moulding: no warpage, no sink marks. It runs in th
 
 Tests: `tests/test_shrinkage.py`.
 
+## Adding and opening a part without waiting (31 Dec 2026)
+
+A part with curved faces took about a minute to add and to open: the search for slides (`side_actions.py`) ran inside both.
+
+- **Adding** (3D file or Excel): the part is in the list at once; `cost_later.py` works out its costs behind, one part after the other. The
+  list says "working…" and fills in the numbers. Parts still to do are kept in `storage/costs_to_do.json`, so closing the app loses nothing.
+- **Opening**: name and picture at once (`GET /api/parts/{id}?brief=true`), steps and costs when ready. A part still waiting goes first.
+- **The search for slides** is kept on disk per 3D file, also over a restart or an update that does not change the search. It stops looking at a
+  direction as soon as that direction can not win; the slides, strokes and costs are the same as before.
+
+Tests: `tests/test_fast_import.py`.
+
 ## Separate pins, slots and ribs, and progress in % (30 Dec 2026)
 
 **Separate inserts** (Tool design tab, `separate_inserts.py`; plastic moulds and die casting dies, Step 1 of 4). A small or a tall and thin

@@ -50,6 +50,8 @@ def master_data_copy(tmp_path, monkeypatch, request):
     # the parts of a strength check are checked one after the other (stage 77o checks them side by side in the app; the
     # test that checks that turns it on itself), so a test sees them in page order
     monkeypatch.setenv("DTC_FEA_PARALLEL", "1")
+    # the costs of an imported part are worked out at once in the tests (tests/test_fast_import.py turns "behind" on itself)
+    monkeypatch.setenv("DTC_COSTS_LATER", "0")
     # stage 78b: out-of-date steps are not run again by themselves in the tests (the test of that turns it on)
     monkeypatch.setenv("DTC_AUTO_RERUN", "0")
     # Root cause of a test that failed only after two others (test_step_revisions): every test has a new empty project

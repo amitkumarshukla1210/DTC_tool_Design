@@ -54,7 +54,7 @@ const picked = new Map(), deleteNote = () => {};
 async function api(url) { return answer(url); }
 async function init() { return initAnswer(); }
 """ + _block(PARTS, "function listNote(") + _block(PARTS, "const retryButton", ";\n") + _block(PARTS, "async function start(") \
-        + _block(PARTS, "async function search(") + """
+        + _block(PARTS, "let costTimer = 0;") + _block(PARTS, "async function search(") + """
 const out = {};
 (async () => {
 """ + script + """
@@ -78,6 +78,16 @@ def test_the_parts_list_says_loading_then_shows_the_parts():
 """)
     assert "Loading parts…" in _text(out["loading"]) and out["count"] == "Loading…"
     assert 'data-id="5"' in out["done"] and "OM00123" in out["done"]
+
+
+def test_a_part_whose_costs_are_still_worked_out_says_so():
+    out = _parts("""
+  answer = () => Promise.resolve({ total: 2, rows: [{ id: 5, part_code: "OM00123", name: "Filter", costing: true }, { id: 6, part_code: "OM00124", name: "Cap" }] });
+  await search();
+  out.rows = els.table.innerHTML.split("<tr").filter((x) => x.includes("data-id="));
+  clearTimeout(costTimer);
+""")
+    assert out["rows"][0].count("working…") == 2 and "working…" not in out["rows"][1]
 
 
 def test_a_parts_list_that_cannot_load_says_why_and_try_again_loads_it():

@@ -252,7 +252,7 @@ $("commitForm").addEventListener("submit", async (e) => {
     const r = await api(`/api/import/${manifest.token}/commit`, { method: "POST", body: JSON.stringify(body) });
     status($("commitStatus"), `Done: ${r.created} new parts, ${r.new_revisions} new revisions, ${r.unchanged} unchanged (already up to date)` +
       (r.inserts_linked ? `, ${r.inserts_linked} insert link${r.inserts_linked === 1 ? "" : "s"}.` : "."), "ok");
-    $("commitStatus").insertAdjacentHTML("beforeend", ` <a class="link" href="/parts?project=${body.project_id}">Open the parts →</a>`);
+    $("commitStatus").insertAdjacentHTML("beforeend", `${r.costs_to_do ? " The costs are being worked out now; you can go on." : ""} <a class="link" href="/parts?project=${body.project_id}">Open the parts →</a>`);
     const lead = famLead();
     if ($("famOn").checked && lead && FAM_MODES[lead.pt]) {
       const key = lead.tr.dataset.key;
