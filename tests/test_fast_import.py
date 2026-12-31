@@ -1,5 +1,6 @@
 """Adding and opening a part does not wait for its costs (owner's request, 31 Dec 2026: "loading part, importing part from 3D and add
 to part list taking too much time"). A made-up part; every test does what a user does."""
+import json
 import threading
 
 import cadquery as cq
@@ -88,7 +89,27 @@ def test_one_part_that_fails_does_not_stop_the_next(tmp_path, monkeypatch):
     cost_later._file().parent.mkdir(parents=True, exist_ok=True)
     cost_later._file().write_text('[{"id": 1, "reason": "x"}, {"id": 2, "reason": "x"}]')
     cost_later.resume()                                                           # what the app start does
-    assert cost_later.ready(2, 30) and done == [2] and cost_later.to_do() == [] and not cost_later._file().exists()
+    assert cost_later.ready(2, 30) and cost_later.ready(1, 30)                    # part 2 may go first: it was asked for
+    assert done == [2] and cost_later.to_do() == [] and not cost_later._file().exists()
+
+
+def test_closing_the_app_while_it_starts_loses_no_part(monkeypatch):
+    go, kept, save = threading.Event(), [], cost_later._save
+
+    def saved():
+        save()
+        f = cost_later._file()
+        kept.append({x["id"] for x in json.loads(f.read_text())} if f.exists() else set())
+    monkeypatch.setenv("DTC_COSTS_LATER", "1")
+    monkeypatch.setattr(register, "refresh_costs", lambda ids, why: go.wait(30))
+    monkeypatch.setattr(cost_later, "_save", saved)
+    cost_later._file().parent.mkdir(parents=True, exist_ok=True)
+    cost_later._file().write_text('[{"id": 1, "reason": "x"}, {"id": 2, "reason": "y"}, {"id": 3, "reason": "x"}]')
+    cost_later.resume()                                                           # what the app start does
+    before = list(kept)                                                           # no part is worked out yet
+    go.set()
+    assert all(cost_later.ready(i, 30) for i in (1, 2, 3))
+    assert before and all(k == {1, 2, 3} for k in before), before
 
 
 def test_the_search_for_slides_is_made_once_per_3d_file(tmp_path, monkeypatch):

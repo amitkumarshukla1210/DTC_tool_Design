@@ -44,15 +44,20 @@ def refresh(part_ids, reason: str) -> list[int]:
     if os.environ.get("DTC_COSTS_LATER", "1").strip() == "0":
         register.refresh_costs(ids, reason)
         return []
+    _add([(i, reason) for i in ids])
+    return ids
+
+
+def _add(rows) -> None:
+    """All of them in one step: the file never holds only some of the parts still to do."""
     with _COND:
         have = {x["id"] for x in _TODO}
-        _TODO.extend({"id": i, "reason": reason, "ctx": contextvars.copy_context()} for i in ids if i not in have)
+        _TODO.extend({"id": i, "reason": why, "ctx": contextvars.copy_context()} for i, why in rows if i not in have)
         _save()
-        if ids and not _WORKER:
+        if rows and not _WORKER:
             t = threading.Thread(target=_work, name="costs-later", daemon=True)
             _WORKER.append(t)
             t.start()
-    return ids
 
 
 def _work() -> None:
@@ -90,5 +95,4 @@ def resume() -> None:
         rows = json.loads(_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    for r in rows:
-        refresh([int(r["id"])], str(r["reason"]))
+    _add([(int(r["id"]), str(r["reason"])) for r in rows])
