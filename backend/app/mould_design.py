@@ -451,7 +451,7 @@ def _ring(pts, cent):
     if len(np.unique((ang // 10).astype(int))) < 34:              # not all round
         return None
     z = cent[:, 2]
-    helix = float(np.ptp(z)) > 0.5
+    helix = float(np.ptp(z)) > 0.5 and _climbs(pts, ctr)
     pitch = None
     if helix:
         gaps = []
@@ -464,6 +464,24 @@ def _ring(pts, cent):
     return {"centre": [float(ctr[0]), float(ctr[1])], "r_min": float(r.min()), "r_max": float(r.max()),
             "z0": float(pts[:, 2].min()), "z1": float(pts[:, 2].max()), "helix": helix,
             "pitch": round(pitch, 2) if pitch else None}
+
+
+def _climbs(pts, ctr) -> bool:
+    """A thread: going once round the axis its lower edge climbs all the way (or falls all the way: left hand) and jumps back once
+    per start. A round face that only slopes (a cone, the waist of a cup) has its lower edge at one height, a groove that is not
+    level climbs one half and falls the other (31 Dec 2026: both were read as a thread)."""
+    import numpy as np
+    n = 24
+    at = (np.degrees(np.arctan2(pts[:, 1] - ctr[1], pts[:, 0] - ctr[0])) % 360 // (360 / n)).astype(int) % n
+    low = np.full(n, np.nan)
+    for b in range(n):
+        if np.any(at == b):
+            low[b] = pts[at == b, 2].min()
+    low = low[~np.isnan(low)]
+    if len(low) < n * 0.75 or np.ptp(low) < 0.3:
+        return False
+    step = np.diff(np.r_[low, low[0]])
+    return max(int((step > 0.01).sum()), int((step < -0.01).sum())) >= 0.8 * len(low)
 
 
 def _rot(p, axis: str, deg: float):
