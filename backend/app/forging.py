@@ -583,12 +583,12 @@ def pick_press(proc: dict, need_t: float) -> dict:
     return ok[0]
 
 
-def run(part_id: int, country: str | None = None) -> dict:
+def run(part_id: int, country: str | None = None, patch: dict | None = None) -> dict:
     """Forging line, press, heating and die of a forged part, traced; shaped like a tool cost result so it is stored as one."""
-    from . import register
+    from . import forging_inserts, register
     from .piece_cost import graft
     from .tool_cost import examples
-    d = register.part_detail(part_id, with_rm=False)
+    d = register.part_detail(part_id, with_rm=False) | (patch or {})      # patch = what-if, nothing stored
     rev = d["revisions"][0] if d["revisions"] else None
     if not rev or not rev["file_id"]:
         raise ForgingError("This part has no 3D file yet. Upload a revision.")
@@ -655,7 +655,7 @@ def run(part_id: int, country: str | None = None) -> dict:
         "heat_treat_on": flag("heat_treat_on"), "shot_blast_on": flag("shot_blast_on"),
         "annual_volume": ((volume or p.get("annual_volume") or 0), "parts/yr", {"type": "register", "note": vnote}),
         "programme_years": (float(years), "years", {"type": "register", "note": "Programme years of the part, else Parameters"}),
-    }
+    } | forging_inserts.items(d)
     names, missing = {}, []
     inputs = [r for r in setup["formula_inputs"] if r["scope"] == SCOPE]
     if not inputs:

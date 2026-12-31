@@ -3053,12 +3053,25 @@ the reason, when it is large or long, or when another opening, a screw or the ed
 - Progressive against stage dies, and clubbed against single dies, are compared without the buttons, like with like.
 - Drawings: a round part now shows its outer lines in the side views (`tool_drawings._round_sides`).
 
+**Forging dies** (`forging_inserts.py`, Step 3 of 4). Small pins of the finisher and blocker dies (top and bottom) get the same shoulder
+insert as a mould pin; a large strong post stays solid, the trim die stays one plate, its punches were separate already. The forging formula
+`die_set_cost` now adds `ins_cost`, which is 0 until **Use separate inserts**. If you wrote your own `die_set_cost`, it is not touched and the
+page says that the insert cost is missing in it.
+
+**Fin dies** (`fin_buttons.py`, Step 3 of 4; the block stands on the Tool cost tab under the fin die). Punches, pierce buttons and louver sets
+were separate already; the holes of the draw, ironing and reflare stations were cut into the sub-die plate. Each hole gets its own button, with
+spare buttons and spare punches. Where two buttons would be too close, or a button too near the edge, the hole stays in the plate, with the reason.
+
+- Limits, hours and spares are Design rules / Formula inputs / BOM lines of part type forging and fin (Example).
+- A strength check of a fin die made without the buttons is shown as out of date when they are used, and the other way round.
+- The drawing of a separate insert shows the hardness of its steel (Tool materials), also in moulds and die casting dies.
+
 **Progress in %** (`frontend/wait-progress.js`, on every page): every waiting line ("Working…", "Making…", "Calculating…") gets a bar. A
 background job shows its own number. Where the server cannot tell, the bar says **about n %**, from the time the same work took before in
 this browser, and never 100 % before the work is done. A new tab needs only `class="status"` or `"note"` and such a text; a real number
 goes in `data-wait-pct`. The strength check (`fea._Steady`) now moves during one part by the time that part took before.
 
-Tests: `tests/test_separate_inserts.py`, `tests/test_die_buttons.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.
+Tests: `tests/test_separate_inserts.py`, `tests/test_die_buttons.py`, `tests/test_forging_inserts.py`, `tests/test_fin_buttons.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.
 
 ## Go with risk, then the outputs (30 Dec 2026)
 

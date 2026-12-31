@@ -869,7 +869,7 @@ class _FinDieRun(_Run):
         return out
 
 
-def die_cost(s: dict, bom: dict | None = None, overrides: dict | None = None) -> dict:
+def die_cost(s: dict, bom: dict | None = None, overrides: dict | None = None, inserts: dict | None = None) -> dict:
     """The fin die cost of a spec; bom / overrides = the part's own tool BOM changes and 'for this part only' corrections."""
     pattern = pattern_row(s["pattern"])
     mat = _density(s["material"])
@@ -878,7 +878,8 @@ def die_cost(s: dict, bom: dict | None = None, overrides: dict | None = None) ->
     stroke_g = foil_w * feed * s["foil_t_mm"] * float(mat["density_g_cm3"]) / 1000
     inp = ToolInput(part_type=PART_TYPE, cavities=1, part_length_mm=feed, part_width_mm=foil_w, part_height_mm=s["foil_t_mm"],
                     part_weight_g=stroke_g, material=s["material"], country=s["country"] or None, as_of=s.get("as_of") or None,
-                    tools_count=s["tools_count"], warranty=s["warranty"], annual_volume=0, programme_years=s["programme_years"], bom=bom or {}, overrides=overrides or {})
+                    tools_count=s["tools_count"], warranty=s["warranty"], annual_volume=0, programme_years=s["programme_years"], bom=bom or {}, overrides=overrides or {},
+                    inserts=inserts or {})
     try:
         return _FinDieRun(inp, s, pattern).run()
     except ToolCostError as exc:

@@ -2659,11 +2659,11 @@ def _tool_compute_live(part_id: int, country: str | None = None, cavities: int |
     if part_type == "machined":
         return _machining_compute(part_id, d, country)
     if part_type == "forging":
-        return _forging_compute(part_id, d, country)
+        return _forging_compute(part_id, d, country, patch)
     if part_type == "fin":                           # stage 60: the fin die of a fin pack
         from . import fin_die, fin_design, fin_part
         try:
-            return fin_part.tool(part_id, country)
+            return fin_part.tool(part_id, country, patch)
         except (fin_part.FinPartError, fin_die.FinDieError, fin_design.ReadError, ValueError) as exc:
             raise ToolNotApplicable(str(exc)) from None
     try:
@@ -2780,11 +2780,11 @@ def _machining_compute(part_id: int, d: dict, country: str | None) -> dict:
     return r
 
 
-def _forging_compute(part_id: int, d: dict, country: str | None) -> dict:
+def _forging_compute(part_id: int, d: dict, country: str | None, patch: dict | None = None) -> dict:
     """Forged parts (stage 71a): press, heating and forging die, stored like a tool cost version."""
     from . import forging
     try:
-        r = forging.run(part_id, country)
+        r = forging.run(part_id, country, patch)
     except forging.ForgingError as exc:
         raise ToolNotApplicable(str(exc)) from None
     rev = d["revisions"][0]
@@ -4726,6 +4726,8 @@ def _tool_designs_make(part_id: int, key: str | None = None) -> tuple[dict, dict
             out = forging_die.designs(d, rev, shape, tr)
         except tool_design.DesignError as exc:
             raise RegisterError(str(exc)) from None
+        from . import forging_inserts            # small pins of the impression that can be parts of their own; cut out only when used
+        out = forging_inserts.design(out, d)
         if key:
             out = [(k, des) for k, des in out if des["key"] == key]
             if not out:
