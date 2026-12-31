@@ -23,7 +23,7 @@ from shapely.geometry import Point, Polygon
 from shapely.geometry.polygon import orient
 from shapely.ops import unary_union
 
-from . import station_plan
+from . import geometry, station_plan
 from .geometry import box
 
 COLOR_IN, COLOR_OUT = (0.75, 0.78, 0.82), (0.35, 0.55, 0.8)
@@ -607,7 +607,7 @@ def _drawn_sizes(z: Sizes, sh: Shapes, s, st: dict):
     for f in sh.closed.Faces():
         g = f.geomType()
         if g == "CYLINDER":
-            c = f._geomAdaptor().Cylinder()
+            c = geometry.cylinder(f)
             dz = abs(c.Axis().Direction().Z())
             r = c.Radius()
         elif g == "TORUS":

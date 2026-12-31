@@ -21,7 +21,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-from . import fin_die, mould_db
+from . import fin_die, geometry, mould_db
 
 EXAMPLE = "EXAMPLE - typical fin die practice: replace with your toolroom's value"
 # Design rules of part type fin (stage 58): proposal of the die size and drawing tolerances (EXAMPLE until replaced)
@@ -141,7 +141,7 @@ def read_step(path: str) -> dict:
     for f in shape.Faces():
         gt = f.geomType()
         if gt == "CYLINDER":
-            s = f._geomAdaptor().Cylinder()
+            s = geometry.cylinder(f)
             ax, loc = s.Axis().Direction(), s.Location()
             d = {"x": abs(ax.X()), "y": abs(ax.Y()), "z": abs(ax.Z())}
             if d[normal] > 0.95:                            # holes and collars run across the plate

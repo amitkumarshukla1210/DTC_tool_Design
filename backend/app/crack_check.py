@@ -19,7 +19,7 @@ import math
 
 from shapely.geometry import LineString, Point, Polygon
 
-from . import formula, master_data, mould_db, station_plan
+from . import formula, geometry, master_data, mould_db, station_plan
 
 GREEN, AMBER, RED = "green", "amber", "red"
 FEATURES = ("bend", "draw", "corner", "flange", "hole", "lip")
@@ -130,8 +130,8 @@ def _corners(shape, depth: float, t: float = 0.0) -> list[float]:
         if f.geomType() != "CYLINDER":
             continue
         try:
-            a = f._geomAdaptor().Cylinder().Axis().Direction()
-            r = f._geomAdaptor().Cylinder().Radius()
+            cyl = geometry.cylinder(f)
+            a, r = cyl.Axis().Direction(), cyl.Radius()
         except Exception:  # noqa: BLE001 - not a plain cylinder
             continue
         d = (a.X(), a.Y(), a.Z())

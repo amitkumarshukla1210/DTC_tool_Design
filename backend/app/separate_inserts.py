@@ -19,7 +19,9 @@ import math
 from . import mould_db
 
 MOULDS = ("plastic", "die_casting")
-TYPES = MOULDS + ("sheet_metal", "forging", "fin")          # press dies: die_buttons.py, forging dies: forging_inserts.py, fin dies: fin_buttons.py
+CASTS = ("eps", "blow", "foundry")                          # Step 4: aluminium EPS / blow moulds and foundry patterns, cast_inserts.py
+BLOCKS = MOULDS + CASTS                                     # pins that stand on a block: found and cut out here
+TYPES = BLOCKS + ("sheet_metal", "forging", "fin")          # press dies: die_buttons.py, forging dies: forging_inserts.py, fin dies: fin_buttons.py
 EX = "EXAMPLE - replace with your mould-shop practice"
 HALVES = {"core": ("Core insert",), "cavity": ("Cavity insert",)}
 
@@ -69,6 +71,10 @@ VARS = {      # name: (label, unit, sample)
 }
 
 
+KINDS = ("Separate inserts are worked out for injection moulds, die-casting dies, press dies, forging dies, fin dies, EPS moulds, blow moulds "
+         "and foundry pattern sets.")
+
+
 class InsertError(ValueError):
     pass
 
@@ -83,17 +89,22 @@ def seed() -> dict:
             if (pt, name) not in have:
                 d["design_rules"].append({"part_type": pt, "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
                 n += 1
-    from . import die_buttons, fin_buttons, forging_inserts
+    from . import cast_inserts, die_buttons, fin_buttons, forging_inserts
     for pt, m in (("sheet_metal", die_buttons), ("forging", forging_inserts), ("fin", fin_buttons)):
         for name, v, unit, desc in m.RULES:
             if (pt, name) not in have:
                 d["design_rules"].append({"part_type": pt, "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
                 n += 1
+    for pt, name, v, unit, desc in cast_inserts.rule_rows():
+        if (pt, name) not in have:
+            d["design_rules"].append({"part_type": pt, "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
+            n += 1
     have = {(r["part_type"], r["element"]) for r in d["bom_elements"]}
     note = EX + ". 0 until 'Use separate inserts' is pressed."
     for pt, row, text in [(pt, r, note) for pt in MOULDS for r in BOM] + [("sheet_metal", r, die_buttons.EX + ". 0 until 'Use separate inserts' is pressed.")
                                                                             for r in die_buttons.BOM] + [("fin", r, fin_buttons.EX + ". 0 until 'Use separate inserts' is pressed.")
-                                                                            for r in fin_buttons.BOM] + [("die_casting", SMALL, EX + ". Tool features → Small inserts per cavity.")]:
+                                                                            for r in fin_buttons.BOM] + [("die_casting", SMALL, EX + ". Tool features → Small inserts per cavity.")] \
+            + [(pt, r, cast_inserts.EX + ". 0 until 'Use separate inserts' is pressed.") for pt in cast_inserts.TYPES for r in cast_inserts.bom(pt)]:
         if (pt, row["element"]) not in have:
             d["bom_elements"].append(_B | {"part_type": pt, "is_example": True, "notes": text} | row)
             n += 1
@@ -187,6 +198,27 @@ def posts(core, pl: float, part_type: str) -> list:
             (f["w"] <= R["ins_small_mm"] or (f["w"] <= R["ins_tall_width_mm"] and f["h"] >= R["ins_tall_ratio"] * f["w"]))]
 
 
+def feet(block, face: float, up: int, part_type: str) -> list:
+    """The feet of the thin pins standing on (up 1) or hanging from (up -1) a block, in its own coordinates: a steam vent keeps clear of
+    them (cast_inserts.py). [] when the Design rules of the separate inserts are not there yet."""
+    try:
+        R = rules(part_type)
+        return [f["poly"] for f in _standing(block, face, up, R) if f["l"] <= R["ins_len_max_mm"] and
+                (f["w"] <= R["ins_small_mm"] or (f["w"] <= R["ins_tall_width_mm"] and f["h"] >= R["ins_tall_ratio"] * f["w"]))]
+    except InsertError:
+        return []
+
+
+def clear_of(x: float, y: float, d: float, feet_: list, part_type: str) -> bool:
+    """A round part Ø d at (x, y) leaves room for the shank and the shoulder of every thin pin."""
+    if not feet_:
+        return True
+    from shapely.geometry import Point
+    R = rules(part_type)
+    need = d / 2 + R["ins_shoulder_mm"] + R["ins_wall_mm"] + 0.5
+    return all(q.distance(Point(x, y)) >= need for q in feet_)
+
+
 def clear_line(y: float, d: float, feet: list, part_type: str) -> float:
     """A cooling line along X at y, moved sideways by up to its own diameter so that it is clear of the thin pins above it; y itself
     when it is clear, or when no place is (then those pins stay solid)."""
@@ -240,7 +272,7 @@ def _bend(f: dict, d, R: dict) -> float:
     return R["ins_side_mpa"] * b * f["h"] ** 2 / 2 / z
 
 
-def _blocker(comps, probe, at) -> str:
+def _blocker(comps, probe, at, other: str = "a cooling line, a pocket or the edge of the insert") -> str:
     """What a shank would meet: the pin or screw that is there, else a cooling line, a hole or the edge."""
     for c in comps:
         if c.kind != "std":
@@ -252,13 +284,37 @@ def _blocker(comps, probe, at) -> str:
                 continue
             if s.intersect(probe).Volume() > 1e-3:
                 return "the " + c.name[0].lower() + c.name[1:]
-    return "a cooling line, a pocket or the edge of the insert"
+    return other
 
 
 def _halves(des: dict, part_type: str) -> dict:
-    """The parts of the tool the pins stand on: core and cavity insert of a mould, bottom and top half of a forging die."""
-    from . import forging_inserts
+    """The parts of the tool the pins stand on: core and cavity insert of a mould, bottom and top half of a forging die, the blocks /
+    halves of an EPS or blow mould and each pattern and core box of a foundry pattern set (cast_inserts.py)."""
+    from . import cast_inserts, forging_inserts
+    if part_type in CASTS:
+        return cast_inserts.halves(des, part_type)
     return forging_inserts.halves(des) if part_type == "forging" else HALVES
+
+
+def _up(half: str, part_type: str) -> int:
+    if part_type in CASTS:
+        from . import cast_inserts
+        return cast_inserts.up(half)
+    return 1 if half == "core" else -1
+
+
+def _std_in(comps, probe, at) -> str:
+    """The bought-out part a shank would run into although no hole is cut for it in the block (an EPS steam vent), else ""."""
+    name = _blocker(comps, probe, at)
+    return name if name.startswith("the ") else ""
+
+
+def _material(part_type: str) -> tuple[str, str]:
+    """(material, hardness) of the made inserts: the material of the round insert BOM row of this tool type (master data)."""
+    t = mould_db.tables()
+    code = next((r["material_code"] for r in t["bom_elements"] if r["part_type"] == part_type and r["element"].startswith("Round insert")
+                 and MARK in r["element"] and r.get("material_code")), STEEL) if part_type in CASTS else STEEL
+    return code, next((r["hardness"] or "" for r in t["tool_materials"] if r["code"] == code), "")
 
 
 def find(des: dict, part_type: str) -> dict:
@@ -275,7 +331,7 @@ def find(des: dict, part_type: str) -> dict:
         own = [c for c in comps if c.kind == "made" and c.name.startswith(names)]
         if not own:
             continue
-        up = 1 if half == "core" else -1
+        up = _up(half, part_type)
         blocks = [(c, loc) for c in own for loc in c.locs]
         cell = lambda loc: min(ref.locs, key=lambda q: math.hypot(q[0] - loc[0] - c0.x, q[1] - loc[1] - c0.y))
         c0 = own[0].shape.BoundingBox().center
@@ -284,12 +340,23 @@ def find(des: dict, part_type: str) -> dict:
         bb = body.BoundingBox()
         back = bb.zmin if up > 0 else bb.zmax
         face = rb.zmin if up > 0 else rb.zmax                    # behind this level there is no moulding face
+        cast = part_type in CASTS
+        if cast:
+            from . import cast_inserts
+            if part_type == "foundry":                             # a pattern or core box: its own foot / inside roof
+                face = cast_inserts.face(body, half)
         taken = []
         for f in sorted(_standing(body, face, up, R), key=lambda x: (round(x["shaft"].centroid.x, 1), round(x["shaft"].centroid.y, 1))):
+            if cast and cast_inserts.pattern(half) and abs(f["base"] - face) < 0.05:
+                continue                                           # it stands on the match plate: it is the pattern itself
+            if cast and cast_inserts.at_edge(f["poly"], bb):
+                continue                                           # the wall of the block beside the part, not a pin
             d = _round(f["shaft"])
             c = f["shaft"].centroid
             row = {"half": half, "x": round(c.x, 2), "y": round(c.y, 2), "w": round(d or f["w"], 2), "l": round(d or f["l"], 2), "h": round(f["h"], 1),
-                   "round": bool(d), "visible": half == "cavity"}
+                   "round": bool(d), "visible": cast_inserts.visible(part_type, half) if cast else half == "cavity"}
+            if cast:
+                row["where"] = cast_inserts.label(part_type, half).capitalize()
             small = f["w"] <= R["ins_small_mm"]
             tall = f["w"] <= R["ins_tall_width_mm"] and f["h"] >= R["ins_tall_ratio"] * f["w"]
             if not (small or tall):
@@ -307,11 +374,22 @@ def find(des: dict, part_type: str) -> dict:
                       list(f["poly"].minimum_rotated_rectangle.buffer(0.02, join_style=2).exterior.coords)[:-1]]}
             sho_z = back + up * R["ins_shoulder_h_mm"]
             deep = face if (f["base"] - face) * up > 0 else f["base"]
+            if (deep - back) * up < 0.1:                           # a pattern: the shank starts at its foot, behind it is the match plate
+                deep = f["base"] - up * 1.0                        # (the foot of the pin is known to a slice: keep 1 mm short of it)
             probes = [_solid(sh, back, deep, R["ins_wall_mm"]), _solid(sh, back, f["base"] - up * 0.3), _solid(sh, back, sho_z, R["ins_shoulder_mm"] + R["ins_wall_mm"])]
             why = ""
+            short = lambda p: any(b.intersect(p).Volume() < p.Volume() - max(0.05, 1e-4 * p.Volume()) for b in placed)
+            if cast and not cast_inserts.pattern(half) and (f["base"] - face) * up > 0 and short(probes[1]):
+                # a pin on a curved face (the side of a bottle): the moulding face round its foot falls away, so the shank goes up to
+                # the lowest moulding face only; the insert then carries the bit of curved face round its foot (a parting line only)
+                probes[1] = _solid(sh, back, face - up * 0.3)
             for p in probes:
-                if any(b.intersect(p).Volume() < p.Volume() - max(0.05, 1e-4 * p.Volume()) for b in placed):
-                    why = f"No room for the shank: {_blocker(comps, p, at)} is in the way or nearer than {R['ins_wall_mm']:g} mm."
+                if short(p):
+                    why = f"No room for the shank: {_blocker(comps, p, at, cast_inserts.other(part_type, half)) if cast else _blocker(comps, p, at)} is in the way or nearer than {R['ins_wall_mm']:g} mm."
+                    break
+                hit = _std_in(comps, p, at) if cast else ""
+                if hit:
+                    why = f"No room for the shank: {hit} is in the way or nearer than {R['ins_wall_mm']:g} mm."
                     break
             if not why:
                 near = next((t for t in taken if probes[2].intersect(t["probe"]).Volume() > 1e-3 or probes[0].intersect(t["shank"]).Volume() > 1e-3), None)
@@ -321,17 +399,27 @@ def find(des: dict, part_type: str) -> dict:
                 out["solid"].append(row | {"why": why + " It stays in the solid steel."})
                 continue
             stress = _bend(f, d, R)
-            row |= {"id": f"{'K' if half == 'core' else 'C'}{len(taken) + 1}", "shank": sh, "shank_text": f"Ø{sh['d']:g}" if sh["d"] else "%.1f × %.1f mm" % _size(f["poly"]),
-                    "back": back, "shoulder_z": sho_z, "tip": f["top"], "why": "Small" if small else "Tall and thin", "stress_mpa": round(stress),
+            ids = out.setdefault("_n", {})
+            pre = cast_inserts.prefix(half) if cast else "K" if half == "core" else "C"
+            ids[pre] = ids.get(pre, 0) + 1
+            row |= {"id": f"{pre}{ids[pre]}", "shank": sh, "shank_text": f"Ø{sh['d']:g}" if sh["d"] else "%.1f × %.1f mm" % _size(f["poly"]),
+                    "back": back, "shoulder_z": sho_z, "tip": f["top"], "why": "Small" if small else "Tall and thin",
+                    "stress_mpa": round(stress) if R["ins_side_mpa"] else None,
                     "weak": stress > R["ins_stress_mpa"], "std": bool(sh["d"]) and sh["d"] in STD_PIN}
             taken.append({"id": row["id"], "probe": probes[2], "shank": _solid(sh, back, f["base"] - up * 0.3)})
             body_ = _cut_out(body, row, up, R)
             if body_ is None:
                 taken.pop()
-                out["solid"].append({k: row[k] for k in ("half", "x", "y", "w", "l", "h", "round", "visible")} | {"why": "Its shape could not be cut out as one piece. It stays in the solid steel."})
+                ids[pre] -= 1
+                out["solid"].append({k: row[k] for k in ("half", "x", "y", "w", "l", "h", "round", "visible", "where") if k in row}
+                                    | {"why": "Its shape could not be cut out as one piece. It stays in the solid steel."})
                 continue
             row["cm3"] = round(body_[0].Volume() / 1000, 3)
             out["inserts"].append(row)
+    out.pop("_n", None)
+    if part_type in CASTS:                                      # aluminium blocks and patterns, not steel
+        for r in out["solid"]:
+            r["why"] = r["why"].replace("in the solid steel", "solid").replace("no steel for", "no metal for")
     _kinds(out["inserts"])
     return out
 
@@ -387,12 +475,14 @@ def split(des: dict, found: dict, part_type: str) -> dict:
     comps = [copy.copy(c) for c in des["components"]]
     ref = next(c for c in comps if c.kind == "ref")
     made: dict = {}
-    forged = part_type == "forging"
-    hard = next((r["hardness"] or "" for r in mould_db.tables()["tool_materials"] if r["code"] == STEEL), "")
+    forged, cast = part_type == "forging", part_type in CASTS
+    metal, hard = _material(part_type)
+    if cast:
+        from . import cast_inserts
     for half, names in _halves(des, part_type).items():
         rows = [r for r in found["inserts"] if r["half"] == half]
-        up = 1 if half == "core" else -1
-        body_word = f"{'bottom' if half == 'core' else 'top'} die" if forged else f"{half} insert"
+        up = _up(half, part_type)
+        body_word = f"{'bottom' if half == 'core' else 'top'} die" if forged else cast_inserts.label(part_type, half) if cast else f"{half} insert"
         for c in [c for c in comps if rows and c.kind == "made" and c.name.startswith(names)]:
             b = c.shape.BoundingBox().center
             cells = [min(ref.locs, key=lambda q: math.hypot(q[0] - loc[0] - b.x, q[1] - loc[1] - b.y)) for loc in c.locs]
@@ -411,10 +501,12 @@ def split(des: dict, found: dict, part_type: str) -> dict:
                     first.locs += locs
                     continue
                 made[r["kind"]] = Comp(
-                    f"Separate insert {r['kind']} ({body_word if forged else half})", pin.translate(tuple(-v for v in org)), locs, material=STEEL, hardness=hard, color="hard",
+                    f"Separate insert {r['kind']} ({body_word if forged or cast else half})", pin.translate(tuple(-v for v in org)), locs, material=metal, hardness=hard, color="hard",
                     size=(pb.xlen, pb.ylen, pb.zlen), drawing="solid",
                     notes=[f"Shank {r['shank_text']}, held by its shoulder from the back of the {body_word}; to change it take the {body_word} off its holder" if forged else
+                           f"Shank {r['shank_text']}, held by its shoulder from the back of the {body_word}; {cast_inserts.change(part_type, half)}" if cast else
                            f"Shank {r['shank_text']}, held by its shoulder from the back of the {half} insert; to change it take the {half} insert out",
+                           f"Shank fit H7/g6, tip flush as the 3D model, {metal} as the {body_word}, not hardened. Drawn without clearance" if cast else
                            "Shank fit H7/g6, tip flush as the 3D model, hardened. Drawn without clearance",
                            "One flat on the shoulder against turning" if r["shank"]["d"] and not r["round"] else "Round: it may turn" if r["round"] else "Its shape keeps it from turning"]
                           + ([f"Standard pin size {r['shank_text']}"] if r["std"] else [])
@@ -429,7 +521,7 @@ def split(des: dict, found: dict, part_type: str) -> dict:
 
 def design(des: dict, d: dict, part_type: str) -> dict:
     """The mould design with what can be separate (des["inserts"]); cut out only when "Use separate inserts" was pressed."""
-    if part_type not in MOULDS:
+    if part_type not in BLOCKS:
         return des
     try:
         found = find(des, part_type)
@@ -493,7 +585,7 @@ def _part(part_id: int) -> tuple[dict, str]:
 
 def _design(part_id: int) -> dict:
     from . import register
-    return next(x for _, x in register.tool_designs(part_id)[2] if x.get("key") == "mould")
+    return next(x for _, x in register.tool_designs(part_id)[2] if x.get("key") in ("mould", "pattern"))       # pattern: foundry
 
 
 def _found(part_id: int, pt: str) -> dict:
@@ -554,6 +646,9 @@ def _money(part_id: int, d: dict, value: dict, pt: str) -> dict:
     hard = sum(x["inr"] for x in new if x["element"].startswith("Insert hardening"))      # hardened alone: the whole charge again
     out = {"note": "", "tool_now_inr": was["value_inr"], "tool_new_inr": now["value_inr"], "tool_add_inr": now["value_inr"] - was["value_inr"], "lines": new,
            "repair_solid_inr": sum(steel) / cav + sum(work) / (2 * cav), "repair_separate_inr": one / n + hard if n else None}
+    if pt in CASTS:                                       # one aluminium block, mould half or pattern / core box with its machining
+        from . import cast_inserts
+        out["repair_solid_inr"] = cast_inserts.repair_solid(lines, pt)
     if pt == "sheet_metal":
         out |= die_buttons.repair(lines, value["dies"])
     if pt == "fin":
@@ -592,6 +687,9 @@ def state(part_id: int) -> dict:
     typed = (d.get("tool_inputs") or {}).get("inserts") or {}
     out = {"applies": True, "ready": False, "used": bool(a), "used_old": bool(typed) and not a, "by": typed.get("by"), "at": typed.get("at"),
            "word": "mould" if pt == "plastic" else "die", "press": pt == "sheet_metal", "type": pt}
+    if pt in CASTS:
+        from . import cast_inserts
+        out |= cast_inserts.words(pt)
     if pt != "fin" and not register.tool_design_kept(part_id):         # the fin die is worked out from its numbers at once
         return out
     found, R = _found(part_id, pt), rules(pt)
@@ -601,7 +699,7 @@ def state(part_id: int) -> dict:
     return out | {"ready": True, "error": found.get("error") or "", "inserts": [{k: x for k, x in r.items() if k not in drop} for r in found["inserts"]],
                   "solid": found["solid"], "cells": found["cells"], "changed": bool(a) and (a["vars"] != v or (a.get("dies") or {}) != (value.get("dies") or {})), "money": _money(part_id, d, value, pt) if found["inserts"] else None,
                   "spares": v["ins_spare_round"] + v["ins_spare_shape"], "spare_punches": v["ins_spare_punch"], "stop_solid_h": R["ins_stop_solid_h"] or None, "stop_separate_h": R["ins_stop_separate_h"] or None,
-                  "limits": {k: R.get(k) for k in ("ins_small_mm", "ins_tall_width_mm", "ins_tall_ratio", "ins_len_max_mm")}}
+                  "limits": {k: R.get(k) for k in ("ins_small_mm", "ins_tall_width_mm", "ins_tall_ratio", "ins_len_max_mm")}, "bending_given": bool(R.get("ins_side_mpa"))}
 
 
 def use(part_id: int, on: bool = True) -> dict:
@@ -611,7 +709,7 @@ def use(part_id: int, on: bool = True) -> dict:
     from . import register
     d, pt = _part(part_id)
     if pt not in TYPES:
-        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies, press dies, forging dies and fin dies.")
+        raise InsertError(KINDS)
     ti = {k: x for k, x in (d.get("tool_inputs") or {}).items() if k != "inserts"}
     if on:
         if pt != "fin" and not register.tool_design_kept(part_id):
@@ -631,7 +729,7 @@ def view_html(part_id: int) -> str:
     from . import outputs3d
     d, pt = _part(part_id)
     if pt not in TYPES:
-        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies, press dies, forging dies and fin dies.")
+        raise InsertError(KINDS)
     if pt == "sheet_metal":
         from . import die_buttons, register
         R, t, keep = rules(pt), _thickness(part_id), []
@@ -657,7 +755,8 @@ def view_html(part_id: int) -> str:
     des, found = _design(part_id), _found(part_id, pt)
     if not any(c.name.startswith("Separate insert") for c in des["components"]) and found["inserts"]:
         des = split(des, found, pt)
-    keep = [c for c in des["components"] if c.kind == "ref" or c.name.startswith(("Separate insert", "Core insert", "Cavity insert"))]
+    names = tuple(n for v in _halves(des, pt).values() for n in v)
+    keep = [c for c in des["components"] if (c.kind == "ref" and pt != "foundry") or c.name.startswith(("Separate insert",) + names)]     # a pattern is the casting
     return _coloured(d, keep)
 
 

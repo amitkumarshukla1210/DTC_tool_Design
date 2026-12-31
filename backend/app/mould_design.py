@@ -566,13 +566,18 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
     cd = rules("cooling_d_mm")
     depth = rules("cooling_depth_factor") * cd
     chans, tried, feet, shifted = [], 0, [], 0
+    feet_c = []
     if part_type in ("plastic", "die_casting"):              # 30 Dec 2026: thin pins of the core: lines and ejector pins keep clear
         from . import separate_inserts
         feet = separate_inserts.posts(core, pl, part_type)
+    elif part_type in ("eps", "blow"):                       # 31 Dec 2026 (Step 4): the same for the pins of both blocks / halves
+        from . import separate_inserts
+        feet, feet_c = separate_inserts.feet(core, bb.zmin, 1, part_type), separate_inserts.feet(cavity, bb.zmax, -1, part_type)
     for z, half in ((bb.zmax + depth, "cavity"), (pl - depth if pl - depth > pl - hb + cd else pl - hb / 2, "core")):
         for y in (-iw / 4, iw / 4):
-            if half == "core" and feet:
-                y0, y = y, separate_inserts.clear_line(y, cd, feet, part_type)
+            thin = feet if half == "core" else feet_c
+            if thin:
+                y0, y = y, separate_inserts.clear_line(y, cd, thin, part_type)
                 shifted += y != y0
             cyl = cq.Solid.makeCylinder(cd / 2, il + 2, cq.Vector(-il / 2 - 1, y, z), cq.Vector(1, 0, 0))
             tried += 1
@@ -698,7 +703,8 @@ def mould_design(part: dict, shape, tr: dict, part_type: str, axis: str = "z") -
             if ztop is not None and ztop > pl - hb:
                 pins.append((x, y, ztop))
     if shifted:
-        notes.append(f"{shifted} cooling line(s) of the core moved sideways, away from thin pins of the core.")
+        notes.append(f"{shifted} cooling line(s) of the core moved sideways, away from thin pins of the core." if part_type in ("plastic", "die_casting") else
+                     f"{shifted} cooling line(s) moved sideways, away from thin pins that can be separate inserts.")
     if moved:
         notes.append(f"{moved} ejector pin(s) per cavity moved away from thin pins of the core.")
     if len(pins) < 2:

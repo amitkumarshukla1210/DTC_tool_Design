@@ -3089,12 +3089,32 @@ spare buttons and spare punches. Where two buttons would be too close, or a butt
 - A strength check of a fin die made without the buttons is shown as out of date when they are used, and the other way round.
 - The drawing of a separate insert shows the hardness of its steel (Tool materials), also in moulds and die casting dies.
 
+**EPS moulds, blow moulds and foundry pattern sets** (`cast_inserts.py`, Step 4 of 4, 31 Dec 2026). The same rule, block and button.
+Thin pins and ribs of the core and cavity blocks (EPS), of the two mould halves (blow), and of the cope and drag patterns and the core boxes
+(foundry) can be their own pieces, held by a shoulder from the back. Your choices: the same material as the block (Aluminium 7075-T6 for EPS
+and blow, Aluminium 6061-T6 for foundry), no hardening; the starting limits of the plastic moulds; a pattern piece is changed with the
+pattern off the match plate, a core box piece from the back of the core box.
+
+- Stays as it was: the neck and base (push-up) inserts of a blow mould; steam vents, fill guns and ejectors of an EPS mould; gating and
+  riser patterns, match plate and flasks. The pattern body itself is never a piece. A piece stays solid, with the reason, when it is large,
+  long, too near a cooling line, a bore, a steam vent or the edge, or when the pattern behind it is too thin or hollow.
+- Limits: Design rules `ins_*` of part types eps, blow and foundry (Example). Allowed stress = Tool materials (Al 7075-T6 170 MPa,
+  Al 6061-T6 90 MPa); pressure on a pin = Flow rules (steam 1.2 bar, blow 35 bar); foundry has no sand pressure yet, so its bending
+  check says "not given yet". Seven BOM lines "(separate inserts)" per type, aluminium, no hardening line; the material of the inserts
+  is the material of the line "Round insert ..." (master data).
+- The repair table compares one new block, mould half, or pattern / core box with its machining (from the tool cost) against one insert.
+- New designs: EPS steam vents and the cooling lines of EPS and blow moulds keep clear of thin pins (shank + shoulder + wall), as ejector
+  pins and core lines do in plastic moulds. This moves their places also when the inserts are not used; their cost lines do not change.
+- A pin on a curved face (the side of a bottle) carries the small bit of curved face round its foot: the moulding face stays the same.
+- Root cause of an error found on the way: a drawing (and the crack check, fin reader, mould seats, stage parts) read a round face with
+  `Face._geomAdaptor().Cylinder()`, which fails when the cylinder is a trimmed surface; `geometry.cylinder(face)` reads it in every case.
+
 **Progress in %** (`frontend/wait-progress.js`, on every page): every waiting line ("Working…", "Making…", "Calculating…") gets a bar. A
 background job shows its own number. Where the server cannot tell, the bar says **about n %**, from the time the same work took before in
 this browser, and never 100 % before the work is done. A new tab needs only `class="status"` or `"note"` and such a text; a real number
 goes in `data-wait-pct`. The strength check (`fea._Steady`) now moves during one part by the time that part took before.
 
-Tests: `tests/test_separate_inserts.py`, `tests/test_die_buttons.py`, `tests/test_forging_inserts.py`, `tests/test_fin_buttons.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.
+Tests: `tests/test_separate_inserts.py`, `tests/test_die_buttons.py`, `tests/test_forging_inserts.py`, `tests/test_fin_buttons.py`, `tests/test_cast_inserts.py`, `tests/test_core_with_top_holes.py`, `tests/test_progress_percent.py`.
 
 ## Go with risk, then the outputs (30 Dec 2026)
 

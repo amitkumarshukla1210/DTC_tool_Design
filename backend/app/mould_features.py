@@ -892,6 +892,15 @@ def _eps(ctx):
             ctx["notes"].append(f"EPS ejection: {len(elocs)} pneumatic ejector(s) Ø{ed:g} from the core-side chamber, air ejection through the vents.")
     vd, vp = R("vent_d_mm", 8), R("vent_pitch_mm", 25)
     vlocs = []
+    # 31 Dec 2026 (separate inserts, Step 4): a steam vent keeps clear of the thin pins of the blocks, as an ejector pin does in a
+    # plastic mould, so that a pin can be made separate (its shank and shoulder need the room behind it)
+    from . import separate_inserts
+    cx0, cy0 = cells[0]
+    thin = {}
+    for name, up, face in (("Core insert", 1, bb.zmin), ("Cavity insert", -1, bb.zmax)):
+        c = next((c for c in comps if c.kind == "made" and c.name == name), None)
+        q = c.locs[0] if c else None
+        thin[up] = separate_inserts.feet(c.shape.translate(cq.Vector(q[0] - cx0, q[1] - cy0, q[2])), face, up, "eps") if c else []
     for cx, cy in cells:
         nx, ny = max(1, int(bb.xlen // vp)), max(1, int(bb.ylen // vp))
         for i in range(nx):
@@ -903,9 +912,11 @@ def _eps(ctx):
                 rim = [_hits(s, x + dx * vd / 2, y + dy * vd / 2) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
                 flat = lambda f: all(q and abs(f(q) - f(zs)) < 0.5 for q in rim)
                 if zs:
-                    if flat(max) and all(math.dist((cx + x, cy + y), q[:2]) > (vd + idd) / 2 + 3 for q in locs):
+                    if flat(max) and all(math.dist((cx + x, cy + y), q[:2]) > (vd + idd) / 2 + 3 for q in locs) and \
+                            separate_inserts.clear_of(x, y, vd, thin[-1], "eps"):
                         vlocs.append((cx + x, cy + y, max(zs)))
-                    if flat(min) and all(math.dist((cx + x, cy + y), q[:2]) > (vd + R("ejector_pin_d_mm", 20)) / 2 + 3 for q in elocs):
+                    if flat(min) and all(math.dist((cx + x, cy + y), q[:2]) > (vd + R("ejector_pin_d_mm", 20)) / 2 + 3 for q in elocs) and \
+                            separate_inserts.clear_of(x, y, vd, thin[1], "eps"):
                         vlocs.append((cx + x, cy + y, min(zs) - 6))          # a vent never cuts into an ejector or a fill gun
     vl = _line(ctx["lines"], "Steam vent")
     if vlocs:

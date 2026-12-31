@@ -178,7 +178,8 @@ def test_a_part_without_pins_and_a_foundry_part_say_so(tmp_path):
     r = client.post(f"/api/parts/{pid}/separate-inserts/use")
     assert r.status_code == 400 and "can be made separate" in r.json()["detail"]
     from tests.test_rm_cost import add_part
-    assert block(add_part(project("SC9"), material="Grey cast iron FG260", process="foundry"))["applies"] is False      # Step 4, open
+    s = block(add_part(project("SC9"), material="Grey cast iron FG260", process="foundry"))        # Step 4: tests/test_cast_inserts.py
+    assert s["applies"] is True and s["type"] == "foundry" and s["ready"] is False
     # press dies are Step 2 (test_die_buttons.py): the block is there, and asks for the tool design first
     s = block(add_part(project("SM9"), file="sheet_metal_bracket.step", material="Mild steel CRCA / HR", process="sheet_metal_progressive", code="PC-2"))
     assert s["applies"] is True and s["press"] is True and s["ready"] is False
@@ -187,7 +188,7 @@ def test_a_part_without_pins_and_a_foundry_part_say_so(tmp_path):
 def test_the_rows_are_examples_and_seed_adds_nothing_twice():
     from backend.app import die_buttons, fin_buttons, forging_inserts
     own = {"sheet_metal": die_buttons, "forging": forging_inserts, "fin": fin_buttons}
-    assert set(si.TYPES) == {*si.MOULDS, "sheet_metal", "forging", "fin"}
+    assert set(si.TYPES) == {*si.MOULDS, *si.CASTS, "sheet_metal", "forging", "fin"}
     for pt in si.TYPES:
         rows = mould_db.design_rules(pt)
         assert all(rows[k]["is_example"] for k, *_ in own.get(pt, si).RULES)

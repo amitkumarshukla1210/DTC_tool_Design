@@ -22,7 +22,7 @@ from datetime import date
 
 import ezdxf
 
-from . import drawing_style, render3d, tool_design
+from . import drawing_style, geometry, render3d, tool_design
 
 
 def _safe(s: str) -> str:
@@ -154,7 +154,7 @@ def _round_sides(shape) -> list:
     for f in shape.Faces():
         if f.geomType() != "CYLINDER":
             continue
-        cyl = f._geomAdaptor().Cylinder()
+        cyl = geometry.cylinder(f)
         ax, at, r, b = cyl.Axis().Direction(), cyl.Axis().Location(), cyl.Radius(), f.BoundingBox()
         if abs(ax.Z()) < 0.999 or f.Area() < 0.999 * 2 * math.pi * r * b.zlen:
             continue

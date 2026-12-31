@@ -13,6 +13,7 @@ import math
 
 import cadquery as cq
 
+from . import geometry
 from .tool_design import Comp
 
 # standard part (start of the name): (clearance on Ø, text of the hole)
@@ -150,7 +151,7 @@ def seats(comps: list) -> None:
 
 
 def _shank(shape) -> float:
-    r = [f._geomAdaptor().Cylinder().Radius() for f in shape.Faces() if f.geomType() == "CYLINDER"]
+    r = [geometry.cylinder(f).Radius() for f in shape.Faces() if f.geomType() == "CYLINDER"]
     return 2 * min(r)
 
 
