@@ -397,6 +397,25 @@ def _gating(ctx):
 
 # ---------- slides and lifters ----------
 
+def joined(first, *more):
+    """Solids made one. Curved faces that only just touch can make the 3D kernel give nothing back ("Null TopoDS_Shape") or a wrong
+    block without a word, so the answer is checked: valid, not smaller than the largest piece, not larger than all together.
+    When no way of joining gives that, the pieces are kept side by side as they are."""
+    if not more:
+        return first
+    vols = [abs(s.Volume()) for s in (first, *more)]
+    for tol in (None, 1e-3, 1e-2):
+        try:
+            out = first.fuse(*more, tol=tol) if tol else first.fuse(*more)
+            neat = out.clean()
+        except Exception:  # noqa: BLE001 - no answer from the kernel: the next way
+            continue
+        for s in (neat, out):
+            if s.isValid() and max(vols) * 0.999 - 1 <= s.Volume() <= sum(vols) * 1.001 + 1:
+                return s
+    return cq.Compound.makeCompound([q for s in (first, *more) for q in s.Solids()])
+
+
 def _side_slides(ctx) -> tuple:
     """Stage 78d: one slide per group of side holes (same side, within undercut_merge_mm): the side core is the steel in the
     holes (their exact shape, from the core / cavity split), carried by a slide block from the part's outside face to
@@ -425,7 +444,7 @@ def _side_slides(ctx) -> tuple:
         for g in groups:
             ux, uy = g["dir"]
             cores = [h["core"].translate(cq.Vector(cx, cy, 0)) for h in g["items"]]
-            core = cores[0].fuse(*cores[1:]).clean() if len(cores) > 1 else cores[0]
+            core = joined(*cores)
             b = core.BoundingBox()
             z1 = b.zmax + 10
             e1 = (ctx["il"] if ux else ctx["iw"]) / 2 + depth
@@ -438,8 +457,23 @@ def _side_slides(ctx) -> tuple:
                 body = _box(b.xmin - 10, y0, pl, b.xmax + 10, cy + uy * e1, z1)
                 span = (b.xmin - 10, b.xmax + 10)
             shell = part.translate(cq.Vector(cx, cy, 0))
-            slide = body.cut(shell).fuse(core).clean()
-            pocket = body.fuse(core).clean()
+            # a shaped piece that ends inside the front face of the block (a handle beside a foot): the block reaches in to it
+            for h in cores:
+                c = h.BoundingBox()
+                if ux and abs((c.xmax if ux > 0 else c.xmin) - (x0 + 0.01 * ux)) > 0.1:
+                    body = joined(body, _box((c.xmax if ux > 0 else c.xmin) - 0.01 * ux, c.ymin, c.zmin, x0 + 0.01 * ux, c.ymax, c.zmax))
+                elif uy and abs((c.ymax if uy > 0 else c.ymin) - (y0 + 0.01 * uy)) > 0.1:
+                    body = joined(body, _box(c.xmin, (c.ymax if uy > 0 else c.ymin) - 0.01 * uy, c.zmin, c.xmax, y0 + 0.01 * uy, c.zmax))
+            steel = body.cut(shell)
+            pieces = steel.Solids()
+            if len(pieces) > 1:
+                # the wall of a tapered part (a cup on a foot) runs through the block: what is behind it is the inside of the
+                # part and stays with the core; the slide is the steel that reaches the outer end
+                end = [max(ux * v.X + uy * v.Y for v in q.Vertices()) for q in pieces]
+                outer = [q for q, e in zip(pieces, end) if e >= max(end) - 0.01]
+                slide = pocket = joined(*outer, core)
+            else:
+                slide, pocket = joined(steel, core), joined(body, core)
             cut(comps, ("Cavity insert", "Core insert", "A plate", "B plate"), pocket, "Slide pocket")
             strokes = [a["stroke"] for a in g["shaped"] if a.get("stroke")]
             made.append({"slide": slide, "dir": (ux, uy), "cell": (cx, cy), "span": span, "e1": e1, "z1": z1,

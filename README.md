@@ -3045,7 +3045,13 @@ A part with curved faces took about a minute to add and to open: the search for 
   lines (0.25 mm apart, 0.05 mm where both come close; `_Steel.meets`), not with exact cuts. Boxes come from a 0.02 mm mesh, made once per solid.
   Slides, directions and strokes are the same as before; the size shown for a step or slide is up to 0.4 mm different (the old one had a mesh error).
 
-Tests: `tests/test_fast_import.py`, `tests/test_curved_part_search.py`.
+- **Slides of a cup on a foot** (31 Dec 2026). The block of a slide is joined with its shaped steel by `mould_features.joined`, which checks the
+  answer of the 3D kernel (nothing, or a wrong volume, is not taken). The wall of a tapered part cuts the block in two: the piece inside the part
+  stays with the core, the slide is the outer piece. A handle beside the foot is joined to the block too.
+- **What is a thread** (`mould_design._climbs`): the lower edge must climb all the way round. A round face that only slopes (the inside of a foot)
+  is a groove all round: no unscrewing core, but a review note "needs a collapsible core".
+
+Tests: `tests/test_fast_import.py`, `tests/test_curved_part_search.py`, `tests/test_footed_cup_mould.py`.
 
 ## Separate pins, slots and ribs, and progress in % (30 Dec 2026)
 
