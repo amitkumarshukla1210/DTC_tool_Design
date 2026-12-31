@@ -24,7 +24,7 @@ from .geometry import PART_TYPES, analyze, blank_estimate, load_step, sheet_thic
 from . import bom_extract as bom_extract_mod
 from . import (capacity, costing_setup, country_rates, file_store, gross_weight, master_data, mould, mould_db, rate_engine, rates,
                register, register_setup, rm_cost, tool_cost, example_values)
-from . import apart, family_tool, price_master, projects_db, step_revs
+from . import apart, cost_later, family_tool, price_master, projects_db, step_revs
 
 FRONTEND_DIR = Path(__file__).resolve().parents[2] / "frontend"
 THEME_DIR = Path(__file__).resolve().parents[2] / "theme"
@@ -1259,9 +1259,13 @@ def parts_search(q: str = "", project_id: Optional[int] = None, process: str = "
                  target_max: Optional[float] = None, rm_min: Optional[float] = None, rm_max: Optional[float] = None,
                  rm_missing: Optional[str] = None, tool_min: Optional[float] = None, tool_max: Optional[float] = None,
                  tool_missing: Optional[str] = None, sort: str = "part_code", limit: int = 50, offset: int = 0, stage: str = ""):
-    return register.search(**_filters(q, project_id, process, status, sourcing, rev, file_missing, target_min, target_max,
-                                      rm_min, rm_max, rm_missing, tool_min, tool_max, tool_missing),
-                           sort=sort, limit=limit, offset=offset, stage=stage)
+    out = register.search(**_filters(q, project_id, process, status, sourcing, rev, file_missing, target_min, target_max,
+                                     rm_min, rm_max, rm_missing, tool_min, tool_max, tool_missing),
+                          sort=sort, limit=limit, offset=offset, stage=stage)
+    todo = set(cost_later.to_do())
+    for r in out["rows"]:
+        r["costing"] = r["id"] in todo
+    return out
 
 
 @app.get("/api/parts/export.xlsx")
@@ -1277,8 +1281,18 @@ def parts_export(q: str = "", project_id: Optional[int] = None, process: str = "
 
 
 @app.get("/api/parts/{part_id}")
-def parts_get(part_id: int):
+def parts_get(part_id: int, brief: bool = False):
+    """brief: what is stored (name, picture, revision) without working out any cost, so a page can show the part at once."""
+    if brief:
+        return register.part_detail(part_id, with_rm=False)
+    cost_later.ready(part_id)                    # just imported: its costs are being worked out, not twice
     return register.part_detail(part_id)
+
+
+@app.get("/api/costs-to-do")
+def costs_to_do():
+    """Imported parts whose costs are still being worked out."""
+    return {"ids": cost_later.to_do()}
 
 
 @app.post("/api/parts/delete-many")
@@ -3330,6 +3344,10 @@ def _server_startup():
     try:                                                         # stage 78b: out-of-date steps run again by themselves
         from . import step_runner
         step_runner.ensure_watcher()
+    except Exception:  # noqa: BLE001 - never stops the app
+        pass
+    try:
+        cost_later.resume()                                      # imported parts whose costs were not ready when the app was closed
     except Exception:  # noqa: BLE001 - never stops the app
         pass
     if os.environ.get("DTC_OUTPUT_PACKS", "1").strip() != "0":  # stage 66: packs cut short by a restart run again

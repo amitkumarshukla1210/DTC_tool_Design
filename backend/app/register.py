@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import functools
 import hashlib
 import io
 import json
@@ -3066,6 +3067,14 @@ def bom_choices() -> dict:
 
 
 _FOUND: dict = {}
+_FOUND_LOCKS: dict = {}
+
+
+@functools.lru_cache(maxsize=1)
+def _search_stamp() -> str:
+    """The program files the search for slides is made of: a kept result is used as long as these are the same."""
+    here = Path(__file__).resolve().parent
+    return hashlib.sha1(b"".join((here / f).read_bytes() for f in ("side_actions.py", "mould_design.py", "concept.py", "geometry.py"))).hexdigest()[:16]
 
 
 def unscrew_time(part_id: int) -> float:
@@ -3110,6 +3119,8 @@ def _found_actions(rev: dict, part_type: str) -> dict:
     from . import side_actions
     if part_type in side_actions.TYPES:
         rules["side_actions"] = side_actions.rules(part_type)
+        dr = mould_db.design_rules(part_type)
+        rules["split"] = {k: (dr.get(k) or {}).get("value") for k in ("shrinkage_pct", "cavity_wall_mm", "side_hole_close_mm", "side_hole_step_mm")}
     try:
         with db.engine().connect() as conn:
             row = conn.execute(select(db.files).where(db.files.c.id == rev["file_id"])).mappings().first()
@@ -3119,15 +3130,26 @@ def _found_actions(rev: dict, part_type: str) -> dict:
         return none
     # keyed by the file's content, not its id: an id is reused by another file after a database restore or reset (stage 78e)
     key = (row["sha256"], part_type, repr(rules))
-    if key in _FOUND:
+    # 31 Dec 2026 (owner: "loading part takes too much time"): the search takes up to a minute on curved parts. It was lost at every
+    # start of the app, and two requests of one page made it at the same time. Kept on disk per 3D file; one search at a time.
+    from . import saved_files
+    with _FOUND_LOCKS.setdefault(key, threading.Lock()):
+        if key not in _FOUND:
+            kept = saved_files.disk_get("side_actions", (key, _search_stamp()), over_updates=True)
+            _FOUND[key] = kept if kept is not None else _search_actions(key, row, rev, part_type, none)
         return _FOUND[key]
+
+
+def _search_actions(key, row, rev: dict, part_type: str, none: dict) -> dict:
+    from . import saved_files, side_actions
+    whole = True
     try:
         path = file_store.path_of(dict(row))
         verts, tris = _part_mesh(path)
         res = concept.analyze(verts, tris, part_type, rev["geometry"]["projected_area_mm2"])
         out = {"slides": int(res["slides"]), "lifters": int(res["lifters"]), "regions": len(res["regions"])}
     except Exception:  # noqa: BLE001 - no model or no concept: none found, as before
-        out = none
+        out, whole = none, False
     if out is not none and part_type in side_actions.TYPES:
         # R6 part 2: the slides and lifters the mould design shapes from the part (one per side group: holes, grooves,
         # threads, hooks; a lifter per inside undercut). The concept alone missed undercuts seen from below and counted
@@ -3141,8 +3163,9 @@ def _found_actions(rev: dict, part_type: str) -> dict:
                          "open_slides": f.get("open_slides", 0), "open_lifters": f.get("open_lifters", 0),
                          "open": f["open"], "threads": f.get("threads") or []}
         except Exception:  # noqa: BLE001 - the concept count stays
-            pass
-    _FOUND[key] = out
+            whole = False
+    if whole:
+        saved_files.disk_put("side_actions", (key, _search_stamp()), out, over_updates=True)
     return out
 
 
@@ -3850,8 +3873,9 @@ def import_commit(token: str, project_id: int, variant_id: int | None, items: di
                                        "insert surface is covered by the body", places=det.get("places") or None)
                 linked += 1
     shutil.rmtree(folder, ignore_errors=True)
-    refresh_costs([i for i in ids.values() if i], "imported from a 3D file")
-    return {"created": len(created), "new_revisions": len(revised), "unchanged": len(set(unchanged)),
+    from . import cost_later
+    todo = cost_later.refresh([i for i in ids.values() if i], "imported from a 3D file")
+    return {"costs_to_do": len(todo), "created": len(created), "new_revisions": len(revised), "unchanged": len(set(unchanged)),
             "inserts_linked": linked, "part_ids": [i for i in ids.values() if i],
             "part_ids_by_key": {k: i for k, i in ids.items() if i}}
 
@@ -4096,8 +4120,9 @@ def bulk_upload(project_id: int, excel: bytes, uploads: list[tuple[str, bytes]])
                     _set_insert_link(conn, body, rec["pid"], rec["insert_quantity"], notes=f"Excel row {rec['row']}")
                 except RegisterError as exc:
                     raise RegisterError(f"Nothing was saved. Parts row {rec['row']}: {exc}") from None
-    refresh_costs([r["pid"] for r in records], "imported from Excel")
-    return {"rows": report, "inserts_linked": sum(1 for r in records if r["insert_of"]), "created": sum(r["result"] == "created" for r in report),
+    from . import cost_later
+    todo = cost_later.refresh([r["pid"] for r in records], "imported from Excel")
+    return {"costs_to_do": len(todo), "rows": report, "inserts_linked": sum(1 for r in records if r["insert_of"]), "created": sum(r["result"] == "created" for r in report),
             "new_revisions": sum(r["result"] == "new revision" for r in report),
             "file_missing": sum(r["file"] == "File missing" for r in report)}
 

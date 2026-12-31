@@ -99,14 +99,15 @@ async function search() {
       <td>${esc(r.material)}</td><td title="${esc(r.at?.result ? `Result: ${r.at.result}` : "")}">${r.at ? `<small class="at-group">${esc(r.at.group)}</small> ${esc(r.at.stage)} <span class="at-rev">- Rev${esc(r.at.rev)}</span>` : ""}</td>
       <td>${esc(nameOf(meta.sourcing, r.sourcing))}</td>
       <td class="calc num">${r.geometry?.volume_cm3 != null ? fmt(r.geometry.volume_cm3, 2) : "—"}</td>
-      <td class="calc num">${r.rm_cost_inr != null ? fmt(r.rm_cost_inr, 2) : "—"}${mark(r.rm_is_example)}</td>
-      <td class="calc num" title="${r.tool_capex_inr != null ? `Tool CAPEX ${fmt(r.tool_capex_inr, 0)} INR` : ""}">${r.tool_cost_inr != null ? fmt(r.tool_cost_inr, 0) : "—"}${mark(r.tool_is_example)}</td>
+      <td class="calc num">${r.rm_cost_inr != null ? fmt(r.rm_cost_inr, 2) : r.costing ? "working…" : "—"}${mark(r.rm_is_example)}</td>
+      <td class="calc num" title="${r.tool_capex_inr != null ? `Tool CAPEX ${fmt(r.tool_capex_inr, 0)} INR` : ""}">${r.tool_cost_inr != null ? fmt(r.tool_cost_inr, 0) : r.costing ? "working…" : "—"}${mark(r.tool_is_example)}</td>
       <td>${r.file_id ? "STEP" : '<span class="badge missing">File missing</span>'}</td>
       <td><select data-month="${r.id}" data-no-search aria-label="Costing month of ${esc(r.part_code)}"${canEdit ? "" : " disabled"}>${monthOptions(r.cost_month, rmMeta.month)}</select></td>${canDelete
         ? `<td><button type="button" class="btn btn-outline btn-danger small" data-del="${r.id}" data-code="${esc(r.part_code)}"
             data-name="${esc(r.name)}" title="Delete this part and its whole history${isAdmin ? "" : " (a backup is made first)"}"${r.deleting ? " disabled" : ""}>${r.deleting ? "Deleting…" : "Delete"}</button></td>` : ""}</tr>`).join("")
       : `<tr><td colspan="${14 + (canDelete ? 1 : 0) + (isAdmin ? 1 : 0)}" class="empty">No parts match. Import parts on the Import page.</td></tr>`) + "</tbody>";
   // a delete that still runs (its backup can take minutes), also after the page was opened again: look again until it is done
+  watchCosts(res.rows.filter((r) => r.costing).map((r) => r.id));
   const busy = res.rows.filter((r) => r.deleting).map((r) => r.part_code);
   clearTimeout(watchDelete);
   if (busy.length) {
@@ -118,6 +119,16 @@ async function search() {
       ? `${watched.join(", ")}: the delete did not finish, the part is still here. Press Delete again to see why.` : `Deleted: ${watched.join(", ")}.`);
     watched = [];
   }
+}
+// imported parts whose costs are worked out behind: the list is drawn again when one of them is ready
+let costTimer = 0;
+function watchCosts(ids) {
+  clearTimeout(costTimer);
+  if (!ids.length) return;
+  costTimer = setTimeout(async () => {
+    const r = await api("/api/costs-to-do").catch(() => null);
+    if (r && ids.some((i) => !r.ids.includes(i))) search(); else watchCosts(ids);
+  }, 3000);
 }
 let watchDelete = 0, watched = [], deletingHere = 0;
 let isAdmin = false;                       // an admin may select several parts and delete them with the password
@@ -269,8 +280,10 @@ async function openPart(id) {
   sheetOps = null;
   sheetOpsReset = false;
   sheetCompare = null;      // a saved change (die type, operations, volume) makes the comparison stale
+  let waiting = true;                                        // its name and picture at once; the costs can take a while the first time
+  if (!LIST) api(`/api/parts/${id}?brief=true`).then((q) => { if (waiting) window.PartTabs?.first(q); }).catch(() => {});
   try {
-    part = await api(`/api/parts/${id}`);
+    part = await api(`/api/parts/${id}`).finally(() => { waiting = false; });
   } catch (err) {
     return status($("status"), err.message, "error");
   }

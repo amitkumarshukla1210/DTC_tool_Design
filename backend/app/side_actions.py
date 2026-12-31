@@ -136,14 +136,10 @@ class _Plan:
 
     @staticmethod
     def _union(tri):
-        from shapely.geometry import Polygon
-        from shapely.ops import unary_union
-        polys = []
-        for t in tri:
-            p = Polygon([(float(a[0]), float(a[1])) for a in t])
-            if p.area > 1e-6:
-                polys.append(p)
-        return unary_union(polys).buffer(0) if polys else Polygon()
+        import shapely
+        polys = shapely.polygons(tri[:, :, :2]) if len(tri) else []
+        polys = polys[shapely.area(polys) > 1e-6] if len(polys) else polys
+        return shapely.union_all(polys).buffer(0) if len(polys) else shapely.Polygon()
 
     def below(self, z: float):
         """Plan view of the part material below height z (its faces lower than z)."""
@@ -197,25 +193,28 @@ def _free_down(plan, steel, pl: float, tol: float = 1.0) -> bool:
     return True
 
 
-def _path_cut(steel, part, d, stroke: float) -> float:
-    """Part material the steel cuts on its way out (largest of a third, two thirds and the full stroke), mm³."""
+def _path_cut(steel, part, d, stroke: float, limit: float) -> float:
+    """Part material the steel cuts on its way out (largest of a third, two thirds and the full stroke), mm³. Above the limit
+    this is no way out, so the other places are not worked out any more (31 Dec 2026: a cup took a minute here)."""
     cut = 0.0
     for f in (1 / 3, 2 / 3, 1.0):
         t = stroke * f
         cut = max(cut, _vol(steel.translate(cq.Vector(d[0] * t, d[1] * t, 0)).intersect(part)))
+        if cut > limit:
+            break
     return cut
 
 
-def _stroke(plan, part, steel, steel_plan, ztop, d, clear_mm, max_mm, scrape_pct=0.0):
+def _stroke(plan, part, steel, steel_plan, ztop, d, clear_mm, max_mm, scrape_pct=0.0, shorter_than=math.inf):
     """(stroke, scraped mm³) along d: the smallest stroke (0.5 mm steps) that clears the steel, plus the clearance; the
-    steel may scrape at most scrape_pct % of its volume on the way. None when no stroke does."""
+    steel may scrape at most scrape_pct % of its volume on the way. None when no stroke does, or none shorter than the one already found."""
     t = 0.5
-    while t <= max_mm:
+    while t <= max_mm and t + clear_mm < shorter_than:
         if _clear(plan, steel_plan, ztop, d[0] * t, d[1] * t):
             s = t + clear_mm
-            cut = _path_cut(steel, part, d, s)
-            ok = cut <= max(0.05, scrape_pct / 100 * _vol(steel))
-            return (s, cut if cut > 0.05 else 0.0) if ok else None
+            limit = max(0.05, scrape_pct / 100 * _vol(steel))
+            cut = _path_cut(steel, part, d, s, limit)
+            return (s, cut if cut > 0.05 else 0.0) if cut <= limit else None
         t += 0.5
     return None
 
@@ -393,7 +392,8 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                     continue
                 best = None
                 for d in DIRS:
-                    st = _stroke(plan, s, steel, sp_plan, sb.zmax, d, R["slide_clearance_mm"], R["slide_stroke_max_mm"])
+                    st = _stroke(plan, s, steel, sp_plan, sb.zmax, d, R["slide_clearance_mm"], R["slide_stroke_max_mm"],
+                                 shorter_than=best[1] if best else math.inf)
                     if st is not None and (best is None or st[0] < best[1]):
                         best = (d, st[0])
                 if best:
@@ -458,7 +458,8 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                 h_plan = plan.of(head)
                 best = None
                 for d in DIRS:
-                    st = _stroke(plan, s, head, h_plan, hb.zmax, d, R["lifter_clearance_mm"], 40.0)
+                    st = _stroke(plan, s, head, h_plan, hb.zmax, d, R["lifter_clearance_mm"], 40.0,
+                                 shorter_than=best[1] if best else math.inf)
                     if st is not None and (best is None or st[0] < best[1]):
                         best = (d, st[0])
                 if not best:

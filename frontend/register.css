@@ -179,6 +179,7 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .part-page .pp-head { background: var(--grey-light); border-bottom: 1px solid var(--grey-border); padding: 14px 0 0; }
 .pp-crumb { margin: 0 0 8px; font-size: 13px; }
 .pp-top { display: grid; grid-template-columns: 112px minmax(0, 1fr) auto; gap: 18px; align-items: center; }
+.pp-top > .note { grid-column: 1 / -1; }          /* "Loading the part…" and its bar: the whole width, not the picture's */
 .pp-pic { width: 112px; height: 112px; background: var(--white); border: 1px solid var(--grey-border); border-radius: 10px;
   display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .pp-pic img { width: 100%; height: 100%; object-fit: contain; }
