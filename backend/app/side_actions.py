@@ -128,11 +128,17 @@ class _Plan:
     """Plan views (XY) of the part below a height and of solids, from triangle meshes (shapely)."""
 
     def __init__(self, part):
-        import numpy as np
-        verts, tris = part.copy().tessellate(0.1, 0.2)
-        v = np.array([(p.x, p.y, p.z) for p in verts], float)
-        self.tri = v[np.array(tris, dtype=np.int64)]
+        self.tri = self.mesh(part, 0.2)
+        self.fine = _fine(part)               # for the way out of the steel
         self._below: dict = {}
+
+    @staticmethod
+    def mesh(solid, angle: float = 0.3, tol: float = 0.1):
+        """Triangles of the solid (n × 3 × 3); measured on a copy, so no mesh stays on the solid itself."""
+        import numpy as np
+        verts, tris = solid.copy().tessellate(tol, angle)
+        v = np.array([(p.x, p.y, p.z) for p in verts], float)
+        return v[np.array(tris, dtype=np.int64)] if len(tris) else np.zeros((0, 3, 3))
 
     @staticmethod
     def _union(tri):
@@ -151,9 +157,147 @@ class _Plan:
 
     def of(self, solid):
         import numpy as np
-        verts, tris = solid.tessellate(0.1, 0.3)
-        v = np.array([(p.x, p.y, p.z) for p in verts], float)
-        return self._union(v[np.array(tris, dtype=np.int64)]) if len(tris) else None
+        tri = self.mesh(solid)
+        if not len(tri):
+            return None
+        a, b = tri[:, 1, :2] - tri[:, 0, :2], tri[:, 2, :2] - tri[:, 0, :2]
+        up = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0] > 0             # seen from above a closed solid is its faces that look up
+        return self._union(tri[up] if np.any(up) else tri)
+
+
+class _Steel:
+    """A piece of mould steel as upright lines on a fine grid: its volume and top, whole or inside an outline seen from above,
+    and how much part material it meets on its way out. 31 Dec 2026: before, that was cut out as exact solids; on a cup
+    with a handle one such cut of two curved faces did not end, and the part page waited for it for ever."""
+    MOST_LINES = 1_000_000
+
+    def __init__(self, solid):
+        self.tri = _fine(solid)
+        lo, hi = (self.tri.reshape(-1, 3).min(axis=0), self.tri.reshape(-1, 3).max(axis=0)) if len(self.tri) else ((0, 0), (0, 0))
+        wide, deep = float(hi[0] - lo[0]), float(hi[1] - lo[1])
+        self.h = h = max(min(0.25, min(wide, deep) / 12), 0.05, (wide * deep / self.MOST_LINES) ** 0.5)
+        self.x0, self.y0 = lo[0] + 0.3711 * h, lo[1] + 0.4237 * h
+        self.nx, self.ny = int(wide / h) + 1, int(deep / h) + 1
+        self.lines = _columns(self.tri, self.x0, self.y0, h, self.nx, self.ny)
+
+    def inside(self, region):
+        """Which lines are inside the outline (None = all)."""
+        import numpy as np
+        if region is None:
+            return np.ones(self.nx * self.ny, bool)
+        import shapely
+        gx, gy = np.meshgrid(self.x0 + self.h * np.arange(self.nx), self.y0 + self.h * np.arange(self.ny), indexing="ij")
+        return shapely.contains_xy(region, gx.ravel(), gy.ravel())
+
+    def size(self, mine) -> tuple[float, float]:
+        """(volume mm³, top z) of the steel on these lines."""
+        import numpy as np
+        a = self.lines[mine]
+        if not a.size or np.isnan(a).all():
+            return 0.0, 0.0
+        return float(np.nansum(a[:, 1::2] - a[:, ::2])) * self.h ** 2, float(np.nanmax(a))
+
+    def meets(self, plan, mine, dx: float, dy: float) -> float:
+        """Part material in the way of the steel moved by (dx, dy), mm³."""
+        import numpy as np
+        a = np.where(mine[:, None], self.lines, np.nan)
+        b = _columns(plan.fine, self.x0 + dx, self.y0 + dy, self.h, self.nx, self.ny)
+        cut = _overlap(a, b, self.nx, self.ny, self.h, 0.1)
+        if cut:
+            return cut
+        # nothing wide: a finer look (0.05 mm) where the two come close - a thread flattened at the split line, a small lip
+        near = np.flatnonzero(_shared(a, b, 0.02) > 0)
+        if not len(near):
+            return 0.0
+        i, j = near // self.ny, near % self.ny
+        i0, j0, i1, j1 = max(i.min() - 1, 0), max(j.min() - 1, 0), i.max() + 1, j.max() + 1
+        wide, deep = (i1 - i0) * self.h, (j1 - j0) * self.h
+        h = max(0.05, (wide * deep / self.MOST_LINES) ** 0.5)
+        if h > 0.6 * self.h:
+            return 0.0
+        x0, y0, nx, ny = self.x0 + i0 * self.h, self.y0 + j0 * self.h, int(wide / h) + 1, int(deep / h) + 1
+        a = _columns(self.tri, x0, y0, h, nx, ny)
+        back = np.minimum(i0 + np.round(np.arange(nx) * h / self.h).astype(int), self.nx - 1)[:, None] * self.ny \
+            + np.minimum(j0 + np.round(np.arange(ny) * h / self.h).astype(int), self.ny - 1)[None, :]
+        a = np.where(mine[back.ravel()][:, None], a, np.nan)
+        return _overlap(a, _columns(plan.fine, x0 + dx, y0 + dy, h, nx, ny), nx, ny, h, 0.05)
+
+
+def _shared(a, b, least: float):
+    """Height that two solids share on every line (their lines from _columns); overlaps up to least mm do not count."""
+    import numpy as np
+    both = np.zeros(len(a))
+    for i in range(a.shape[1] // 2):
+        for j in range(b.shape[1] // 2):
+            d = np.minimum(a[:, 2 * i + 1], b[:, 2 * j + 1]) - np.maximum(a[:, 2 * i], b[:, 2 * j])
+            both += np.where(d > least, d, 0.0)
+    return both
+
+
+def _overlap(a, b, nx: int, ny: int, h: float, least: float) -> float:
+    """The volume two solids share, mm³. Counted where they overlap by more than least mm in height on a line and on the four
+    lines next to it: less is only the two meshes (0.02 mm) of faces that touch."""
+    import numpy as np
+    g = np.pad(_shared(a, b, least).reshape(nx, ny), 1)
+    sure = np.minimum.reduce([g[1:-1, 1:-1], g[:-2, 1:-1], g[2:, 1:-1], g[1:-1, :-2], g[1:-1, 2:]]) > 0
+    near = np.pad(sure, 1)                               # the lines round a sure one count too: the whole overlap, not its middle
+    near = near[1:-1, 1:-1] | near[:-2, 1:-1] | near[2:, 1:-1] | near[1:-1, :-2] | near[1:-1, 2:]
+    return float(g[1:-1, 1:-1][near].sum()) * h ** 2
+
+
+def _columns(tri, x0: float, y0: float, h: float, nx: int, ny: int):
+    """Where upright lines on a grid go in and out of a mesh: one row per line, heights in, out, in, out … (nan = no more).
+    A line that meets the mesh an odd number of times (it runs through an edge) counts as empty."""
+    import numpy as np
+    if not len(tri):
+        return np.full((nx * ny, 0), np.nan)
+    x, y, z = tri[:, :, 0], tri[:, :, 1], tri[:, :, 2]
+    i0 = np.clip(np.ceil((x.min(axis=1) - x0) / h), 0, nx).astype(np.int64)
+    i1 = np.clip(np.floor((x.max(axis=1) - x0) / h), -1, nx - 1).astype(np.int64)
+    j0 = np.clip(np.ceil((y.min(axis=1) - y0) / h), 0, ny).astype(np.int64)
+    j1 = np.clip(np.floor((y.max(axis=1) - y0) / h), -1, ny - 1).astype(np.int64)
+    ni, nj = np.maximum(i1 - i0 + 1, 0), np.maximum(j1 - j0 + 1, 0)
+    n = ni * nj
+    k = np.repeat(np.arange(len(tri)), n)                             # one entry per triangle and line in its box
+    off = np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n)
+    i, j = i0[k] + off // np.maximum(nj[k], 1), j0[k] + off % np.maximum(nj[k], 1)
+    px, py = x0 + i * h, y0 + j * h
+    det = (y[:, 1] - y[:, 2]) * (x[:, 0] - x[:, 2]) + (x[:, 2] - x[:, 1]) * (y[:, 0] - y[:, 2])
+    good = np.abs(det[k]) > 1e-12
+    k, i, j, px, py = k[good], i[good], j[good], px[good], py[good]
+    a = ((y[k, 1] - y[k, 2]) * (px - x[k, 2]) + (x[k, 2] - x[k, 1]) * (py - y[k, 2])) / det[k]
+    b = ((y[k, 2] - y[k, 0]) * (px - x[k, 2]) + (x[k, 0] - x[k, 2]) * (py - y[k, 2])) / det[k]
+    c = 1 - a - b
+    inside = (a >= 0) & (b >= 0) & (c >= 0)
+    line = (i * ny + j)[inside]
+    zz = (a * z[k, 0] + b * z[k, 1] + c * z[k, 2])[inside]
+    order = np.lexsort((zz, line))
+    line, zz = line[order], zz[order]
+    count = np.bincount(line, minlength=nx * ny)
+    nth = np.arange(len(line)) - np.repeat(np.cumsum(count) - count, count)
+    width = int(count.max()) if len(line) else 0
+    out = np.full((nx * ny, width + width % 2), np.nan)
+    out[line, nth] = zz
+    out[count % 2 == 1] = np.nan
+    return out
+
+
+def _fine(s):
+    """The fine mesh of a solid, made once."""
+    if "_dtc_fine" not in s.__dict__:
+        s.__dict__["_dtc_fine"] = _Plan.mesh(s, 0.1, 0.02)
+    return s.__dict__["_dtc_fine"]
+
+
+def _bb(s):
+    """The box of a solid from its fine mesh (0.02 mm): the box from the curved faces themselves takes up to 3 s a time, and there
+    are some 50 to measure on a cup."""
+    if "_dtc_fine_box" not in s.__dict__:
+        p = _fine(s).reshape(-1, 3)
+        b = cq.occ_impl.geom.Bnd_Box()
+        b.Update(*[float(v) for v in (*p.min(axis=0), *p.max(axis=0))])
+        s.__dict__["_dtc_fine_box"] = cq.BoundBox(b)
+    return s.__dict__["_dtc_fine_box"]
 
 
 def _vol(s) -> float:
@@ -164,9 +308,13 @@ def _vol(s) -> float:
 
 
 def _clear(plan: _Plan, steel_plan, ztop: float, dx: float = 0.0, dy: float = 0.0) -> bool:
+    import shapely
     from shapely import affinity
     moved = affinity.translate(steel_plan, dx, dy)
-    return moved.intersection(plan.below(ztop)).area < 0.5
+    try:
+        return moved.intersection(plan.below(ztop)).area < 0.5
+    except shapely.errors.GEOSException:                       # outlines that nearly touch: again, snapped to 1 µm
+        return shapely.intersection(moved, plan.below(ztop), grid_size=0.001).area < 0.5
 
 
 def _free_down(plan, steel, pl: float, tol: float = 1.0) -> bool:
@@ -175,10 +323,8 @@ def _free_down(plan, steel, pl: float, tol: float = 1.0) -> bool:
     parting plane (such a face sits on the part; steel above and below a part feature in one column is caught too)."""
     if _vol(steel) < 0.5:
         return False
-    if steel.BoundingBox().zmin > pl + 0.05:
-        return False
     down = 0.0
-    for f in steel.Faces():
+    for f in steel.copy().Faces():
         vs, tris = f.tessellate(0.1, 0.3)
         for a, b, c in tris:
             p0, p1, p2 = vs[a], vs[b], vs[c]
@@ -190,30 +336,34 @@ def _free_down(plan, steel, pl: float, tol: float = 1.0) -> bool:
                 down += area
                 if down > tol:
                     return False
-    return True
+    return any(v.Z <= pl + 0.05 for v in steel.Vertices()) or _bb(steel).zmin <= pl + 0.05       # the box only when it decides
 
 
-def _path_cut(steel, part, d, stroke: float, limit: float) -> float:
+def _path_cut(plan, steel: _Steel, mine, d, stroke: float, limit: float) -> float:
     """Part material the steel cuts on its way out (largest of a third, two thirds and the full stroke), mm³. Above the limit
-    this is no way out, so the other places are not worked out any more (31 Dec 2026: a cup took a minute here)."""
+    this is no way out, so the other places are not worked out any more."""
     cut = 0.0
     for f in (1 / 3, 2 / 3, 1.0):
-        t = stroke * f
-        cut = max(cut, _vol(steel.translate(cq.Vector(d[0] * t, d[1] * t, 0)).intersect(part)))
+        cut = max(cut, steel.meets(plan, mine, d[0] * stroke * f, d[1] * stroke * f))
         if cut > limit:
             break
     return cut
 
 
-def _stroke(plan, part, steel, steel_plan, ztop, d, clear_mm, max_mm, scrape_pct=0.0, shorter_than=math.inf):
-    """(stroke, scraped mm³) along d: the smallest stroke (0.5 mm steps) that clears the steel, plus the clearance; the
-    steel may scrape at most scrape_pct % of its volume on the way. None when no stroke does, or none shorter than the one already found."""
+def _stroke(plan, steel: _Steel, steel_plan, d, clear_mm, max_mm, scrape_pct=0.0, shorter_than=math.inf, region=None):
+    """(stroke, scraped mm³) along d: the smallest stroke (0.5 mm steps) that clears the steel (only its part inside the outline
+    region), plus the clearance; the steel may scrape at most scrape_pct % of its volume on the way. None when no stroke
+    does, or none shorter than the one already found."""
+    mine = steel.inside(region)
+    volume, ztop = steel.size(mine)
+    if region is not None:
+        steel_plan = steel_plan.intersection(region)
     t = 0.5
     while t <= max_mm and t + clear_mm < shorter_than:
         if _clear(plan, steel_plan, ztop, d[0] * t, d[1] * t):
             s = t + clear_mm
-            limit = max(0.05, scrape_pct / 100 * _vol(steel))
-            cut = _path_cut(steel, part, d, s, limit)
+            limit = max(0.05, scrape_pct / 100 * volume)
+            cut = _path_cut(plan, steel, mine, d, s, limit)
             return (s, cut if cut > 0.05 else 0.0) if cut <= limit else None
         t += 0.5
     return None
@@ -230,40 +380,42 @@ def _prism(pts, z0, z1):
 
 def _rings(steel):
     """Ways to split steel all round the part: two halves (across X, across Y) and four quarters cut on the diagonals
-    of its plan box, each piece with the direction it moves out."""
-    b = steel.BoundingBox()
+    of its plan box, each piece as (direction it moves out, its outline seen from above, how to cut it out of the steel)."""
+    from shapely.geometry import Polygon, box
+    b = _bb(steel)
     z0, z1 = b.zmin - 1, b.zmax + 1
     big = 10 * max(b.xlen, b.ylen, 10.0)
     cx, cy = b.center.x, b.center.y
     out = []
     for d in (DIRS[0], DIRS[2]):
         if d[0]:
-            pos, neg = _box(cx, cy - big, z0, cx + big, cy + big, z1), _box(cx - big, cy - big, z0, cx, cy + big, z1)
+            pos, neg = (cx, cy - big, cx + big, cy + big), (cx - big, cy - big, cx, cy + big)
         else:
-            pos, neg = _box(cx - big, cy, z0, cx + big, cy + big, z1), _box(cx - big, cy - big, z0, cx + big, cy, z1)
-        out.append([(d, steel.intersect(pos)), ((-d[0], -d[1]), steel.intersect(neg))])
+            pos, neg = (cx - big, cy, cx + big, cy + big), (cx - big, cy - big, cx + big, cy)
+        out.append([(way, box(*q), lambda q=q: steel.intersect(_box(q[0], q[1], z0, q[2], q[3], z1)))
+                    for way, q in ((d, pos), ((-d[0], -d[1]), neg))])
     k = big / max(b.xlen, b.ylen, 1.0)
     c = [(cx + (b.xmax - cx) * k, cy + (b.ymax - cy) * k), (cx + (b.xmin - cx) * k, cy + (b.ymax - cy) * k),
          (cx + (b.xmin - cx) * k, cy + (b.ymin - cy) * k), (cx + (b.xmax - cx) * k, cy + (b.ymin - cy) * k)]
     o = (cx, cy)
     quarters = [((1.0, 0.0), [o, c[3], c[0]]), ((0.0, 1.0), [o, c[0], c[1]]), ((-1.0, 0.0), [o, c[1], c[2]]),
                 ((0.0, -1.0), [o, c[2], c[3]])]
-    out.append([(d, steel.intersect(_prism(pts, z0, z1))) for d, pts in quarters])
+    out.append([(d, Polygon(pts), lambda pts=pts: steel.intersect(_prism(pts, z0, z1))) for d, pts in quarters])
     return out
 
 
 def _step_ok(steel, pl: float, R: dict) -> bool:
     """A step of the parting line is sturdy: not higher than step_slender_max × its thinnest plan width."""
-    b = steel.BoundingBox()
+    b = _bb(steel)
     return (b.zmax - pl) <= R["step_slender_max"] * max(min(b.xlen, b.ylen), 1e-6)
 
 
 def _thicken(cavity, plan, steel, pl: float, R: dict):
     """A slender step (a bump high up on the outside wall) made sturdy: widened away from the part, across its thin side,
     until it is step_slender_max × as wide as it is high. None when the wider step would reach under the part."""
-    b = steel.BoundingBox()
+    b = _bb(steel)
     need = 1.02 * (b.zmax - pl) / R["step_slender_max"]
-    cb = cavity.BoundingBox()
+    cb = _bb(cavity)
     if b.ylen <= b.xlen:
         sign = 1.0 if b.center.y > 0 else -1.0
         y0, y1 = (b.ymin, min(b.ymin + need, cb.ymax)) if sign > 0 else (max(b.ymax - need, cb.ymin), b.ymax)
@@ -277,7 +429,7 @@ def _thicken(cavity, plan, steel, pl: float, R: dict):
     if not pieces:
         return None
     wide = max(pieces, key=lambda q: q.Volume())       # the piece that holds the locked steel
-    if not _step_ok(wide, pl, R) or not _free_down(plan, wide, pl):
+    if not _free_down(plan, wide, pl) or not _step_ok(wide, pl, R):
         return None
     return wide
 
@@ -322,7 +474,7 @@ def step_parting(sp: dict, part_type: str, grow: float = 1.0) -> list:
                 continue
             done.append((p, free[0].fuse(*free[1:]).clean() if len(free) > 1 else free[0]))
             if hooked:                                   # the rest of the place: its own box, for analyse
-                hb = [q.BoundingBox() for q in hooked]
+                hb = [_bb(q) for q in hooked]
                 keep.append(dict(p, box=[min(b.xmin for b in hb), min(b.ymin for b in hb), min(b.zmin for b in hb),
                                          max(b.xmax for b in hb), max(b.ymax for b in hb), max(b.zmax for b in hb)]))
         except Exception:  # noqa: BLE001 - not worked out here: analyse says what it is
@@ -337,7 +489,7 @@ def step_parting(sp: dict, part_type: str, grow: float = 1.0) -> list:
     merge = R["step_merge_mm"]
     steps: list = []
     for p, st in done:
-        b = st.BoundingBox()
+        b = _bb(st)
         box = [b.xmin, b.ymin, b.zmin, b.xmax, b.ymax, b.zmax]
         near = lambda q: all(box[i] <= q["box"][i + 3] + merge and q["box"][i] <= box[i + 3] + merge for i in (0, 1))  # noqa: E731
         g = next((g for g in steps if near(g)), None)
@@ -381,7 +533,7 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                 if _vol(steel) < 1.0:
                     out["open"].append({"half": "cavity", "at": at, "why": "no steel found under the place"})
                     continue
-                sb = steel.BoundingBox()
+                sb = _bb(steel)
                 sp_plan = plan.of(steel)
                 if sb.zmin <= pl + 0.05 and _clear(plan, sp_plan, sb.zmax):
                     if _step_ok(steel, pl, R):
@@ -390,9 +542,9 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                         out["open"].append({"half": "cavity", "at": at, "why": f"a step of the parting line here would be a "
                                             f"thin blade of steel {sb.zmax - pl:.0f} mm high: widen it or use a slide"})
                     continue
-                best = None
+                best, lines = None, _Steel(steel)
                 for d in DIRS:
-                    st = _stroke(plan, s, steel, sp_plan, sb.zmax, d, R["slide_clearance_mm"], R["slide_stroke_max_mm"],
+                    st = _stroke(plan, lines, sp_plan, d, R["slide_clearance_mm"], R["slide_stroke_max_mm"],
                                  shorter_than=best[1] if best else math.inf)
                     if st is not None and (best is None or st[0] < best[1]):
                         best = (d, st[0])
@@ -405,15 +557,15 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                 options = []
                 for option in _rings(steel):
                     got = []
-                    for d, piece in option:
-                        if _vol(piece) < 1.0:
+                    for d, region, cut_out in option:
+                        if lines.size(lines.inside(region))[0] < 1.0:
                             continue
-                        st = _stroke(plan, s, piece, plan.of(piece), piece.BoundingBox().zmax, d, R["slide_clearance_mm"],
-                                     R["slide_stroke_max_mm"], R["slide_scrape_max_pct"])
+                        st = _stroke(plan, lines, sp_plan, d, R["slide_clearance_mm"], R["slide_stroke_max_mm"],
+                                     R["slide_scrape_max_pct"], region=region)
                         if st is None:
                             got = None
                             break
-                        got.append((d, piece, st[0], st[1]))
+                        got.append((d, cut_out, st[0], st[1]))
                     if got:
                         options.append(got)
                 split = None
@@ -422,8 +574,9 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                     fit = [o for o in options if max(g[2] for g in o) <= R["slide_split_stroke_ratio"] * shortest]
                     split = min(fit, key=lambda o: (len(o), max(g[2] for g in o)))
                 if split:
-                    for d, half, st, cut in split:
-                        hb = half.BoundingBox()
+                    for d, cut_out, st, cut in split:
+                        half = cut_out()
+                        hb = _bb(half)
                         out["slides"].append({"dir": d, "core": half, "centre": (hb.center.x, hb.center.y, hb.center.z),
                                               "stroke": round(st, 1), "kind": "shaped", "at": at, "ring": len(split),
                                               "scrape_mm3": round(cut, 2)})
@@ -446,7 +599,7 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                 if part_type != "plastic":
                     out["open"].append({"half": "core", "at": at, "why": "dies have no lifters"})
                     continue
-                cb = core.BoundingBox()
+                cb = _bb(core)
                 head = core.intersect(_box(x0 - grow, y0 - grow, z0 - 0.01, x1 + grow, y1 + grow, cb.zmax))
                 if _vol(head) < 1.0:
                     out["open"].append({"half": "core", "at": at, "why": "no steel found over the place"})
@@ -454,11 +607,11 @@ def analyse(sp: dict, part_type: str, eject_stroke: float | None = None, grow: f
                 # only the column part of the core that sits over the place (the core above the part's own inside)
                 pieces = sorted(head.Solids(), key=lambda q: -q.Volume())
                 head = pieces[0] if pieces else head
-                hb = head.BoundingBox()
+                hb = _bb(head)
                 h_plan = plan.of(head)
-                best = None
+                best, lines = None, _Steel(head)
                 for d in DIRS:
-                    st = _stroke(plan, s, head, h_plan, hb.zmax, d, R["lifter_clearance_mm"], 40.0,
+                    st = _stroke(plan, lines, h_plan, d, R["lifter_clearance_mm"], 40.0,
                                  shorter_than=best[1] if best else math.inf)
                     if st is not None and (best is None or st[0] < best[1]):
                         best = (d, st[0])
@@ -484,7 +637,7 @@ def _thread(p: dict, ring: dict, core, R: dict) -> dict:
     cx, cy = ring["centre"]
     x0, y0, z0, x1, y1, z1 = p["box"]
     r_out = max(x1 - x0, y1 - y0) / 2 + 0.5
-    cb = core.BoundingBox()
+    cb = _bb(core)
     cyl = cq.Solid.makeCylinder(r_out, cb.zmax - cb.zmin + 2, cq.Vector(cx, cy, cb.zmin - 1))
     steel = core.intersect(cyl)
     pieces = sorted(steel.Solids(), key=lambda q: -q.Volume()) if _vol(steel) > 0 else []
