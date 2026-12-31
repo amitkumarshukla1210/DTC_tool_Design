@@ -2874,6 +2874,98 @@ def _require_xlsx(file: UploadFile) -> None:
         raise HTTPException(400, "Please upload an Excel .xlsx file.")
 
 
+# ---------- Image to 3D.Step (31 Dec 2026): photos + sizes -> STEP, 2D CAD, 2D PDF, weight check; OK -> Parts ----------
+
+def _i3d(fn, *a):
+    from . import image_to_3d
+    try:
+        return fn(*a)
+    except image_to_3d.Image3DError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.get("/image-to-3d")
+def image3d_page():
+    return FileResponse(FRONTEND_DIR / "image-to-3d.html")
+
+
+@app.get("/api/image3d/meta")
+def image3d_meta():
+    from . import image_to_3d as i3
+    return {"materials": i3.materials(), "processes": list(register_setup.processes().values()),
+            "projects": register.list_projects(), "shapes": i3.SHAPES, "bodies": i3.BODIES, "min_photos": i3.MIN_PHOTOS,
+            "max_photos": i3.MAX_PHOTOS, "weight_tol_pct": i3.setting("image3d_weight_tol_pct"), "tol_class": f"ISO 2768-{i3.TOL_CLASS}",
+            "recent": i3.recent()}
+
+
+@app.post("/api/image3d")
+async def image3d_create(photos: list[UploadFile] = File(...), length: str = Form(""), height: str = Form(""),
+                         thickness: str = Form(""), weight: str = Form(""), material: str = Form(""), shape: str = Form("auto"),
+                         body: str = Form("auto"), name: str = Form("")):
+    from . import image_to_3d as i3
+    contents = []
+    for f in photos:
+        if not (f.filename or "").lower().endswith(i3.PHOTO_TYPES):
+            raise HTTPException(400, f"'{f.filename}' is not a photo. Please use JPG or PNG files.")
+        data = await f.read()
+        if len(data) > 25 * 1024 * 1024:
+            raise HTTPException(413, f"'{f.filename}' is larger than 25 MB.")
+        contents.append(data)
+    form = {"length": length, "height": height, "thickness": thickness, "weight": weight, "material": material, "shape": shape,
+            "body": body, "name": name}
+    return await run_in_threadpool(_i3d, i3.create, contents, form)
+
+
+@app.get("/api/image3d/{jid}")
+def image3d_get(jid: str):
+    from . import image_to_3d as i3
+    return _i3d(i3.load, jid)
+
+
+@app.get("/api/image3d/{jid}/photo/{i}.png")
+def image3d_photo(jid: str, i: int, mask: int = 0):
+    from . import image_to_3d as i3
+    return FileResponse(_i3d(i3.photo_path, jid, i, bool(mask)), media_type="image/png")
+
+
+@app.get("/api/image3d/{jid}/rev/{n}/{kind}")
+def image3d_file(jid: str, n: int, kind: str):
+    from . import image_to_3d as i3
+    path, name = _i3d(i3.file_path, jid, n, kind)
+    if kind == "png":
+        return FileResponse(path, media_type="image/png")
+    types = {"pdf": "application/pdf", "step": "application/octet-stream", "dxf": "application/dxf"}
+    return FileResponse(path, media_type=types[kind], filename=name,
+                        content_disposition_type="inline" if kind == "pdf" else "attachment")
+
+
+class Image3DJudge(BaseModel):
+    ok: bool
+
+
+@app.post("/api/image3d/{jid}/judge")
+def image3d_judge(jid: str, inp: Image3DJudge):
+    from . import image_to_3d as i3
+    return _i3d(i3.judge, jid, inp.ok)
+
+
+class Image3DRev(BaseModel):
+    values: dict = {}
+    note: str = ""
+
+
+@app.post("/api/image3d/{jid}/revision")
+async def image3d_revision(jid: str, inp: Image3DRev):
+    from . import image_to_3d as i3
+    return await run_in_threadpool(_i3d, i3.new_revision, jid, inp.values, inp.note)
+
+
+@app.post("/api/image3d/{jid}/to-parts")
+def image3d_to_parts(jid: str, data: dict):
+    from . import image_to_3d as i3
+    return _i3d(i3.to_parts, jid, data)
+
+
 @app.exception_handler(family_tool.FamilyError)
 @app.exception_handler(price_master.PriceError)
 @app.exception_handler(rm_cost.RMError)

@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Design to Cost — Part Cost Estimator · Image to 3D.Step</title>
+  <link rel="icon" type="image/png" href="/theme/logo.png" />
+  <link rel="stylesheet" href="/theme/dtc-theme.css" />
+  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/register.css" />
+  <style>
+    .i3-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 14px; }
+    .i3-photos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .i3-photos figure { margin: 0; width: 120px; font-size: 11px; color: var(--grey); text-align: center; }
+    .i3-photos img { width: 120px; height: 120px; object-fit: contain; background: var(--grey-light); border: 1px solid var(--grey-border); border-radius: 6px; }
+    .i3-out { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 10px 0; }
+    .i3-out .tile .value { font-size: 20px; }
+    .i3-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+    .i3-preview { width: 100%; max-width: 900px; border: 1px solid var(--grey-border); border-radius: 6px; background: #fff; }
+    .i3-check { padding: 8px 12px; border-radius: 6px; font-size: 13px; margin: 8px 0; }
+    .i3-check.ok { background: var(--blue-soft); color: var(--brand-dark); border: 1px solid var(--grey-border); }
+    .i3-check.bad, .i3-q-bad { background: #374151; color: #fff; }   /* no red: dark grey with white text */
+    .i3-q-ok { color: var(--brand-dark); font-weight: 700; }
+    .i3-judge { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+    .i3-notes { margin: 6px 0 0 18px; font-size: 12.5px; color: var(--grey); }
+    #i3Fix input[type=number], #i3Ok input, #i3Ok select { width: 100%; }
+    .i3-rev-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 6px 0 10px; }
+    .i3-rev-tabs .btn[aria-selected="true"] { background: #374151; color: #fff; border-color: #374151; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="/">
+        <img src="/theme/logo.png" alt="Design to Cost logo" />
+        <span class="brand-text"><span class="name">Design to Cost</span><span class="tagline">Part Cost Estimator</span></span>
+      </a>
+      <nav>
+        <ul>
+          <li><a href="/dashboard">Dashboard</a></li>
+          <li><a href="/import">Import</a></li>
+          <li><a href="/image-to-3d" class="active" aria-current="page">Image to 3D.Step</a></li>
+          <li><a href="/parts">Parts</a></li>
+          <li><a href="/bom-extract">Harness &amp; PCB</a></li>
+          <li><a href="/estimate">Estimate</a></li>
+          <li><a href="/rates">Rates</a></li>
+          <li><a href="/master-data">Master data</a></li>
+          <li><a href="/help">Help</a></li>
+        </ul>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="bg-grey page-head compact">
+      <div class="container">
+        <div class="card toolbar filters-2 head-bar">
+          <div class="frow">
+            <h1 class="ph-title" title="3 to 10 photos + your sizes -> 3D STEP, 2D CAD and 2D PDF. Works offline: plain image code, no AI.">Image to 3D.Step</h1>
+            <label class="inl">Earlier jobs <select id="i3Recent" data-no-search><option value="">New job</option></select></label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 1 · inputs -->
+    <section class="page-body">
+      <div class="container">
+        <form class="card" id="i3Form">
+          <h3 class="block-title" style="margin-top:0">1 · Photos and sizes</h3>
+          <label>Photos (<span id="i3Min">3</span> to <span id="i3Max">10</span>, JPG or PNG)
+            <input type="file" name="photos" id="i3Photos" accept="image/*" multiple required /></label>
+          <div class="i3-photos" id="i3Thumbs"></div>
+          <p class="note">Plain background of a different colour from the part, whole part in the photo. Round parts (cup, bush, flange):
+            take one photo straight from the side and one from the top. Flat or box parts: put the top view first.</p>
+          <div class="i3-grid" style="margin-top:10px">
+            <label>Part name (optional) <input name="name" maxlength="80" placeholder="e.g. Coffee mug" /></label>
+            <label>Length / diameter (mm) <input type="number" step="any" min="0" name="length" required /></label>
+            <label>Height (mm) <input type="number" step="any" min="0" name="height" required /></label>
+            <label>Thickness / wall (mm) <input type="number" step="any" min="0" name="thickness" required /></label>
+            <label>Actual weight (g) <input type="number" step="any" min="0" name="weight" required /></label>
+            <label>Material <select name="material" id="i3Material" required></select></label>
+            <label>Density (g/cm³) <input id="i3Density" readonly /></label>
+            <label>Shape <select name="shape" id="i3Shape" data-no-search></select></label>
+            <label>Body <select name="body" id="i3Body" data-no-search></select></label>
+          </div>
+          <div class="btn-row"><button type="submit" class="btn btn-primary" id="i3Make">Make 3D</button></div>
+          <p class="status" id="i3Status" role="status"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- 2 · outputs -->
+    <section class="page-body" id="i3Result" hidden>
+      <div class="container">
+        <div class="card">
+          <h3 class="block-title" style="margin-top:0">2 · Output <span id="i3RevName"></span></h3>
+          <div class="i3-rev-tabs" id="i3Revs" role="tablist"></div>
+          <div id="i3Check"></div>
+          <h4 class="block-title">3D checks before the STEP is saved</h4>
+          <div class="table-wrap"><table class="cost-table" data-nofilter id="i3Quality"></table></div>
+          <div class="i3-out" id="i3Tiles"></div>
+          <div class="i3-files" id="i3Files"></div>
+          <img class="i3-preview" id="i3Preview" alt="Front, top and side views of the 3D" />
+          <h4 class="block-title">Weight by revision</h4>
+          <div class="table-wrap"><table class="cost-table" data-nofilter id="i3History"></table></div>
+          <h4 class="block-title">Dimensions (ISO 2768-m)</h4>
+          <div class="table-wrap"><table class="cost-table" data-nofilter id="i3Dims"></table></div>
+          <details style="margin-top:10px"><summary>What the code read from the photos</summary>
+            <ul class="i3-notes" id="i3Notes"></ul>
+            <div class="i3-photos" id="i3Masks"></div></details>
+        </div>
+
+        <!-- 3 · judgement -->
+        <div class="card" style="margin-top:14px" id="i3JudgeCard">
+          <h3 class="block-title" style="margin-top:0">3 · Your judgement</h3>
+          <div class="i3-judge">
+            <button type="button" class="btn btn-primary" id="i3OkBtn">OK</button>
+            <button type="button" class="btn btn-outline" id="i3NotOkBtn">Not OK</button>
+            <span class="note" id="i3JudgeNote"></span>
+          </div>
+
+          <!-- OK: register the part -->
+          <form id="i3Ok" hidden style="margin-top:12px">
+            <div class="table-wrap"><table class="cost-table" data-nofilter>
+              <thead><tr><th>Part code</th><th>Part name</th><th>Project name</th><th>Process name</th><th></th></tr></thead>
+              <tbody><tr>
+                <td><input name="part_code" required maxlength="40" /></td>
+                <td><input name="name" required maxlength="120" /></td>
+                <td><select name="project_id" id="i3Project" required></select></td>
+                <td><select name="process" id="i3Process" required></select></td>
+                <td><button type="submit" class="btn btn-primary">Move to Parts</button></td>
+              </tr></tbody></table></div>
+            <p class="note">The part code is made from the image and the part name; you can change it.</p>
+          </form>
+
+          <!-- Not OK: which dimensions, actual values, Create 3D -->
+          <form id="i3Fix" hidden style="margin-top:12px">
+            <p class="note">Size comparison: which size is not OK as per the 2D? Type the actual size measured on the real part. Leave a box
+              blank if you do not know it: it keeps its 2D size. The software changes nothing by itself to reach the weight.</p>
+            <div class="table-wrap"><table class="cost-table" data-nofilter>
+              <thead><tr><th>No.</th><th>Name</th><th class="num">2D size</th><th>Not OK</th><th>Your actual size</th><th class="num">Difference</th></tr></thead>
+              <tbody id="i3FixRows"></tbody></table></div>
+            <div class="btn-row"><button type="submit" class="btn btn-primary" id="i3Create">Create 3D</button></div>
+          </form>
+          <p class="status" id="i3JudgeStatus" role="status"></p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container"><p class="footnote">© Design to Cost</p></div>
+  </footer>
+  <script src="/static/common.js"></script>
+  <script src="/static/image-to-3d.js"></script>
+  <script src="/static/auth.js"></script>
+  <script src="/static/select-search.js"></script>
+  <script src="/static/table-filter.js"></script>
+</body>
+</html>

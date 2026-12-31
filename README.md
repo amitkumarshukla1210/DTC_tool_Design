@@ -3108,3 +3108,26 @@ Tests: `tests/test_outputs_after_decision.py`.
 - Master data: two BOM elements added (plastic, EXAMPLE prices): *Hot runner nozzle (added gate)*, *Hot runner manifold drops (added gate)*.
 
 Code: `next_rev.py` (`tool_inputs.gate_place`), `mould_features._gating`, `frontend/next-rev.js`. Tests: `tests/test_next_rev.py`.
+
+---
+
+## Image to 3D.Step (31 Dec 2026)
+
+Menu **Image to 3D.Step** (after Import). 3 to 10 photos of a part + length, height, thickness, actual weight and material
+(Master data → Materials, with search) → a 3D **STEP**, a **2D CAD (DXF)** with numbered dimensions, a **2D PDF** with numbered
+dimensions and ISO 2768-m tolerances, density, volume and the software weight. Works **offline**: plain image code, no AI.
+
+- Photos: plain background of another colour, whole part in the photo. Round parts: one side photo and one top photo.
+  Flat or box parts: top view first.
+- Clean 3D: a round part is ONE closed profile (smooth outside and inside curves) and ONE revolve; a handle is one round bar
+  swept along one arc, its ends inside the wall, nothing of it inside the cup; flat parts are a rectangle or a few lines,
+  round holes are circles. No fillets are made.
+- Checks shown before the STEP is used: 1 solid, closed and valid, volume, no edge under `image3d_min_edge_mm`, no face under
+  `image3d_min_face_mm2`, faces up to `image3d_max_faces`, the saved STEP read back. A 3D that fails a check never goes to Parts.
+- Weight: software weight = volume × density; % = (software − actual) ÷ actual × 100; within `image3d_weight_tol_pct` is OK.
+  Outside it shows Not OK and opens the size comparison (2D size, your actual size, difference) → Create 3D makes Rev.01,
+  Rev.02 ... Every Rev is kept. The software never changes a size, the density or the weight by itself.
+- OK → part code (suggested from the part name, e.g. ABC011 after ABC010, editable), part name, project, process → the part
+  goes through the normal Import to Parts.
+- The four limits are rows of Master data → Parameters (part type `all`), added once if missing, never changed.
+- Code: `backend/app/image_to_3d.py`, `frontend/image-to-3d.html/.js`. Tests: `tests/test_image_to_3d.py` (made-up photos only).
