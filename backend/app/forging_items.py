@@ -29,6 +29,9 @@ FORGING_ITEMS = {
     "oee_pct": "OEE of the forging line (Forging processes)", "heat_treat_on": "Heat treated (1) or not (0): typed, else Parameters",
     "shot_blast_on": "Shot blasted (1) or not (0): typed, else Parameters",
     "annual_volume": "Annual volume of the part", "programme_years": "Programme years of the part",
+    "ins_round": "Separate inserts in use: round pins in the die set", "ins_round_cm3": "Separate inserts in use: average steel of a round pin (cm³)",
+    "ins_shape": "Separate inserts in use: shaped inserts in the die set", "ins_shape_cm3": "Separate inserts in use: average steel of a shaped insert (cm³)",
+    "ins_spare_round": "Separate inserts in use: spare round pins", "ins_spare_shape": "Separate inserts in use: spare shaped inserts",
 }
 FORGING_PART_ITEMS = {
     "forge_volume_cm3": "Forged part: volume of the 3D model (cm³)",

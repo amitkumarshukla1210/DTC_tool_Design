@@ -232,6 +232,13 @@ def _store(table, owner: dict, h: str, results: list, punches: list, how: str) -
     return ids
 
 
+def part_hash(part_id: int, spec: dict) -> str:
+    """The spec, and the separate die buttons in use: the plates have other holes with them, so an older result is out of date."""
+    from . import register, separate_inserts
+    used = separate_inserts.applied(register.part_detail(part_id, with_rm=False))
+    return spec_hash(spec | {"_buttons": used["vars"]}) if used else spec_hash(spec)
+
+
 def run(fid: int, progress=None) -> dict:
     """FEA of a saved fin die (stage 59 page): every result stored."""
     rec = fin_die.get(fid)
@@ -245,7 +252,7 @@ def run_part(part_id: int, progress=None) -> dict:
     from . import fin_part
     des = fin_part.design(part_id)
     results, punches, how = compute(des, progress)
-    return {"runs": _store(db.fin_fea_part_runs, {"part_id": part_id}, spec_hash(des["spec"]), results, punches, how)}
+    return {"runs": _store(db.fin_fea_part_runs, {"part_id": part_id}, part_hash(part_id, des["spec"]), results, punches, how)}
 
 
 def _latest(table, col, owner_id: int, h: str) -> dict:
@@ -265,7 +272,7 @@ def _latest(table, col, owner_id: int, h: str) -> dict:
 
 
 def latest_part(part_id: int, spec: dict) -> dict:
-    return _latest(db.fin_fea_part_runs, db.fin_fea_part_runs.c.part_id, part_id, spec_hash(spec))
+    return _latest(db.fin_fea_part_runs, db.fin_fea_part_runs.c.part_id, part_id, part_hash(part_id, spec))
 
 
 def picture_part(part_id: int, run_id: int) -> bytes:

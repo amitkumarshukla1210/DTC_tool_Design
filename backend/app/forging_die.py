@@ -614,7 +614,9 @@ def cost_lines(tr: dict, keys: list[str]) -> dict:
     data. Impression dies share the die steel, sinking, heat treatment and design equally; the trim die takes trim_die_cost;
     die_margin_pct is the rest of each die's value."""
     n = tr["named"]
-    margin = 1 + float(n.get("die_set_cost", 0)) / max(float(n.get("impression_cost", 0)) + float(n.get("trim_die_cost", 0)), 1e-9) - 1
+    ins = float(n.get("ins_cost", 0))
+    margin = float(n.get("die_set_cost", 0)) / max(float(n.get("impression_cost", 0)) + float(n.get("trim_die_cost", 0)) + ins, 1e-9)
+    pieces = {k: v.get("ins_round", 0) + v.get("ins_shape", 0) for k, v in ((((tr.get("key") or {}).get("inputs") or {}).get("inserts") or {}).get("dies") or {}).items() if k in keys}
     imp = [k for k in keys if k != "trim"]
     out = {}
     for k in imp:
@@ -624,6 +626,8 @@ def cost_lines(tr: dict, keys: list[str]) -> dict:
                   "total": n.get("die_machining_cost", 0) * share},
                  {"element": "Die heat treatment", "category": "process", "cost_group": "treatment", "total": n.get("die_ht_cost", 0) * share},
                  {"element": "Die design", "category": "process", "cost_group": "design", "total": n.get("die_design_cost", 0) * share}]
+        if ins and pieces.get(k):
+            lines.append({"element": "Separate inserts", "category": "process", "cost_group": "machining", "total": ins * pieces[k] / sum(pieces.values())})
         out[k] = (lines, sum(x["total"] for x in lines) * margin)
     if "trim" in keys:
         lines = [{"element": "Trim and pierce dies", "category": "made", "is_base": True, "total": n.get("trim_die_cost", 0)}]

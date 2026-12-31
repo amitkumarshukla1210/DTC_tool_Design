@@ -52,11 +52,12 @@ def des_weight(die: dict) -> float:
     return round(n["value"], 1) if n else 0.0
 
 
-def build(spec: dict, fid: int | None = None, name: str = "Fin die", bom: dict | None = None, overrides: dict | None = None) -> dict:
+def build(spec: dict, fid: int | None = None, name: str = "Fin die", bom: dict | None = None, overrides: dict | None = None,
+          inserts: dict | None = None) -> dict:
     """The fin die design of a spec: geometry, stations, die parts (with drawing numbers), BOM and the cost behind it
     (bom / overrides: the part's own tool BOM changes, e.g. the die set chosen for it)."""
     s = fin_die.normalise(spec)
-    die = fin_die.die_cost(s, bom, overrides)
+    die = fin_die.die_cost(s, bom, overrides, inserts)
     rules = mould_db.sizing_rules(fin_die.PART_TYPE)
     R = lambda k: float(rules[k]["value"])
     g = die["die"]
@@ -174,7 +175,7 @@ def build(spec: dict, fid: int | None = None, name: str = "Fin die", bom: dict |
              int(oc["oil_stations"]), ["Drilled oil gallery, one port per nozzle, quick coupler at the die edge"], std="Die maker")
         part("Air manifold block", "Air manifold block (per air-blow station)", "blade", (dd_st, 30, 25), int(oc["air_stations"]),
              ["Drilled air gallery, one port per nozzle"], std="Die maker")
-    return {"spec": s, "die": die, "stations": sts, "parts": parts, "name": name, "id": fid,
+    des = {"spec": s, "die": die, "stations": sts, "parts": parts, "name": name, "id": fid,
             "dims": {"die_l": die_l, "die_w": die_w, "station_len": st_len, "foil_w": foil_w, "trim": trim, "plate_h": ph,
                      "subdie_h": sub_h, "holder_h": hold_h, "stripper_h": strip_h, "punch_len": punch_l,
                      "base_l": b["length_mm"], "base_w": b["width_mm"], "shut_h": b["stack_height_mm"],
@@ -182,6 +183,10 @@ def build(spec: dict, fid: int | None = None, name: str = "Fin die", bom: dict |
                      "spring_gap": R("fin_spring_gap_mm") if sized else 2.0, "sized": sized,
                      "weight_kg": des_weight(die), "target_kg": R("fin_target_kg") if sized else None},
             "grid": grid, "prefix": prefix}
+    if inserts:                                             # "Use separate inserts": the die buttons as parts of their own
+        from . import fin_buttons
+        des = fin_buttons.apply_design(des)
+    return des
 
 
 # ---------------------------------------------------------------- 3D ----------
@@ -215,9 +220,14 @@ def solids(des: dict) -> list[dict]:
         z += dd["backing_lower"]
     strip_z = z + dd["subdie_h"]
     top = strip_z + (dd["stripper_h"] + dd["spring_gap"] + dd["holder_h"] if sized else 2 + dd["stripper_h"] + dd["punch_len"] * 0.6 + dd["holder_h"])
+    from . import fin_buttons
     for st in des["stations"]:
-        add(f"Sub-die plate · station {st['no']} {st['name']}", box(dd["station_len"] - 1, dd["die_w"], dd["subdie_h"], st["x0"], 0, z), "plate",
+        seats, buttons = fin_buttons.bodies(des, st, z)
+        add(f"Sub-die plate · station {st['no']} {st['name']}", seats or box(dd["station_len"] - 1, dd["die_w"], dd["subdie_h"], st["x0"], 0, z), "plate",
             next(p["name"] for p in des["parts"] if p["no"] == st["subdie"]))
+        if buttons is not None:
+            row = next(r for r in des["buttons"] if r["station"] == st["no"])
+            add(f"Separate die buttons · station {st['no']}", buttons, "hard", f"Separate die button {row['kind']}")
         add(f"Stripper · station {st['no']}", box(dd["station_len"] - 1, dd["die_w"], dd["stripper_h"], st["x0"], 0, strip_z + 2), "hard",
             "Stripper plate (one per station)")
         add(f"Punch holder · station {st['no']}", box(dd["station_len"] - 1, dd["die_w"], dd["holder_h"], st["x0"], 0, top - dd["holder_h"]),
@@ -417,11 +427,18 @@ def _part_page(c, des, p, sheet):
         c.rect(ha, hb, 4 * k, (d + 3) * k)
         c.drawString(a, b + (d + 3) * k + 6, "Side view")
         sh.dim_h(P, 0, L, d, f"{L:g}")
-        sh.dim_v(P, 0, d, 2 * d, f"Ø{d:.2f} {tol('punch_tol', '0 / −0.005')}")
+        sh.dim_v(P, 0, d, 2 * d, f"Ø{d:.2f} " + (p["fit"] if p.get("fit") else tol('punch_tol', '0 / −0.005')))
         cx, cy = P(L + 8 + 1.5 * d, 1.5 * d)
         c.circle(cx, cy, d * k / 2)
         c.circle(cx, cy, (d + 3) * k / 2)
         c.drawString(cx - 15, cy + (d + 3) * k / 2 + 6, "End view")
+        if p.get("bore"):                                               # a separate die button: the opening through it
+            c.circle(cx, cy, p["bore"] * k / 2)
+            c.drawString(cx - 32, cy - (d + 3) * k / 2 - 12, f"Opening Ø{p['bore']:.2f} through")
+            c.setDash(4, 2)
+            for y in (b + (d - p["bore"]) * k / 2, b + (d + p["bore"]) * k / 2):
+                c.line(a, y, a + L * k, y)
+            c.setDash()
     c.setFont("Helvetica", 8)
     yy = y1 - 6
     for line in [f"Qty: {p['qty']:g}", f"Fin: Ø{s['tube_od_mm']:g}, collar Ø{s['hole_d_mm']:g} {tol('hole_tol', '±0.03')}",

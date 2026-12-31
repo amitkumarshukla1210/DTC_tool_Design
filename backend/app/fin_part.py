@@ -144,19 +144,22 @@ def _formulas() -> str:
 
 def edits(d: dict) -> dict:
     """The part's own tool BOM changes (price, grade, make, die set) and 'for this part only' corrections of the tool cost."""
-    return {"bom": (d.get("tool_inputs") or {}).get("bom") or {}, "overrides": (d.get("trace_overrides") or {}).get("tool") or {}}
+    from . import separate_inserts
+    return {"bom": (d.get("tool_inputs") or {}).get("bom") or {}, "inserts": separate_inserts.applied(d), "overrides": (d.get("trace_overrides") or {}).get("tool") or {}}
 
 
-def tool(part_id: int, country: str | None = None) -> dict:
+def tool(part_id: int, country: str | None = None, patch: dict | None = None) -> dict:
     """The fin die of the part, shaped as a tool cost version."""
     from . import register
     f = spec_for(part_id, country)
-    s, d, rev = f["spec"], f["part"], f["rev"]
+    s, d, rev = f["spec"], f["part"] | (patch or {}), f["rev"]      # patch = what-if, nothing stored
     r = fin_die.die_cost(s, **edits(d))
     r["key"] = {"revision_id": rev["id"] if rev else None, "part_type": PART_TYPE, "material": d["material"], "country": r["country"],
                 "as_of": r["as_of"], "inputs": f["typed"], "spec": _hash(s), "tools_count": s["tools_count"],
                 "rates": sorted(x["id"] for x in r["rates_used"]), "master": register._tool_master_hash(PART_TYPE),
                 "overrides": (d.get("trace_overrides") or {}).get("tool") or {}, "bom": edits(d)["bom"]}
+    if edits(d)["inserts"]:
+        r["key"]["inserts"] = edits(d)["inserts"]["vars"]
     r["revision"] = {"id": rev["id"] if rev else None, "rev": rev["rev"] if rev else ""}
     r["process"] = d["process"]
     r["fin_spec"] = s

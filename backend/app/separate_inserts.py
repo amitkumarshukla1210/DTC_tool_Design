@@ -19,10 +19,11 @@ import math
 from . import mould_db
 
 MOULDS = ("plastic", "die_casting")
-TYPES = MOULDS + ("sheet_metal",)          # press dies: die_buttons.py
+TYPES = MOULDS + ("sheet_metal", "forging", "fin")          # press dies: die_buttons.py, forging dies: forging_inserts.py, fin dies: fin_buttons.py
 EX = "EXAMPLE - replace with your mould-shop practice"
 HALVES = {"core": ("Core insert",), "cavity": ("Cavity insert",)}
 
+STEEL = "H13 (1.2344)"          # the steel of the made inserts (its hardness: Tool materials)
 RULES = (      # name, plastic, die casting, unit, description
     ("ins_small_mm", 12.0, 12.0, "mm", "Separate inserts: a pin / slot / rib of the core or cavity up to this width is made separate"),
     ("ins_tall_width_mm", 25.0, 25.0, "mm", "Separate inserts: up to this width it is made separate when it is tall and thin"),
@@ -82,26 +83,29 @@ def seed() -> dict:
             if (pt, name) not in have:
                 d["design_rules"].append({"part_type": pt, "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
                 n += 1
-    from . import die_buttons
-    for name, v, unit, desc in die_buttons.RULES:
-        if ("sheet_metal", name) not in have:
-            d["design_rules"].append({"part_type": "sheet_metal", "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
-            n += 1
+    from . import die_buttons, fin_buttons, forging_inserts
+    for pt, m in (("sheet_metal", die_buttons), ("forging", forging_inserts), ("fin", fin_buttons)):
+        for name, v, unit, desc in m.RULES:
+            if (pt, name) not in have:
+                d["design_rules"].append({"part_type": pt, "parameter": name, "value": v, "text": "", "unit": unit, "description": desc, "is_example": True})
+                n += 1
     have = {(r["part_type"], r["element"]) for r in d["bom_elements"]}
     note = EX + ". 0 until 'Use separate inserts' is pressed."
     for pt, row, text in [(pt, r, note) for pt in MOULDS for r in BOM] + [("sheet_metal", r, die_buttons.EX + ". 0 until 'Use separate inserts' is pressed.")
-                                                                            for r in die_buttons.BOM] + [("die_casting", SMALL, EX + ". Tool features → Small inserts per cavity.")]:
+                                                                            for r in die_buttons.BOM] + [("fin", r, fin_buttons.EX + ". 0 until 'Use separate inserts' is pressed.")
+                                                                            for r in fin_buttons.BOM] + [("die_casting", SMALL, EX + ". Tool features → Small inserts per cavity.")]:
         if (pt, row["element"]) not in have:
             d["bom_elements"].append(_B | {"part_type": pt, "is_example": True, "notes": text} | row)
             n += 1
     if n:
         mould_db.write(d)
-    return {"added": n}
+    return {"added": n + sum(forging_inserts.seed().values())}
 
 
 def rules(part_type: str) -> dict:
-    from . import die_buttons
-    r, names = mould_db.design_rules(part_type), [k for k, *_ in (die_buttons.RULES if part_type == "sheet_metal" else RULES)]
+    from . import die_buttons, fin_buttons, forging_inserts
+    own = {"sheet_metal": die_buttons, "forging": forging_inserts, "fin": fin_buttons}.get(part_type)
+    r, names = mould_db.design_rules(part_type), [k for k, *_ in (own.RULES if own else RULES)]
     missing = [k for k in names if k not in r or r[k].get("value") in (None, "")]
     if missing:
         raise InsertError(f"Mould & die database → Design rules ({part_type}) has no {', '.join(missing)}.")
@@ -251,6 +255,12 @@ def _blocker(comps, probe, at) -> str:
     return "a cooling line, a pocket or the edge of the insert"
 
 
+def _halves(des: dict, part_type: str) -> dict:
+    """The parts of the tool the pins stand on: core and cavity insert of a mould, bottom and top half of a forging die."""
+    from . import forging_inserts
+    return forging_inserts.halves(des) if part_type == "forging" else HALVES
+
+
 def find(des: dict, part_type: str) -> dict:
     """{"inserts": [...], "solid": [...]}: what can be separate and what stays solid, in the coordinates of one cavity."""
     from .mould_seats import STD_PIN
@@ -261,7 +271,7 @@ def find(des: dict, part_type: str) -> dict:
     if ref is None:
         return out
     at, rb = ref.locs[0], ref.shape.BoundingBox()
-    for half, names in HALVES.items():
+    for half, names in _halves(des, part_type).items():
         own = [c for c in comps if c.kind == "made" and c.name.startswith(names)]
         if not own:
             continue
@@ -377,9 +387,12 @@ def split(des: dict, found: dict, part_type: str) -> dict:
     comps = [copy.copy(c) for c in des["components"]]
     ref = next(c for c in comps if c.kind == "ref")
     made: dict = {}
-    for half, names in HALVES.items():
+    forged = part_type == "forging"
+    hard = next((r["hardness"] or "" for r in mould_db.tables()["tool_materials"] if r["code"] == STEEL), "")
+    for half, names in _halves(des, part_type).items():
         rows = [r for r in found["inserts"] if r["half"] == half]
         up = 1 if half == "core" else -1
+        body_word = f"{'bottom' if half == 'core' else 'top'} die" if forged else f"{half} insert"
         for c in [c for c in comps if rows and c.kind == "made" and c.name.startswith(names)]:
             b = c.shape.BoundingBox().center
             cells = [min(ref.locs, key=lambda q: math.hypot(q[0] - loc[0] - b.x, q[1] - loc[1] - b.y)) for loc in c.locs]
@@ -398,9 +411,10 @@ def split(des: dict, found: dict, part_type: str) -> dict:
                     first.locs += locs
                     continue
                 made[r["kind"]] = Comp(
-                    f"Separate insert {r['kind']} ({half})", pin.translate(tuple(-v for v in org)), locs, material="H13 (1.2344)", hardness="", color="hard",
+                    f"Separate insert {r['kind']} ({body_word if forged else half})", pin.translate(tuple(-v for v in org)), locs, material=STEEL, hardness=hard, color="hard",
                     size=(pb.xlen, pb.ylen, pb.zlen), drawing="solid",
-                    notes=[f"Shank {r['shank_text']}, held by its shoulder from the back of the {half} insert; to change it take the {half} insert out",
+                    notes=[f"Shank {r['shank_text']}, held by its shoulder from the back of the {body_word}; to change it take the {body_word} off its holder" if forged else
+                           f"Shank {r['shank_text']}, held by its shoulder from the back of the {half} insert; to change it take the {half} insert out",
                            "Shank fit H7/g6, tip flush as the 3D model, hardened. Drawn without clearance",
                            "One flat on the shoulder against turning" if r["shank"]["d"] and not r["round"] else "Round: it may turn" if r["round"] else "Its shape keeps it from turning"]
                           + ([f"Standard pin size {r['shank_text']}"] if r["std"] else [])
@@ -410,7 +424,7 @@ def split(des: dict, found: dict, part_type: str) -> dict:
     order = [c for c in comps if c.kind == "made"] + list(made.values()) + [c for c in comps if c.kind == "std"] + [c for c in comps if c.kind == "ref"]
     for i, c in enumerate(order, start=1):
         c.no = f"{i:02d}" if c.kind != "ref" else "REF"
-    return des | {"components": order, "notes": list(des.get("notes") or []) + [f"Separate inserts in use: {len(found['inserts'])} per cavity, held by a shoulder from the back."]}
+    return des | {"components": order, "notes": list(des.get("notes") or []) + [f"Separate inserts in use: {len(found['inserts'])}{'' if forged else ' per cavity'}, held by a shoulder from the back."]}
 
 
 def design(des: dict, d: dict, part_type: str) -> dict:
@@ -430,7 +444,13 @@ def design(des: dict, d: dict, part_type: str) -> dict:
 
 def part_sig(d: dict) -> str:
     from . import cooling_design
-    return cooling_design.part_sig(d)
+    sig = cooling_design.part_sig(d)
+    if d.get("process") == "fin_press":              # the holes of a fin die come from the typed fin inputs too
+        import hashlib
+        import json
+        typed = {k: v for k, v in (d.get("fin_inputs") or {}).items() if k in ("hole_d_mm", "hole_pitch_mm", "row_pitch_mm", "die_rows", "progressions", "pattern", "staggered", "read")}
+        sig = hashlib.sha1((sig + json.dumps(typed, sort_keys=True, default=str)).encode()).hexdigest()[:16]
+    return sig
 
 
 def applied(d: dict) -> dict:
@@ -479,6 +499,13 @@ def _design(part_id: int) -> dict:
 def _found(part_id: int, pt: str) -> dict:
     """The inserts of the kept design; a design kept from before this function is searched now (once per state of the part)."""
     from . import die_buttons, register
+    if pt == "fin":
+        from . import fin_buttons
+        return fin_buttons.find(part_id)
+    if pt == "forging":
+        from . import forging_inserts
+        dies = register.tool_designs(part_id)[2]
+        return forging_inserts.merged(dies) if all(des.get("inserts") for _, des in dies) else register._kept_live("inserts", part_id, (), lambda: forging_inserts.merged(dies))
     if pt == "sheet_metal":
         dies = register.tool_designs(part_id)[2]
         if all(des.get("inserts") for _, des in dies):
@@ -496,13 +523,15 @@ def _thickness(part_id: int) -> float:
 
 def _value(found: dict, pt: str) -> dict:
     """What "Use separate inserts" stores: {"vars"}, for press dies also {"dies"}."""
-    from . import die_buttons
-    return die_buttons.counts(found, rules(pt)) if pt == "sheet_metal" else {"vars": counts(found, pt)}
+    from . import die_buttons, fin_buttons, forging_inserts
+    if pt == "sheet_metal":
+        return die_buttons.counts(found, rules(pt))
+    return forging_inserts.counts(found) if pt == "forging" else {"vars": fin_buttons.counts(found) if pt == "fin" else counts(found, pt)}
 
 
 def _money(part_id: int, d: dict, value: dict, pt: str) -> dict:
     """Mould cost, part cost and the cost of one repair, solid against separate: the software's own calculation, nothing stored."""
-    from . import die_buttons, formula, piece_cost, register, tool_cost
+    from . import die_buttons, register, tool_cost
     v = value["vars"]
     ti = {k: x for k, x in (d.get("tool_inputs") or {}).items() if k != "inserts"}
     try:
@@ -511,6 +540,10 @@ def _money(part_id: int, d: dict, value: dict, pt: str) -> dict:
     except (tool_cost.ToolCostError, register.ToolNotApplicable, register.RegisterError) as exc:
         return {"note": f"The mould cost could not be worked out: {exc}"}
     fx = now["value_inr"] / now["value"] if now["value"] else 1.0
+    if pt == "forging":
+        from . import forging_inserts
+        out = {"note": "", "tool_now_inr": was["value_inr"], "tool_new_inr": now["value_inr"], "tool_add_inr": now["value_inr"] - was["value_inr"]} | forging_inserts.money(now)
+        return out | _part_money(part_id, d, was, now, out["note"])
     lines = [{"element": x["element"], "qty": x["quantity"], "inr": x["total"] * fx, "is_example": x["is_example"], "die": x.get("die") or "", "die_key": x.get("die_key") or ""} for x in now["lines"]]
     new = [x for x in lines if MARK in x["element"] and x["qty"]]
     cav = max(1.0, float(now["nodes"]["cavities"]["value"]) if "cavities" in now["nodes"] else float((d.get("tool_inputs") or {}).get("cavities") or 1))
@@ -523,6 +556,16 @@ def _money(part_id: int, d: dict, value: dict, pt: str) -> dict:
            "repair_solid_inr": sum(steel) / cav + sum(work) / (2 * cav), "repair_separate_inr": one / n + hard if n else None}
     if pt == "sheet_metal":
         out |= die_buttons.repair(lines, value["dies"])
+    if pt == "fin":
+        from . import fin_buttons
+        return out | fin_buttons.money(part_id, was, now, lines)
+    return out | _part_money(part_id, d, was, now, "")
+
+
+def _part_money(part_id: int, d: dict, was: dict, now: dict, note: str) -> dict:
+    """The part cost with the solid and with the separate steel."""
+    from . import formula, piece_cost, register
+    out = {"note": note}
     try:
         p = piece_cost.run(part_id)
         env0 = {x["variable"]: p["nodes"][x["node"]]["value"] for x in p["inputs"]}
@@ -548,8 +591,8 @@ def state(part_id: int) -> dict:
     a = applied(d)
     typed = (d.get("tool_inputs") or {}).get("inserts") or {}
     out = {"applies": True, "ready": False, "used": bool(a), "used_old": bool(typed) and not a, "by": typed.get("by"), "at": typed.get("at"),
-           "word": "mould" if pt == "plastic" else "die", "press": pt == "sheet_metal"}
-    if not register.tool_design_kept(part_id):
+           "word": "mould" if pt == "plastic" else "die", "press": pt == "sheet_metal", "type": pt}
+    if pt != "fin" and not register.tool_design_kept(part_id):         # the fin die is worked out from its numbers at once
         return out
     found, R = _found(part_id, pt), rules(pt)
     value = _value(found, pt)
@@ -568,14 +611,14 @@ def use(part_id: int, on: bool = True) -> dict:
     from . import register
     d, pt = _part(part_id)
     if pt not in TYPES:
-        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies and press dies.")
+        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies, press dies, forging dies and fin dies.")
     ti = {k: x for k, x in (d.get("tool_inputs") or {}).items() if k != "inserts"}
     if on:
-        if not register.tool_design_kept(part_id):
+        if pt != "fin" and not register.tool_design_kept(part_id):
             raise InsertError("Make the tool design first.")
         found = _found(part_id, pt)
         if not found["inserts"]:
-            raise InsertError("No die opening of this part can get its own button." if pt == "sheet_metal" else "No pin, slot or rib of this part can be made separate.")
+            raise InsertError("No die opening of this part can get its own button." if pt in ("sheet_metal", "fin") else "No pin, slot or rib of this part can be made separate.")
         value = _value(found, pt) | {"sig": part_sig(d), "by": register.user(), "at": datetime.now().isoformat(timespec="minutes")}
         register.set_tool_inputs(part_id, ti | {"inserts": value}, None, "separate inserts used")
     else:
@@ -588,7 +631,7 @@ def view_html(part_id: int) -> str:
     from . import outputs3d
     d, pt = _part(part_id)
     if pt not in TYPES:
-        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies and press dies.")
+        raise InsertError("Separate inserts are worked out for injection moulds, die-casting dies, press dies, forging dies and fin dies.")
     if pt == "sheet_metal":
         from . import die_buttons, register
         R, t, keep = rules(pt), _thickness(part_id), []
@@ -598,6 +641,19 @@ def view_html(part_id: int) -> str:
             if any(c.name.startswith("Separate insert") for c in des["components"]) and not keep:     # one die at a time: they stand at the same place
                 keep = [c for c in des["components"] if c.name.startswith("Separate insert") or die_buttons._has_openings(c) or c.name.startswith("Die plate")]
         return _coloured(d, keep)
+    if pt == "fin":
+        from . import fin_buttons
+        return _coloured(d, fin_buttons.view(part_id))
+    if pt == "forging":
+        from . import forging_inserts, register
+        for _, des in register.tool_designs(part_id)[2]:               # one die at a time: they stand at the same place
+            found = des.get("inserts") or forging_inserts.find(des)
+            if found["inserts"]:
+                if not any(c.name.startswith("Separate insert") for c in des["components"]):
+                    des = split(des, found, pt)
+                names = tuple(n for v in forging_inserts.halves(des).values() for n in v)
+                return _coloured(d, [c for c in des["components"] if c.kind == "ref" or c.name.startswith(("Separate insert",) + names)])
+        return _coloured(d, [])
     des, found = _design(part_id), _found(part_id, pt)
     if not any(c.name.startswith("Separate insert") for c in des["components"]) and found["inserts"]:
         des = split(des, found, pt)

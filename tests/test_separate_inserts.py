@@ -94,6 +94,7 @@ def no_steel_is_lost_and_the_moulding_face_is_the_same(used):
     a, b = used["solid"], used["split"]
     core = lambda d: [c for c in d["components"] if c.name.startswith("Core insert")]
     pins = [c for c in b["components"] if c.name.startswith("Separate insert")]
+    assert all("HRC" in c.hardness for c in pins)                                        # hardened: the drawing says how hard
     assert sum(c.qty for c in pins) == 6 and not any(c.name.startswith("Separate insert") for c in a["components"])
     assert sum(map(volume, core(b))) + sum(map(volume, pins)) == pytest.approx(sum(map(volume, core(a))), rel=1e-6)
     ref = next(c for c in b["components"] if c.kind == "ref")
@@ -184,11 +185,12 @@ def test_a_part_without_pins_and_a_foundry_part_say_so(tmp_path):
 
 
 def test_the_rows_are_examples_and_seed_adds_nothing_twice():
-    from backend.app import die_buttons
-    assert set(si.TYPES) == {*si.MOULDS, "sheet_metal"}
+    from backend.app import die_buttons, fin_buttons, forging_inserts
+    own = {"sheet_metal": die_buttons, "forging": forging_inserts, "fin": fin_buttons}
+    assert set(si.TYPES) == {*si.MOULDS, "sheet_metal", "forging", "fin"}
     for pt in si.TYPES:
         rows = mould_db.design_rules(pt)
-        assert all(rows[k]["is_example"] for k, *_ in (die_buttons.RULES if pt == "sheet_metal" else si.RULES))
+        assert all(rows[k]["is_example"] for k, *_ in own.get(pt, si).RULES)
     n = len(mould_db.tables()["bom_elements"])
     assert si.seed() == {"added": 0} and len(mould_db.tables()["bom_elements"]) == n
 
