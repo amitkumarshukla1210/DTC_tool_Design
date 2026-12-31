@@ -1037,7 +1037,7 @@ def new_revision(jid: str, values: dict, note: str = "") -> dict:
 
 
 def suggest(job: dict) -> dict:
-    """Part code from the image (CUP011 after CUP010), editable; name from the job or the shape."""
+    """Part code from the image (e.g. ABC011 after ABC010), editable; name from the job or the shape."""
     from sqlalchemy import select
     from . import projects_db as db
     name = job["inputs"].get("name") or ("Round part" if job["reading"]["shape"] == "round" else "Flat part")

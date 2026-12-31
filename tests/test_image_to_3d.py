@@ -38,7 +38,7 @@ def _plate_weight(length, width, height, density):
 
 
 def _cup(**over):
-    form = {"length": 86, "height": 73, "thickness": 2.5, "weight": 50, "material": ABS, "name": "Footed tea cup"} | over
+    form = {"length": 86, "height": 73, "thickness": 2.5, "weight": 50, "material": ABS, "name": "Test mug"} | over
     if form["weight"] is None:
         form["weight"] = 50
     r = _make([P.cup_side(), P.cup_side(handle=False), P.cup_top()], **form)
@@ -317,18 +317,18 @@ def test_shipped_master_data_has_the_rows():
 
 def test_ok_suggests_the_next_code_and_moves_the_part_through_the_normal_import():
     p = project("TC")
-    add_part(p, code="CUP010")                          # the cup already in his Parts list
+    add_part(p, code="MUG010")                          # a made-up part already in Parts
     job = _cup(weight=None)
     job = _cup(weight=job["revs"][0]["metrics"]["weight_g"])
     j = client.post(f"/api/image3d/{job['id']}/judge", json={"ok": True}).json()
-    assert j["suggested"] == {"part_code": "CUP011", "name": "Footed tea cup"}
-    r = client.post(f"/api/image3d/{job['id']}/to-parts", json={"part_code": "CUP011X", "name": "Footed tea cup",
+    assert j["suggested"] == {"part_code": "MUG011", "name": "Test mug"}
+    r = client.post(f"/api/image3d/{job['id']}/to-parts", json={"part_code": "MUG011X", "name": "Test mug",
                                                                  "project_id": p["id"], "process": "injection_moulding"})
     assert r.status_code == 200, r.text
     moved = r.json()["moved"]
-    assert moved["part_code"] == "CUP011X" and moved["rev"] == "Rev.00"
+    assert moved["part_code"] == "MUG011X" and moved["rev"] == "Rev.00"
     part = client.get(f"/api/parts/{moved['part_id']}").json()
-    assert part["part_code"] == "CUP011X" and part["material"] == ABS and part["process"] == "injection_moulding"
+    assert part["part_code"] == "MUG011X" and part["material"] == ABS and part["process"] == "injection_moulding"
     again = client.post(f"/api/image3d/{job['id']}/to-parts", json={"part_code": "X", "name": "X", "project_id": p["id"],
                                                                      "process": "injection_moulding"})
     assert again.status_code == 400 and "already in Parts" in again.json()["detail"]

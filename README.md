@@ -3127,7 +3127,7 @@ dimensions and ISO 2768-m tolerances, density, volume and the software weight. W
 - Weight: software weight = volume × density; % = (software − actual) ÷ actual × 100; within `image3d_weight_tol_pct` is OK.
   Outside it shows Not OK and opens the size comparison (2D size, your actual size, difference) → Create 3D makes Rev.01,
   Rev.02 ... Every Rev is kept. The software never changes a size, the density or the weight by itself.
-- OK → part code (suggested from the part name, e.g. CUP011 after CUP010, editable), part name, project, process → the part
+- OK → part code (suggested from the part name, e.g. ABC011 after ABC010, editable), part name, project, process → the part
   goes through the normal Import to Parts.
 - The four limits are rows of Master data → Parameters (part type `all`), added once if missing, never changed.
 - Code: `backend/app/image_to_3d.py`, `frontend/image-to-3d.html/.js`. Tests: `tests/test_image_to_3d.py` (made-up photos only).
