@@ -41,6 +41,12 @@
     // stage 73: menu order Dashboard, Import, Parts, Output packs, Harness & PCB, Estimate, Rates, Master data, Help, Admin
     const dash = ul.querySelector('a[href="/dashboard"]'), imp = ul.querySelector('a[href="/import"]');
     if (dash && imp) dash.parentElement.after(imp.parentElement);
+    // 31 Dec 2026: the Image to 3D.Step page (photos -> STEP), right after Import
+    if (imp && !ul.querySelector('a[href="/image-to-3d"]')) {
+      const li = document.createElement("li");
+      li.innerHTML = `<a href="/image-to-3d">Image to 3D.Step</a>`;
+      imp.parentElement.after(li);
+    }
     // stage 71c: no Family tools page in the menu: a family tool is set in Import and shown on the part page (Tool / mould cost)
     if (!ul.querySelector('a[href="/admin"]')) {
       const admin = document.createElement("li");

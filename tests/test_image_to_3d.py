@@ -1,0 +1,397 @@
+"""Image to 3D.Step (Amit, 31 Dec 2026), end to end through the app's own API: photos + sizes -> 3D STEP, 2D CAD (DXF),
+2D PDF with numbered dimensions and ISO 2768-m tolerances, density / volume / weight; weight check +/- 2 %; Not OK ->
+actual dimensions -> Rev.01 with the same outputs and a smaller % difference; OK -> part code (from the image, editable),
+name, project, process -> the part is in Parts. Works offline: no AI, no network (the photos are drawn by the test)."""
+
+import io
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import cadquery as cq
+import ezdxf
+import pytest
+from fastapi.testclient import TestClient
+from pypdf import PdfReader
+
+from backend.app import image_to_3d as i3
+from backend.app.main import app
+from tests import image3d_photos as P
+from tests.test_rm_cost import add_part, project
+
+ROOT = Path(__file__).resolve().parents[1]
+client = TestClient(app)
+STEEL, ABS = "Mild steel CRCA / HR", "ABS"
+
+
+def _make(photos, **form):
+    files = [("photos", (f"p{i}.png", b, "image/png")) for i, b in enumerate(photos, 1)]
+    data = {"shape": "auto", "body": "auto", "name": ""} | {k: str(v) for k, v in form.items()}
+    return client.post("/api/image3d", files=files, data=data)
+
+
+def _plate_weight(length, width, height, density):
+    """The real plate of the photos: length x width x height with two 10 mm holes (holes scale with the length)."""
+    hole = 10 * length / 100
+    return (length * width - 2 * 3.14159265 * (hole / 2) ** 2) * height / 1000 * density
+
+
+def _cup(**over):
+    form = {"length": 86, "height": 73, "thickness": 2.5, "weight": 50, "material": ABS, "name": "Footed tea cup"} | over
+    if form["weight"] is None:
+        form["weight"] = 50
+    r = _make([P.cup_side(), P.cup_side(handle=False), P.cup_top()], **form)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _plate(**over):
+    form = {"length": 100, "height": 6, "thickness": 6, "weight": round(_plate_weight(100, 50.25, 6, 7.85), 1),
+            "material": STEEL, "name": "Base plate"} | over
+    r = _make([P.plate_top(), P.plate_side(), P.plate_side()], **form)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def _get(job, n, kind):
+    r = client.get(f"/api/image3d/{job['id']}/rev/{n}/{kind}")
+    assert r.status_code == 200, r.text
+    return r.content
+
+
+# ---------- the page ----------
+
+def test_the_new_tab_is_in_the_menu_and_the_page_opens():
+    page = client.get("/image-to-3d")
+    assert page.status_code == 200 and "Image to 3D.Step" in page.text
+    assert 'href="/image-to-3d"' in (ROOT / "frontend" / "auth.js").read_text(encoding="utf-8")   # every page's menu, after Import
+    html = (ROOT / "frontend" / "image-to-3d.html").read_text(encoding="utf-8")
+    for need in ('name="length"', 'name="height"', 'name="thickness"', 'name="weight"', 'id="i3Material"', 'id="i3OkBtn"',
+                 'id="i3NotOkBtn"', "Move to Parts", "Create 3D", "/static/select-search.js"):
+        assert need in html, need
+    css = html + (ROOT / "frontend" / "image-to-3d.js").read_text(encoding="utf-8")
+    assert not re.search(r"(?:color|background|border)[^;\"]*(?:\bred\b|#(?:f00|ff0000|d32f2f|e53935|c62828|dc2626)\b)", css, re.I), "no red in the UI (owner's rule)"
+
+
+def test_meta_gives_materials_with_density_and_the_processes():
+    m = client.get("/api/image3d/meta").json()
+    assert any(x["material"] == STEEL and x["density"] == 7.85 for x in m["materials"])
+    assert any(p["code"] == "injection_moulding" for p in m["processes"])
+    assert (m["min_photos"], m["max_photos"], m["weight_tol_pct"], m["tol_class"]) == (3, 10, 2.0, "ISO 2768-m")
+
+
+# ---------- his checks on the 3D (clean geometry) ----------
+
+def _quality_ok(rev):
+    bad = [c for c in rev["quality"] if not c["ok"]]
+    assert not bad, bad
+    names = [c["name"] for c in rev["quality"]]
+    assert names == ["One solid", "Closed and valid", "Volume", "No tiny edges", "No tiny faces", "Number of faces", "STEP read back"]
+
+
+def _shape(job, n=0):
+    rev = job["revs"][n]
+    return cq.importers.importStep(str(i3._root() / job["id"] / f"rev{n:02d}" / rev["files"]["step"])).val()
+
+
+def _clean(shape, max_faces):
+    from OCP.BRep import BRep_Tool
+    edges = [e for e in shape.Edges() if not BRep_Tool.Degenerated_s(e.wrapped)]
+    assert len(shape.Solids()) == 1 and shape.isValid()
+    assert min(e.Length() for e in edges) >= 0.3
+    assert min(f.Area() for f in shape.Faces()) >= 1.0
+    assert len(shape.Faces()) <= max_faces
+
+
+FOUR = {
+    "cup without handle": (lambda: [P.cup_side(handle=False), P.cup_side(handle=False), P.cup_top()],
+                           dict(length=86, height=73, thickness=2.5, material=ABS), "injection_moulding", "round", 8),
+    "cup with foot and handle": (lambda: [P.cup_side(), P.cup_side(handle=False), P.cup_top()],
+                                 dict(length=86, height=73, thickness=2.5, material=ABS), "injection_moulding", "round", 10),
+    "plain bottle": (lambda: [P.bottle_side(), P.bottle_side(), P.bottle_top()],
+                     dict(length=70, height=150, thickness=1.5, material=ABS), "injection_moulding", "round", 8),
+    "simple box": (lambda: [P.box_top(), P.box_side(), P.box_side()],
+                   dict(length=120, height=40, thickness=3, material=ABS), "injection_moulding", "flat", 12),
+}
+
+
+@pytest.mark.parametrize("name", list(FOUR))
+def test_four_parts_photo_to_3d_to_checks_to_step_to_import_to_part_page(name, tmp_path):
+    """His list: photo -> 3D -> checks -> STEP -> Import -> part page opens with costs, with the time of each."""
+    import json
+    import os
+    import time
+    photos, form, process, shape, faces = FOUR[name]
+    pr = project("E2E")
+    t0 = time.perf_counter()
+    r = _make(photos(), **(form | {"weight": 1, "name": name.title()}))       # weight first unknown: see below
+    assert r.status_code == 200, r.text
+    job = r.json()
+    rev = job["revs"][0]
+    # the real (made-up) part weighs what the 3D weighs within 1 %: give that as the actual weight for the OK path
+    actual = round(rev["metrics"]["weight_g"] * 1.01, 2)
+    r = _make(photos(), **(form | {"weight": actual, "name": name.title(), "body": "hollow"}))
+    job = r.json()
+    rev = job["revs"][0]
+    t_3d = time.perf_counter() - t0
+    assert job["reading"]["shape"] == shape and rev["params"]["hollow"]
+    _quality_ok(rev)
+    sh = _shape(job)
+    _clean(sh, faces)
+    assert rev["faces"] == len(sh.Faces()) <= 40
+    if name == "cup with foot and handle":
+        assert job["reading"]["handle"]["side"] == "right"
+        _handle_is_clean(job)
+    assert rev["check"]["ok"] is True and job["judgement"] == ""
+    # OK -> part code / name / project / process -> the normal Import -> Parts
+    t1 = time.perf_counter()
+    j = client.post(f"/api/image3d/{job['id']}/judge", json={"ok": True}).json()
+    code = j["suggested"]["part_code"]
+    r = client.post(f"/api/image3d/{job['id']}/to-parts", json={"part_code": code, "name": name.title(),
+                                                                 "project_id": pr["id"], "process": process})
+    assert r.status_code == 200, r.text
+    pid = r.json()["moved"]["part_id"]
+    t_import = time.perf_counter() - t1
+    t2 = time.perf_counter()
+    part = client.get(f"/api/parts/{pid}")
+    assert part.status_code == 200, part.text
+    part = part.json()
+    assert part["part_code"] == code and part["material"] == ABS
+    rm = part["rm"]
+    assert rm["applicable"] and rm["latest"] and not rm["problem"] and rm["weights"]["gross_g"] > 0, rm   # RM cost made
+    assert part["tool"] is not None
+    steps = client.get(f"/api/parts/{pid}/steps")
+    assert steps.status_code == 200
+    t_page = time.perf_counter() - t2
+    t3 = time.perf_counter()                            # the mould design (where the photo cup hung at 98 %)
+    td = client.get(f"/api/parts/{pid}/tool-design")
+    t_tool = time.perf_counter() - t3
+    # the mould design is the software side (another chat): here it must answer, not hang; its own result is written down
+    assert td.status_code in (200, 400), td.text[:300]
+    mould = "made" if td.status_code == 200 else "error: " + td.json().get("detail", "")[:120]
+    times = {"part": name, "photo_to_3d_s": round(t_3d, 1), "import_with_costs_s": round(t_import, 1),
+             "part_page_s": round(t_page, 1),
+             "mould_design_s": round(t_tool, 1), "mould_design": mould, "faces": rev["faces"]}
+    out = os.environ.get("DTC_I3D_TIMES")
+    if out:
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(times) + "\n")
+    assert t_import + t_page + t_tool < 240, times          # the cup that hung stayed at 98 % for 17 minutes
+
+
+def _handle_is_clean(job):
+    """Rule 4: the handle is one swept bar in the solid, its ends go into the wall, nothing of it inside the cup."""
+    p = job["revs"][0]["params"]
+    body, inner = i3._round_solid(p)
+    whole = _shape(job)
+    assert whole.Volume() > body.val().Volume() * 1.01                  # the handle is there
+    i = i3._resample(inner, 12)
+    cav = cq.Workplane("XZ").moveTo(0, i[0][1]).lineTo(*i[0]).spline(i[1:], includeCurrent=True) \
+        .lineTo(i[-1][0], p["height"] + 5).lineTo(0, p["height"] + 5).close().revolve(360, (0, 0, 0), (0, 1, 0)).val()
+    assert whole.intersect(cav).Volume() < 1.0                          # mm3: nothing of the handle inside
+    handle = whole.cut(body.val())
+    assert len(handle.Solids()) == 1                                     # one bar, joined at both ends
+
+
+def test_round_cup_outputs_step_2d_cad_2d_pdf_and_weight():
+    job = _cup()
+    rd, rev = job["reading"], job["revs"][0]
+    assert rd["shape"] == "round" and rev["rev"] == "Rev.00" and rev["params"]["hollow"] is True
+    _quality_ok(rev)
+    bb = _shape(job).BoundingBox()
+    assert bb.zlen == pytest.approx(73, abs=0.05)
+    assert rev["metrics"]["weight_g"] == pytest.approx(rev["metrics"]["volume_cm3"] * 1.04, rel=1e-3)
+    d = {x["key"]: x for x in rev["dims"]}
+    assert [x["no"] for x in rev["dims"]] == ["D1", "D2", "D3", "D4", "W"]
+    assert (d["diameter"]["tol"], d["height"]["tol"], d["wall"]["tol"]) == (0.3, 0.3, 0.1)
+    text = PdfReader(io.BytesIO(_get(job, 0, "pdf"))).pages[0].extract_text()
+    for need in ("D1", "D2", "D3", "D4", "ISO 2768-m", "Ø86 ±0.3", "73 ±0.3", "Density", "Volume", "Software weight",
+                 "Rev.00", "3D checks", "Section"):
+        assert need in text, need
+    doc = ezdxf.read(io.StringIO(_get(job, 0, "dxf").decode()))
+    dims = [e for e in doc.modelspace() if e.dxftype() == "DIMENSION"]
+    assert {e.dxf.text.split()[0] for e in dims} == {"D1", "D2", "D3"}
+    assert _get(job, 0, "png")[:4] == b"\x89PNG"
+
+
+def test_plate_with_round_holes_is_a_few_clean_faces():
+    job = _plate()
+    rev = job["revs"][0]
+    o = job["reading"]["outline"]
+    assert job["reading"]["shape"] == "flat" and o["rectangle"] and len(o["circles"]) == 2 and not o["holes"]
+    _quality_ok(rev)
+    assert rev["faces"] == 8                                             # 6 sides + 2 round holes
+    assert rev["metrics"]["bbox_mm"]["x"] == pytest.approx(100, abs=0.01)
+    assert rev["check"]["ok"] is True and abs(rev["check"]["diff_pct"]) <= 2
+
+
+# ---------- weight and the Not OK path ----------
+
+def test_his_weight_example_rev00_not_ok_then_his_sizes_give_rev01_ok():
+    """Actual 200-ish g; Rev.00 about -10 % Not OK; he types overall 100 -> 102 mm and thickness 1.8 -> 1.95 mm;
+    Rev.01 is within 2 %. Weight, density and untyped sizes are never changed by the software."""
+    true = {"shape": "flat", "length": 102, "width": 50.25, "height": 1.95, "hollow": False, "wall": 1.95, "density": 7.85}
+    first = _plate(height=1.8, thickness=1.8, weight=1)
+    true["outline"] = first["reading"]["outline"]
+    actual = round(i3._weight_g(true), 2)
+    job = _plate(height=1.8, thickness=1.8, weight=actual)
+    r0 = job["revs"][0]
+    c = r0["check"]
+    assert -12 < c["diff_pct"] < -8 and c["ok"] is False
+    assert c["diff_g"] == pytest.approx(r0["metrics"]["weight_g"] - actual, abs=0.01)
+    assert c["diff_pct"] == pytest.approx((r0["metrics"]["weight_g"] - actual) / actual * 100, abs=0.01)   # his formula
+    assert job["judgement"] == "not_ok"                                  # outside 2 %: Not OK and the size comparison opens
+    r = client.post(f"/api/image3d/{job['id']}/revision", json={"values": {"length": "102", "height": "1.95", "width": ""}})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    r1 = job["revs"][1]
+    assert r1["rev"] == "Rev.01" and abs(r1["check"]["diff_pct"]) <= 2 and r1["check"]["ok"] is True
+    assert job["judgement"] == ""
+    ch = {x["label"]: x for x in r1["changes"]}
+    assert (ch["Length"]["from"], ch["Length"]["to"], ch["Length"]["diff"]) == (100, 102, 2)
+    assert ch["Height / plate thickness"]["diff"] == pytest.approx(0.15)
+    assert set(ch) == {"Length", "Height / plate thickness"}             # nothing changed by the software itself
+    assert r1["params"]["width"] == r0["params"]["width"] and r1["params"]["density"] == r0["params"]["density"]
+    assert job["inputs"]["weight"] == actual
+    _quality_ok(r1)
+    for kind in ("step", "dxf", "pdf", "png"):
+        assert _get(job, 1, kind)
+    assert [x["rev"] for x in job["revs"]] == ["Rev.00", "Rev.01"]      # every Rev kept
+    assert _get(job, 0, "step")
+
+
+def test_not_ok_with_nothing_typed_or_a_wrong_key_is_refused():
+    job = _plate()
+    r = client.post(f"/api/image3d/{job['id']}/revision", json={"values": {"length": "", "width": ""}})
+    assert r.status_code == 400 and "Nothing was changed" in r.json()["detail"]
+    r = client.post(f"/api/image3d/{job['id']}/revision", json={"values": {"diameter": "50"}})
+    assert r.status_code == 400
+
+
+def test_a_3d_that_fails_a_check_is_shown_not_ok_and_never_goes_to_parts():
+    from backend.app import master_data
+    i3.seed()
+    sheets = master_data.tables()
+    for row in sheets["Parameters"]:
+        if row["parameter"] == "image3d_max_faces":
+            row["value"] = 5                                             # a box has 11 faces
+    master_data.write(sheets)
+    p = project("QF")
+    r = _make([P.box_top(), P.box_side(), P.box_side()], length=120, height=40, thickness=3, weight=150, material=ABS,
+              body="hollow")
+    job = r.json()
+    rev = job["revs"][0]
+    bad = [c for c in rev["quality"] if not c["ok"]]
+    assert rev["quality_ok"] is False and [c["name"] for c in bad] == ["Number of faces"]
+    assert "11 faces (limit 5" in bad[0]["text"]
+    client.post(f"/api/image3d/{job['id']}/judge", json={"ok": True})
+    r = client.post(f"/api/image3d/{job['id']}/to-parts", json={"part_code": "BOX001", "name": "Box", "project_id": p["id"],
+                                                                 "process": "injection_moulding"})
+    assert r.status_code == 400 and "did not pass the checks" in r.json()["detail"] and "Number of faces" in r.json()["detail"]
+    assert not client.get("/api/parts", params={"project_id": p["id"]}).json()["rows"]
+
+
+def test_the_limits_are_master_data_rows_added_once_never_changed():
+    from backend.app import master_data
+    assert i3.seed() == 0                               # the shipped master data has them; a copy without them gets them
+    rows = {r["parameter"]: r for r in master_data.tables()["Parameters"] if r["parameter"].startswith("image3d_")}
+    assert {k: rows[k]["value"] for k in rows} == {"image3d_max_faces": 40, "image3d_min_edge_mm": 0.3,
+                                                   "image3d_min_face_mm2": 1, "image3d_weight_tol_pct": 2}
+    sheets = master_data.tables()
+    for row in sheets["Parameters"]:
+        if row["parameter"] == "image3d_weight_tol_pct":
+            row["value"] = 3
+    master_data.write(sheets)
+    assert i3.seed() == 0 and i3.setting("image3d_weight_tol_pct") == 3
+
+
+def test_shipped_master_data_has_the_rows():
+    from openpyxl import load_workbook
+    wb = load_workbook(ROOT / "master_data" / "master_data.xlsx", read_only=True)
+    names = {r[1] for r in wb["Parameters"].iter_rows(values_only=True)}
+    assert {"image3d_max_faces", "image3d_min_edge_mm", "image3d_min_face_mm2", "image3d_weight_tol_pct"} <= names
+
+
+# ---------- OK -> table -> Parts ----------
+
+def test_ok_suggests_the_next_code_and_moves_the_part_through_the_normal_import():
+    p = project("TC")
+    add_part(p, code="CUP010")                          # the cup already in his Parts list
+    job = _cup(weight=None)
+    job = _cup(weight=job["revs"][0]["metrics"]["weight_g"])
+    j = client.post(f"/api/image3d/{job['id']}/judge", json={"ok": True}).json()
+    assert j["suggested"] == {"part_code": "CUP011", "name": "Footed tea cup"}
+    r = client.post(f"/api/image3d/{job['id']}/to-parts", json={"part_code": "CUP011X", "name": "Footed tea cup",
+                                                                 "project_id": p["id"], "process": "injection_moulding"})
+    assert r.status_code == 200, r.text
+    moved = r.json()["moved"]
+    assert moved["part_code"] == "CUP011X" and moved["rev"] == "Rev.00"
+    part = client.get(f"/api/parts/{moved['part_id']}").json()
+    assert part["part_code"] == "CUP011X" and part["material"] == ABS and part["process"] == "injection_moulding"
+    again = client.post(f"/api/image3d/{job['id']}/to-parts", json={"part_code": "X", "name": "X", "project_id": p["id"],
+                                                                     "process": "injection_moulding"})
+    assert again.status_code == 400 and "already in Parts" in again.json()["detail"]
+    assert client.post(f"/api/image3d/{job['id']}/revision", json={"values": {"height": "70"}}).status_code == 400
+
+
+def test_move_to_parts_needs_ok_first_and_all_fields():
+    p = project("TP")
+    job = _plate()
+    body = {"part_code": "PLT001", "name": "Plate", "project_id": p["id"], "process": "sheet_metal_progressive"}
+    assert "judge the 3D as OK" in client.post(f"/api/image3d/{job['id']}/to-parts", json=body).json()["detail"]
+    client.post(f"/api/image3d/{job['id']}/judge", json={"ok": True})
+    assert client.post(f"/api/image3d/{job['id']}/to-parts", json=body | {"process": ""}).status_code == 400
+    assert client.post(f"/api/image3d/{job['id']}/to-parts", json=body | {"part_code": ""}).status_code == 400
+    assert client.post(f"/api/image3d/{job['id']}/to-parts", json=body).status_code == 200
+
+
+# ---------- clear messages, no crash ----------
+
+@pytest.mark.parametrize("photos, form, msg", [
+    ([P.cup_top(), P.cup_side()], {}, "3 to 10 photos"),
+    ([P.cup_top()] * 11, {}, "3 to 10 photos"),
+    ([P.blank(), P.blank(), P.blank()], {}, "no part was found"),
+    ([P.cut_off(), P.cup_side(), P.cup_top()], {}, "Photo 1: the part touches the edge of the photo"),
+    ([P.cup_top()] * 3, {"material": "Unobtainium"}, "not in Master data"),
+    ([P.cup_top()] * 3, {"weight": ""}, "Weight"),
+    ([P.cup_top()] * 3, {"length": "-5"}, "more than 0"),
+])
+def test_wrong_input_gives_a_plain_message(photos, form, msg):
+    base = {"length": 86, "height": 73, "thickness": 2.5, "weight": 50, "material": ABS}
+    before = len(list(i3._root().glob("*/job.json")))
+    r = _make(photos, **(base | form))
+    assert r.status_code == 400 and msg in r.json()["detail"], r.text
+    assert len(list(i3._root().glob("*/job.json"))) == before            # no 3D and no part made
+
+
+def test_a_file_that_is_not_a_photo_is_refused():
+    files = [("photos", ("a.step", b"x", "application/octet-stream"))] * 3
+    r = client.post("/api/image3d", files=files, data={"length": 1, "height": 1, "thickness": 1, "weight": 1, "material": ABS})
+    assert r.status_code == 400 and "not a photo" in r.json()["detail"]
+
+
+def test_unknown_job_and_files_are_refused_cleanly():
+    assert client.get("/api/image3d/../../etc").status_code in (400, 404)
+    assert client.get("/api/image3d/" + "0" * 32).status_code == 400
+    job = _plate()
+    assert client.get(f"/api/image3d/{job['id']}/rev/5/step").status_code == 400
+    assert client.get(f"/api/image3d/{job['id']}/rev/0/exe").status_code == 400
+
+
+def test_the_page_script_is_valid_javascript():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    r = subprocess.run([node, "--check", str(ROOT / "frontend" / "image-to-3d.js")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+
+
+def test_master_data_without_the_rows_gets_them_once(monkeypatch):
+    from backend.app import master_data
+    sheets = master_data.tables()
+    sheets["Parameters"] = [r for r in sheets["Parameters"] if not r["parameter"].startswith("image3d_")]
+    master_data.write(sheets)
+    assert i3.setting("image3d_max_faces") == 40                       # read -> the missing rows are added
+    assert i3.seed() == 0
+    assert sum(r["parameter"].startswith("image3d_") for r in master_data.tables()["Parameters"]) == 4
