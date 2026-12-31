@@ -3040,7 +3040,12 @@ A part with curved faces took about a minute to add and to open: the search for 
 - **The search for slides** is kept on disk per 3D file, also over a restart or an update that does not change the search. It stops looking at a
   direction as soon as that direction can not win; the slides, strokes and costs are the same as before.
 
-Tests: `tests/test_fast_import.py`.
+- **The search always ends** (31 Dec 2026, second part). A cup with a foot and a handle, made from a photo as a stack of thin rings, kept its
+  page on "about 98 %": one exact cut of two curved faces did not end. Whether steel hits the part on its way out is now measured along upright
+  lines (0.25 mm apart, 0.05 mm where both come close; `_Steel.meets`), not with exact cuts. Boxes come from a 0.02 mm mesh, made once per solid.
+  Slides, directions and strokes are the same as before; the size shown for a step or slide is up to 0.4 mm different (the old one had a mesh error).
+
+Tests: `tests/test_fast_import.py`, `tests/test_curved_part_search.py`.
 
 ## Separate pins, slots and ribs, and progress in % (30 Dec 2026)
 

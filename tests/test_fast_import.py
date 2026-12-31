@@ -132,11 +132,10 @@ def test_the_search_for_slides_is_made_once_per_3d_file(tmp_path, monkeypatch):
 def test_a_way_out_that_cuts_the_part_is_given_up_at_once():
     class Steel:
         def __init__(self): self.n = 0
-        def translate(self, v): return self
-        def intersect(self, part): self.n += 1; return cq.Solid.makeBox(1, 1, 1)
+        def meets(self, plan, mine, dx, dy): self.n += 1; return 1.0
     a, b = Steel(), Steel()
-    assert side_actions._path_cut(a, None, (1, 0), 9, 0.05) > 0.05 and a.n == 1
-    assert side_actions._path_cut(b, None, (1, 0), 9, 5.0) == pytest.approx(1) and b.n == 3      # allowed: all three places are looked at
+    assert side_actions._path_cut(None, a, None, (1, 0), 9, 0.05) > 0.05 and a.n == 1
+    assert side_actions._path_cut(None, b, None, (1, 0), 9, 5.0) == pytest.approx(1) and b.n == 3      # allowed: all three places are looked at
 
 
 def test_the_page_shows_the_part_while_its_costs_are_made(tmp_path, held):

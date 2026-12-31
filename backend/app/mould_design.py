@@ -260,12 +260,24 @@ def top_holes(s, bb, pl: float) -> list:
     return out
 
 
+def _moved_box(b, scale: float = 1.0, by=(0.0, 0.0, 0.0), flip: float | None = None):
+    """The box of a solid after a scale, a move or a turn about x (flip = the height it is lifted by after it), worked out from the
+    box before: measuring a part with free-form faces again takes some seconds each time."""
+    lo, hi = [b.xmin, b.ymin, b.zmin], [b.xmax, b.ymax, b.zmax]
+    if flip is not None:
+        lo, hi = [lo[0], -hi[1], flip - hi[2]], [hi[0], -lo[1], flip - lo[2]]
+    box = cq.occ_impl.geom.Bnd_Box()
+    box.Update(*[v * scale + m for v, m in zip(lo, by)], *[v * scale + m for v, m in zip(hi, by)])
+    return cq.BoundBox(box)
+
+
 def _cavity_first(solids, il: float, iw: float) -> list:
     """The pieces of the upper block, the cavity first: the piece that reaches the sides of the insert (il × iw), then by
     volume."""
     def outer(x):
-        b = x.BoundingBox()
-        return b.xlen >= il - 0.01 and b.ylen >= iw - 0.01
+        v = [q.Center() for q in x.Vertices()]           # it holds the corners of the block: no box of its curved faces needed
+        return bool(v) and max(q.x for q in v) - min(q.x for q in v) >= il - 0.01 \
+            and max(q.y for q in v) - min(q.y for q in v) >= iw - 0.01
     return sorted(solids, key=lambda x: (not outer(x), -x.Volume()))
 
 
@@ -278,14 +290,16 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
     + whatever the part encloses above the parting plane. shut_top = a hole through the top is shut off by the core (moulds, not
     press dies: there the piercing die makes the holes, close_pierced_holes)."""
     s = _orient(shape.copy(), axis)             # the copy has no picture mesh: with one the part is measured 0.1 mm off and floats over the parting plane
+    bb = s.BoundingBox()
     ops = [("orient", axis)]                    # stage 46: how the model was moved, to map design points back (to_model)
     if shrink:
         s = s.scale(1 + shrink)
         ops.append(("scale", 1 + shrink))
-    bb = s.BoundingBox()
+        bb = _moved_box(bb, 1 + shrink)
     ops.append(("move", (-bb.center.x, -bb.center.y, -bb.zmin)))
-    s = s.translate(cq.Vector(-bb.center.x, -bb.center.y, -bb.zmin))       # centred, bottom at z = 0
-    bb = s.BoundingBox()
+    by = (-bb.center.x, -bb.center.y, -bb.zmin)
+    s = s.translate(cq.Vector(*by))                                        # centred, bottom at z = 0
+    bb = _moved_box(bb, by=by)
     H = bb.zlen
     notes = []
     if middle:
@@ -295,7 +309,7 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
         if hi < lo:                     # open side at the top: turn the part over so the open side is down
             s = s.rotate((0, 0, 0), (1, 0, 0), 180).translate(cq.Vector(0, 0, H))
             ops.append(("flip", H))
-            bb = s.BoundingBox()
+            bb = _moved_box(bb, flip=H)
             lo = hi
         pl = 0.0
     ha = (bb.zmax - pl) + backing                     # cavity insert height (above the parting plane)
@@ -311,7 +325,7 @@ def split_core_cavity(shape, axis: str, shrink: float, il: float, iw: float, bac
         f = s.rotate((0, 0, 0), (1, 0, 0), 180).translate(cq.Vector(0, 0, H))
         fp = _cavity_first(upper.cut(f).Solids(), il, iw)
         if len(fp) > 1:
-            s, pieces, bb = f, fp, f.BoundingBox()
+            s, pieces, bb = f, fp, _moved_box(bb, flip=H)
             ops.append(("flip", H))
     side, shuts, part = [], [], s
     if not middle and len(pieces) == 1:
