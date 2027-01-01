@@ -793,3 +793,12 @@ def machining_features(shape: cq.Shape, hole_max_dia_mm: float = 20.0) -> dict:
     out["holes"] = [{"dia_mm": round(2 * h["r"], 3), "depth_mm": round(h["depth"], 3),
                      "on_turn_axis": bool(best) and on_line(h, best)} for h in holes if h["span"] >= 1.8 * math.pi]
     return out
+
+
+def cylinder(face):
+    """The cylinder (gp_Cylinder) of a CYLINDER face. Root cause of an error on a drawing (31 Dec 2026): Face._geomAdaptor() gives the
+    face's raw surface, and a cylinder cut by a later boolean can be a trimmed surface (Geom_RectangularTrimmedSurface), which has no
+    Cylinder(); the surface adaptor reads the cylinder under the trim as well."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface
+    return BRepAdaptor_Surface(face.wrapped).Cylinder()
+

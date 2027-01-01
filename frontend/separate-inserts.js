@@ -1,4 +1,4 @@
-// Part page → Tool design: separate pins, slots and ribs of a mould / die-casting die (separate_inserts.py). It changes no cost and
+// Part page → Tool design: separate pins, slots and ribs of a mould / die-casting die, EPS / blow mould or foundry pattern set (separate_inserts.py). It changes no cost and
 // no drawing until "Use separate inserts" is pressed.
 window.SeparateInserts = (function () {
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -46,13 +46,14 @@ window.SeparateInserts = (function () {
       h += `<div class="cl-cards"><div><small>${btn() ? "Die buttons" : "Separate inserts"}</small><b>${f(many, 0)} ${btn() || forge ? "in the die set" : "per cavity"}</b><span>${
         btn() ? `${f(st.spares, 0)} spare button(s), ${f(st.spare_punches, 0)} spare punch(es)` : forge ? `${f(st.spares, 0)} spare(s) with every die set` : `${st.cells} cavit${st.cells === 1 ? "y" : "ies"}, ${f(st.spares, 0)} spare(s)`}</span></div>`;
       if (m && m.tool_add_inr != null) {
-        h += `<div><small>${w === "die" ? "Die" : "Mould"} cost</small><b>+ ${inr(m.tool_add_inr)}</b><span>${inr(m.tool_now_inr)} → ${inr(m.tool_new_inr)}</span></div>`;
+        h += `<div><small>${w === "die" ? "Die" : w === "pattern set" ? "Pattern set" : "Mould"} cost</small><b>+ ${inr(m.tool_add_inr)}</b><span>${inr(m.tool_now_inr)} → ${inr(m.tool_new_inr)}</span></div>`;
         if (m.part_new_inr != null) h += `<div><small>Part cost</small><b>+ ${inr(m.part_new_inr - m.part_now_inr, 3)}</b><span>${inr(m.part_now_inr, 3)} → ${inr(m.part_new_inr, 3)}</span></div>`;
-        h += `</div><h4>${btn() ? (fin ? "If one hole wears out" : `If one cutting edge chips (${esc(m.repair_die)})`) : "If one pin breaks"}</h4>` + table([["", 0], ["Solid steel", 1], ["Separate insert", 1]], [
-          ["Steel and work (toolroom, before overheads)", inr(m.repair_solid_inr), inr(m.repair_separate_inr)],
-          ["What is made again", fin ? "the whole sub-die plate" : btn() ? "the whole die plate" : forge ? "the whole die half" : "the whole core or cavity insert", btn() ? "one button (the spare goes in at once)" : "one insert (the spare goes in at once)"],
+        h += `</div><h4>${btn() ? (fin ? "If one hole wears out" : `If one cutting edge chips (${esc(m.repair_die)})`) : "If one pin breaks"}</h4>` + table([["", 0], [st.solid_word || "Solid steel", 1], ["Separate insert", 1]], [
+          [`${st.solid_word ? "Material" : "Steel"} and work (toolroom, before overheads)`, inr(m.repair_solid_inr), inr(m.repair_separate_inr)],
+          ["What is made again", st.remake || (fin ? "the whole sub-die plate" : btn() ? "the whole die plate" : forge ? "the whole die half" : "the whole core or cavity insert"), btn() ? "one button (the spare goes in at once)" : "one insert (the spare goes in at once)"],
           [`Hours the ${fin || forge ? "press" : w} stands`, st.stop_solid_h ? f(st.stop_solid_h) : "not given yet", st.stop_separate_h ? f(st.stop_separate_h) : "not given yet"]]);
         if (!st.stop_solid_h || !st.stop_separate_h) h += '<p class="note">Hours: type your own in Master data → Mould &amp; die database → Design rules, ins_stop_solid_h and ins_stop_separate_h.</p>';
+        if (st.bending_given === false) h += '<p class="note">Bending check of the pins: not given yet. Type the pressure on one side of a pin in Master data → Mould &amp; die database → Design rules, ins_side_mpa.</p>';
       } else h += "</div>";
       if (m?.note) h += `<p class="cl-warn">${esc(m.note)}</p>`;
       h += "<h4>Separate</h4>" + table([["No", 0], [btn() || forge ? "Die" : "Side", 0], ["Size, mm", 0], [btn() ? "Outside" : "Shank", 0], ["Why", 0]].concat(btn() ? [] : [["Look at", 0]]), st.inserts.map((r) => [
