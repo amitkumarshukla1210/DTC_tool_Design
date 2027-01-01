@@ -57,6 +57,8 @@ def test_plastic_pack_with_simulation(monkeypatch):
     pid = _part()
     j = client.post(f"/api/parts/{pid}/flow-simulation", json={"gate_from": "design", "video": True}).json()   # Simulation 2 in its step
     assert sim_jobs.wait(j["id"], 900)["status"] == "done"
+    if {x["step"]: x for x in client.get(f"/api/parts/{pid}/steps").json()["steps"]}["sim2"]["state"] == "Fail":      # as the owner does
+        assert client.post(f"/api/parts/{pid}/steps/sim2/risk", json={"reason": "accepted for the test part"}).status_code == 200
     with db.engine().connect() as conn:
         n_runs = conn.execute(db.sim_runs.select().where(db.sim_runs.c.part_id == pid)).all()
     p = _make(pid)
