@@ -112,6 +112,9 @@ def one_job_pack(monkeypatch):
     monkeypatch.setattr(output_pack, "catalogue", lambda pt: [dict(JOB)])
     monkeypatch.setattr(output_pack, "_take_next", lambda: None)            # the test runs the pack itself
     monkeypatch.setattr(output_pack, "_reusable", lambda *a: None)
+    # 1 Jan 2027: a Simulation 2 / FEA job of a part with steps is taken from its step and never runs in the pack; this job runs
+    # as the pack's own jobs of a fin die still do (no steps there)
+    monkeypatch.setattr(output_pack, "_from_step", lambda *a: None)
     yield
     with output_pack._LOCK:
         output_pack._QUEUE.clear()

@@ -53,11 +53,21 @@ def test_plastic_pack_with_simulation(monkeypatch):
     cat = dict(output_pack.CATALOGUE)
     cat["mould"] = [x for x in cat["mould"] if not (x["kind"] == "job" and x.get("path") == "fea")]          # FEA has its own tests (minutes)
     monkeypatch.setattr(output_pack, "CATALOGUE", cat)
+    from backend.app import sim_jobs
     pid = _part()
+    j = client.post(f"/api/parts/{pid}/flow-simulation", json={"gate_from": "design", "video": True}).json()   # Simulation 2 in its step
+    assert sim_jobs.wait(j["id"], 900)["status"] == "done"
+    if {x["step"]: x for x in client.get(f"/api/parts/{pid}/steps").json()["steps"]}["sim2"]["state"] == "Fail":      # as the owner does
+        assert client.post(f"/api/parts/{pid}/steps/sim2/risk", json={"reason": "accepted for the test part"}).status_code == 200
+    with db.engine().connect() as conn:
+        n_runs = conn.execute(db.sim_runs.select().where(db.sim_runs.c.part_id == pid)).all()
     p = _make(pid)
     assert p["status"] == "done" and p["progress"] == 100 and p["rev"] == "Rev.00" and p["zip_name"] == "OP-1_Rev.00_output_pack.zip"
     st = {x["label"]: x for x in p["items"]}
-    assert st["Flow simulation"]["status"] == "done" and st["Simulation & analysis video"]["status"] == "done"
+    # 1 Jan 2027: taken from the step's final revision, not run again; the analysis video is the pack's "Simulation video" (not twice)
+    assert st["Flow simulation"]["status"] == "done" and st["Flow simulation"]["from_step"] == "sim2" and "Simulation & analysis video" not in st
+    with db.engine().connect() as conn:
+        assert len(conn.execute(db.sim_runs.select().where(db.sim_runs.c.part_id == pid)).all()) == len(n_runs)
     assert st["Tool design release pack (ZIP)"]["status"] == "done" and st["3D tool (STEP)"]["filename"].endswith(".step")
     assert st["Saved simulation runs (PDF, video)"]["files"]
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/parts/{pid}/output-packs/{p['id']}/pack.zip").content))
@@ -176,15 +186,12 @@ def test_quick_zip_first_and_unchanged_design_reuses_simulation_and_fea(monkeypa
     monkeypatch.setattr(output_pack, "CATALOGUE", cat)
     pid = _part("RU")
     r0 = _make(pid)
-    assert r0["status"] == "done" and r0["zip_stage"] == "full" and len(calls) == 3
-    assert seen and all(s == ("quick", True) for s in seen)
-    client.put(f"/api/parts/{pid}", json={"annual_volume": 150000})
-    r1 = _make(pid)
-    jobs = [x for x in r1["items"] if x["kind"] == "job"]
-    assert len(calls) == 3 and all(x["reused"] == "Rev.00" for x in jobs) and "Rev.00 used" in r1["step"]
+    # 1 Jan 2027 (owner): Simulation 2 and FEA come from their steps only - the pack never runs them (here: not run in the steps)
+    assert r0["status"] == "done" and r0["zip_stage"] == "full" and calls == []
+    assert all(x["status"] == "n/a" and "in its step" in x["reason"] for x in r0["items"] if x["kind"] == "job")
     client.put(f"/api/parts/{pid}", json={"material": "PP (polypropylene)"})
     r2 = _make(pid)
-    assert len(calls) == 6 and not any(x.get("reused") for x in r2["items"] if x["kind"] == "job")
+    assert calls == [] and not any(x.get("reused") for x in r2["items"] if x["kind"] == "job")
     z = zipfile.ZipFile(io.BytesIO(client.get(f"/api/parts/{pid}/output-packs/{r2['id']}/pack.zip").content))
     infos = {i.filename.rsplit("/", 1)[-1]: i.compress_type for i in z.infolist()}
     assert any(n.endswith(".zip") and t == zipfile.ZIP_STORED for n, t in infos.items())          # not compressed twice

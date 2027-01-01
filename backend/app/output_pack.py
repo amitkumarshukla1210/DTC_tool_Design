@@ -79,7 +79,6 @@ CAD_LIST = [_get("sim", "part-fix/cad.pdf", "List for CAD: part problems the rul
 
 CATALOGUE = {
     "mould": [_job("sim", "flow-simulation", "Flow simulation", {"gate_from": "design", "video": True}),
-              _job("sim", "simulation/video-job", "Simulation & analysis video"),
               _job("fea", "fea", "FEA of the tool parts", weight=10.0),
               _get("design", "tool-design.zip", "Tool design release pack (ZIP)", 3),
               _get("design", "tool-design.pdf", "Tool design drawing set (PDF)", 2), _get("design", "tool-design.png", "Tool picture (PNG)"),
@@ -696,8 +695,14 @@ def _run(pack_id: int) -> None:
         t0 = time.time()
         try:
             if it["kind"] == "job":
-                prev = _reusable(part_id, pack_id, it, design_key())
-                if prev:                            # stage 66b: the tool design has not changed since that run
+                took = _from_step(part_id, p["part_type"] or "", it)
+                prev = None if took else _reusable(part_id, pack_id, it, design_key())
+                if took and took.get("missing"):   # owner, 1 Jan 2027: data from the steps only, never run by the pack
+                    it |= {"status": "n/a", "from_step": took["step"], "reason": took["missing"]}
+                elif took:
+                    it |= {"status": "done", "from_step": took["step"], "step_rev": took["rev"], "run_id": took["run_id"],
+                           "note": f"taken from {took['label']} {took['rev']} ({took['result']}): not run again"}
+                elif prev:                            # stage 66b: the tool design has not changed since that run
                     it |= {"status": "done", "reused": prev["rev"], "design_key": design_key(),
                            "note": f"tool design unchanged since {prev['rev']}: its result is used", "run_id": prev.get("run_id")}
                 else:
@@ -776,9 +781,11 @@ def _run(pack_id: int) -> None:
         _st, full, auto_h = _states(part_id)
         n_ok = sum(1 for x in items if (x.get("status") == "done" and x["kind"] != "job") or x.get("files"))
         reused = sorted({x["reused"] for x in items if x.get("reused")})
+        took = [STEP_JOBS[x["path"]][1] + " " + x["step_rev"] for x in items if x.get("step_rev") and x.get("path") in STEP_JOBS]
         _update(pack_id, status="done", progress=100.0, zip_stage="full",
                 step=f"Ready: {n_ok} outputs in {round(time.time() - t_start)} s"
-                     + (f" (simulation / FEA of {', '.join(reused)} used: design unchanged)" if reused else ""),
+                     + (f" (simulation / FEA of {', '.join(reused)} used: design unchanged)" if reused else "")
+                     + (f" ({', '.join(took)} taken from the steps, not run again)" if took else ""),
                 items=items, zip_file_id=zid, zip_name=zname, zip_size=zsize, finished_at=datetime.utcnow(),
                 end_hash=full, auto_hash=auto_h)
     finally:
@@ -850,6 +857,46 @@ def _reusable(part_id: int, pack_id: int, it: dict, key: str | None) -> dict | N
     return None
 
 
+# Owner, 1 Jan 2027 ("in output pack FEA still running?? it should pick up data from step only"): a simulation / FEA job of the pack
+# whose step already has its result on the part's current data (SIM2 run on the current tool design, every FEA line checked on it) takes
+# that result. Before, the pack reused only an earlier PACK: the first pack (Rev.00) ran Simulation 2 and FEA again, stored new runs
+# next to the approved ones, and the new FEA results had no decision, so the owner's Go with risk was lost and FEA blocked again.
+STEP_JOBS = {"flow-simulation": ("sim2", "Simulation 2"), "fea": ("fea", "FEA")}
+
+
+def step_result(part_id: int, step: str) -> dict | None:
+    """The step's final revision when it holds the result on the part's current data: {rev, result, source, run_ids}, else None.
+    Nothing is run: what the step already shows is recorded (a revision the page had not stored yet) and its latest revision read."""
+    from . import step_revs
+    try:
+        step_revs.refresh(part_id, user="output pack", only=(step,))
+        o = step_revs.observe(part_id, only=(step,)).get(step)
+        hist = step_revs._rows(part_id).get(step) or []
+    except Exception:  # noqa: BLE001 - the step cannot be read: nothing to take
+        return None
+    last = hist[-1] if hist else None
+    if not o or not last or o["result"] not in ("Pass", "Watch", "Fail") or o.get("stale") or last["sig"] != o["sig"]:
+        return None
+    src = last.get("source") or {}
+    ids = [int(x) for x in (src.get("fea_runs") or [])] if step == "fea" else ([int(src["sim_run"])] if src.get("sim_run") else [])
+    return {"rev": rev_label(int(last["rev"])), "result": last["result"], "source": src, "run_ids": ids}
+
+
+def _from_step(part_id: int, pt: str, it: dict) -> dict | None:
+    """A Simulation 2 / FEA job of the pack: {step, label, rev, result, run_id} of the step's final revision on the current data, or
+    {step, label, missing: why} when the step has none (the pack does not run it: run it in its step). None = not a step job."""
+    if it.get("kind") != "job" or it.get("path") not in STEP_JOBS or pt in ("fin", "assembly", ""):
+        return None
+    step, label = STEP_JOBS[it["path"]]
+    if step == "sim2" and (it.get("body") or {}).get("gate_from", "design") != "design":
+        return None
+    got = step_result(part_id, step)
+    if not got:
+        return {"step": step, "label": label, "missing": f"{label} has no revision on the part's current data. Run {label} in its "
+                                                       f"step (left side of the part page); the pack takes its final revision and never runs it itself."}
+    return {"step": step, "label": label, "rev": got["rev"], "result": got["result"], "run_id": max(got["run_ids"], default=None)}
+
+
 def _do_job(client, base, it, progress, stopped) -> None:
     r = client.post(base + it["path"], json=it.get("body") or {})
     if r.status_code != 200:
@@ -913,9 +960,20 @@ def _do_runs(client, base, it, since) -> None:
     now = {s["step"]: s["state"] for s in steps.json()["steps"]} if steps.status_code == 200 else {}
     rev = (_current_rev(int(base.rstrip("/").rsplit("/", 1)[1])) or {}).get("rev")
     seen, files, old = set(), [], 0
-    for run in r.json():
-        if run["kind"] in seen or run["kind"] == "external":
+    runs = r.json()
+    # owner, 1 Jan 2027: the flow run in the pack is the run of the final revision of Simulation 2, not just the newest flow run; the
+    # Simulation & analysis video run is the same video as the pack's "Simulation video" (not twice)
+    pid = int(base.rstrip("/").rsplit("/", 1)[1])
+    pt = part_type(pid)
+    sim2 = step_result(pid, "sim2") if pt not in ("fin", "assembly", "") else None
+    sim2_id = (sim2 or {}).get("run_ids", [None])[0] if sim2 else None
+    for run in runs:
+        if run["kind"] in seen or run["kind"] in ("external", "analysis_video"):
             continue
+        if run["kind"] == "flow" and pt not in ("fin", "assembly", ""):
+            if run["id"] != sim2_id:
+                old += 1
+                continue
         seen.add(run["kind"])
         if (rev is not None and run["rev"] != rev) or (run["kind"] == "flow" and now.get("sim2") == "Out of date"):
             old += 1

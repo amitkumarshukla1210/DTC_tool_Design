@@ -2011,12 +2011,22 @@ being made. A pack cut short by closing the app runs again when the app starts.
 | 2D drawings (PDF, DXF) | tool drawing, part drawing | tool drawing, part drawing | all die part drawings PDF / DXF, fin drawing |
 | 3D (STEP, STL, viewer) | tool STEP, STL, 3D viewer | die STEP, STL, viewer | fin die STEP, STL, viewer, fin STEP |
 | Strip layout | – | strip DXF, developed blank DXF | strip layout PDF, DXF |
-| Simulation | flow simulation + analysis video (run first), report PDF, video, first-trial process parameters PDF / Excel, saved runs | forming simulation PDF, video | fin simulation (collar forming FEA, strip video), saved runs |
-| FEA | FEA of the tool parts (run first), results Excel | FEA of the die parts, results Excel | fin die FEA at the full press capacity, results Excel |
+| Simulation | flow simulation (= Simulation 2, taken from its step), report PDF, video, first-trial process parameters PDF / Excel, saved runs | forming simulation PDF, video | fin simulation (collar forming FEA, strip video), saved runs |
+| FEA | FEA of the tool parts (taken from the FEA step), results Excel | FEA of the die parts (taken from the FEA step), results Excel | fin die FEA at the full press capacity, results Excel |
 | Tool cost – all countries | tool cost Excel / PDF, all-country comparison (part and tool landed) Excel / PDF | same | same |
 | Tool breakdown & raw material | RM cost Excel / PDF | RM cost | fin die BOM Excel, RM cost |
 | Part cost – all countries | part cost Excel / PDF, cost by country line by line Excel / PDF | same | same |
 | PO pack & production | PO pack ZIP, production data, drawing data | same | – |
+
+**Data from the steps only (1 Jan 2027, owner: "use data from step only with revision, no duplication"):** the pack never runs
+Simulation 2 or FEA itself. It takes the **final revision** of each step (e.g. Simulation 2 Rev.02 when Rev.00-02 exist; FEA with its
+decisions per line), so no new run is stored next to the approved one and a Go with risk is never lost. A step with no revision on the
+part's current data shows *n/a: run it in its step*. The saved Simulation 2 report / video in the pack is the run of that final
+revision (not simply the newest flow run). The Files tab and the Output packs page offer only files made from the final revisions:
+an older pack's simulation / FEA file made from an earlier step revision is not shown while a new pack waits (older revisions stay
+on the step's Revisions page). The separate "Simulation & analysis video" job is gone: it was the same video as *Simulation video*.
+A pack started again after a restart also takes the steps (before, its FEA started again from zero). Fin dies have no steps: their
+simulation / FEA run in the pack as before.
 
 Columns *Revision* (Rev.00, Rev.01 …, date, who, what changed), *Stage* (the part's design stage when it was made), *Progress*
 (bar, % and the output being made; *Yes · 100 %* when ready) and **⬇ ZIP** (`<part>_Rev.00_output_pack.zip`: one folder per

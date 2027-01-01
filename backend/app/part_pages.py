@@ -302,10 +302,23 @@ def outputs(part_id: int) -> dict:
     # stage 77h: a file made by an earlier pack stays usable while a newer pack waits, runs, failed or was stopped - the
     # newest DONE file of each item is shown (with its revision), not "waiting"
     older = {}
+    # owner, 1 Jan 2027: only the final revision's data - a simulation / FEA file of an older pack made from an earlier revision of its step
+    # (e.g. Simulation 2 Rev.01 while the step is at Rev.02) is not offered; older revisions stay on the step's Revisions page
+    final = {}
+    try:
+        from . import step_revs
+        final = {k: h[-1]["rev"] for k, h in step_revs._rows(part_id).items() if h}
+    except Exception:  # noqa: BLE001
+        pass
+    step_of = {"sim": "sim2", "fea": "fea"}
     for pk in ov["packs"][1:] if latest else []:
         if pk.get("status") not in ("done", "failed", "stopped"):
             continue
         for k, it in enumerate(pk.get("items") or []):
+            st = step_of.get(it.get("group")) if it.get("kind") != "get" else None
+            made = ((pk.get("steps") or {}).get(st) or {}).get("rev") if st else None
+            if st and st in final and made != final[st]:
+                continue
             if it.get("status") == "done" and it["label"] not in older:
                 older[it["label"]] = (pk, k)
     # a file that waited for a decision (failed check) is not "not possible": say which check, as it is now
