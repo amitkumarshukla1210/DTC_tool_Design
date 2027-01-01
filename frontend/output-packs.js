@@ -25,8 +25,12 @@
       const cols = r.columns;
       const body = parts.map((p) => {
         // newest pack; while it waits or runs, the last finished one stays under it, so its files can still be downloaded
+        // 1 Jan 2027 (owner): only the final revision's data - the finished pack is kept in view only when it was made from the same
+        // Simulation 2 and FEA revisions as the newest one (older revisions: "All revisions" or the step's Revisions page)
+        const sameSteps = (a, b) => ["sim2", "fea"].every((k) => ((a.steps || {})[k] || {}).rev === ((b.steps || {})[k] || {}).rev);
         const done = p.packs.find((x) => x.status === "done");
-        const packs = all ? p.packs : done && done !== p.packs[0] && window.OutputPacks.busy(p.packs.slice(0, 1)) ? [p.packs[0], done] : p.packs.slice(0, 1);
+        const packs = all ? p.packs : done && done !== p.packs[0] && window.OutputPacks.busy(p.packs.slice(0, 1)) && sameSteps(done, p.packs[0])
+          ? [p.packs[0], done] : p.packs.slice(0, 1);
         const busy = window.OutputPacks.busy(p.packs);
         const partCode = `${p.part_code} · ${p.name}`;          // the Part column filter value, on every revision row
         const partCell = `<a href="/parts?part=${p.id}" class="pk-thumb">${thumb(p.thumbnail_file_id)}</a>

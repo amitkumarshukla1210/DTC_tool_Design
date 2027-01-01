@@ -27,7 +27,9 @@ window.OutputPacks = (function () {
           return `<a class="pk-link" title="${esc((f.label || it.label) + " · " + f.filename + " · " + kb(f.size || 0))}"
           href="${href}">${esc(kindOf(f.filename))}</a>${viewLink(href, f, f.label || it.label, "pk-link")}`; }).join("");
       } else if (it.kind === "job") {
-        html = it.reused ? `<span class="pk-ok" title="${esc(it.note || "")}">✓ ${esc(it.reused)}</span>` : { done: '<span class="pk-ok">✓</span>', running: '<span class="note">…</span>', waiting: "" }[it.status]
+        // 1 Jan 2027: a job taken from its approved step shows that step's revision
+        const from = it.reused || (it.from_step ? `step ${it.step_rev || ""}`.trim() : "");
+        html = from ? `<span class="pk-ok" title="${esc(it.note || "")}">✓ ${esc(from)}</span>` : { done: '<span class="pk-ok">✓</span>', running: '<span class="note">…</span>', waiting: "" }[it.status]
           ?? `<span class="pk-na" title="${esc(it.reason || it.status)}">${it.status === "failed" ? "failed" : "n/a"}</span>`;
       } else if (it.status === "running") html = '<span class="note">…</span>';
       else if (it.status !== "waiting") html = `<span class="pk-na" title="${esc(it.label + ": " + (it.reason || it.status))}">${it.status === "failed" ? "failed" : "n/a"}</span>`;
@@ -103,7 +105,8 @@ window.OutputPacks = (function () {
       const files = it.files || (it.file_id ? [it] : []);
       return files.map((f, k) => { const href = `/api/parts/${o.part_id}/output-packs/${latest.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}`;
         return `${viewLink(href, f, f.label || it.label, "btn btn-primary small")} <a class="btn btn-outline small" href="${href}"
-        title="${esc(f.filename)} · ${kb(f.size || 0)}">⬇ ${esc(kindOf(f.filename))}</a>`; }).join(" ") || (it.reason ? `<span class="note">${esc(it.reason)}</span>` : "");
+        title="${esc(f.filename)} · ${kb(f.size || 0)}">⬇ ${esc(kindOf(f.filename))}</a>`; }).join(" ") || (it.reason ? `<span class="note">${esc(it.reason)}</span>` : "")
+        || (it.from_step && it.note ? `<span class="note">${esc(it.note)}</span>` : "");
     };
     let group = "";
     return `<div class="toolbar" style="gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
