@@ -76,7 +76,9 @@ def test_plastic_pack_with_simulation(monkeypatch):
     assert any(n.startswith("OP-1_Rev.00_output_pack/01 Tool design pack/") for n in names)
     assert any("/02 2D drawings (PDF, DXF)/" in n for n in names) and any(n.endswith(".mp4") for n in names)
     assert any("Tool cost - all countries" in n for n in names) and len(names) >= 25
-    n = next(i for i, x in enumerate(p["items"]) if x["label"] == "Part cost (PDF)")
+    # owner 2 Jan 2027: a part cost file only after Part costing is done (no part cost saved here): the pack says so
+    assert st["Part cost (PDF)"]["status"] == "n/a" and "Waits for Part costing" in st["Part cost (PDF)"]["reason"]
+    n = next(i for i, x in enumerate(p["items"]) if x["label"] == "Tool cost (PDF)")
     r = client.get(f"/api/parts/{pid}/output-packs/{p['id']}/items/{n}")
     assert r.status_code == 200 and r.content[:4] == b"%PDF"
     o = client.get(f"/api/parts/{pid}/output-packs").json()

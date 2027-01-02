@@ -365,7 +365,7 @@ def source_step(item: dict) -> str | None:
     if g == "rm":
         return "gross_weight"
     if g == "part_cost":
-        return "tool_cost"
+        return "part_cost"                     # its own step (owner, 2 Jan 2027), made from the tool cost and the gross weight
     return None
 
 
@@ -383,7 +383,13 @@ def step_files(part_id: int, pt: str | None = None) -> dict:
         risky = {(r["step"], r["step_rev_id"]) for r in conn.execute(select(db.risk_acceptances.c.step, db.risk_acceptances.c.step_rev_id).where(
             (db.risk_acceptances.c.part_id == part_id) & db.risk_acceptances.c.closed_at.is_(None))).mappings()}
 
+    pc = None
+
     def state(k: str) -> str | None:
+        nonlocal pc
+        if k == "part_cost":                   # Part costing: done when its saved part cost is up to date (step_revs.part_cost_state)
+            pc = pc or step_revs.part_cost_state(part_id)
+            return "ready" if pc["state"] == "Pass" else None
         r = last.get(k)
         if not r or r["result"] in ("Not run", "N/A"):
             return None
@@ -411,7 +417,7 @@ def step_files(part_id: int, pt: str | None = None) -> dict:
         st = "ready" if k == "" else state(k)
         if k in ("tool_cost", "gross_weight") and st == "ready" and td != "ready":
             st = None                                  # an estimate until the tool design is done: no file yet (no early tick)
-        if st and k and waits.get(k):
+        if st and k and (waits.get(k) or (k == "part_cost" and any(waits.get(x) or state(x) == "decide" for x in ("tool_cost", "gross_weight")))):
             st = None
         if not st:
             continue
@@ -429,8 +435,8 @@ def step_files(part_id: int, pt: str | None = None) -> dict:
                          {"filename": f"simulation_run_{run}.mp4", "url": f"{base}sim-runs/{run}/video", "label": "Simulation 2 video"}]
         elif x["kind"] == "fea" and r:
             files = [{"filename": f"FEA_Rev{r['rev']:02d}.pdf", "url": f"{base}steps/fea/{r['rev']}/report.pdf", "label": "FEA result"}]
-        label = step_revs.LABEL.get(k, "Input data") if k else "Input data"
-        rev = f"Rev.{r['rev']:02d}" if r else ""
+        label = step_revs.LABEL.get(k, "Part costing" if k == "part_cost" else "Input data") if k else "Input data"
+        rev = f"Rev.{r['rev']:02d}" if r else f"Rev.{pc['version'] - 1:02d}" if k == "part_cost" and pc else ""
         out[x["label"]] = {"step": k or "input", "step_label": label, "rev": rev, "state": st, "files": files,
                            "note": f"from {label} {rev}".strip() if st == "ready" else f"made by {label} {rev}: waits for your decision (box 4)"}
     return out
@@ -831,6 +837,9 @@ def _run(pack_id: int) -> None:
                     _do_job(client, base, it, job_progress, stopped)
                     if it.get("status") == "done":
                         it["design_key"] = design_key()
+            elif (it["kind"] == "get" and it.get("group") == "part_cost" and (p["part_type"] or "") not in ("assembly", "fin")
+                  and (pcs := _part_cost_done(part_id))):
+                it |= {"status": "n/a", "reason": pcs}    # owner, 2 Jan 2027: the step first, then its files; the pack never makes them
             elif it["kind"] == "get":
                 r = client.get(base + it["path"])
                 if r.status_code == 200 and r.content:
@@ -1014,6 +1023,20 @@ def _from_step(part_id: int, pt: str, it: dict) -> dict | None:
         return {"step": step, "label": label, "missing": f"{label} has no revision on the part's current data. Run {label} in its "
                                                        f"step (left side of the part page); the pack takes its final revision and never runs it itself."}
     return {"step": step, "label": label, "rev": got["rev"], "result": got["result"], "run_id": max(got["run_ids"], default=None)}
+
+
+def _part_cost_done(part_id: int) -> str:
+    """"" when Part costing is done (its saved part cost is up to date), else why its files are not made."""
+    from . import step_revs
+    try:
+        pc = step_revs.part_cost_state(part_id)
+    except Exception:  # noqa: BLE001
+        return ""
+    if pc["state"] == "Pass":
+        return ""
+    if pc["state"] is None:
+        return "Waits for Part costing: save the part cost in its step (left side of the part page) first."
+    return f"Waits for Part costing: {pc['word']}."
 
 
 def _do_job(client, base, it, progress, stopped) -> None:

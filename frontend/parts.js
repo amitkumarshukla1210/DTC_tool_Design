@@ -2775,7 +2775,7 @@ async function feaLoad(again) {
       <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Decision</th><th>Picture</th></tr></thead><tbody>
       ${t.parts.map((p) => { const x = p.run, decide = `<td>${feaDecision(p, isBad(p), running, boxed)}</td>`; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
         ${x && x.failed ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support || "")}</td>
-          <td colspan="2"><span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span></td>
+          <td colspan="2">${x.not_split ? `<span class="note" data-fea-not-split><b>${esc(x.error)}</b></span>` : `<span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span>`}</td>
           <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td>${decide}<td></td>`
         : x ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support)}</td>
           <td class="num">${fmt(x.max_deflection_mm, 4)}${x.deflection_is && x.deflection_is !== "largest movement" ? `<br/><span class="note" data-fea-bending>bending only; the loaded face moves ${fmt(x.total_movement_mm, 4)} mm in all (even squeeze)</span>` : ""}</td><td class="num">${fmt(x.max_von_mises_mpa, 1)}${x.limit_stress_mpa ? `<br/><span class="note" data-fea-steel>limit ${fmt(x.limit_stress_mpa, 0)} MPa${x.steel ? ` · steel ${esc(x.steel)}` : ""}</span>` : ""}</td>

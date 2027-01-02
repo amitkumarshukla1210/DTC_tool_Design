@@ -111,6 +111,13 @@ def test_go_with_risk_opens_the_next_step_and_fills_both_cost_groups_in_any_revi
     saved = client.get(f"/api/parts/{pid}/steps").json()
     assert {x["step"]: x for x in saved["steps"]}[step]["state"] == "Risk" and saved["risks"][0]["reason"] == "accepted for the trial lot"
     assert client.get(f"/api/parts/{pid}/tool-bom").status_code == 200               # the next step is open
+    # owner 2 Jan 2027 ("first process step and output pickup data"): the steps before Part costing are done (OK on the Watch steps,
+    # gross weight made again on the final tool design), then he saves the part cost; only then the part cost files are made
+    from tests.test_step_revisions import _ok_watch_steps
+    monkeypatch.setitem(step_revs.OBSERVE, "gross_weight", lambda *a: step_revs._r("Pass", "gross 100 g (shot 3D)", "gw-final"))
+    _ok_watch_steps(pid)
+    register.compute_piece(pid, "test")
+    assert client.get(f"/api/parts/{pid}/steps").json()["part_cost"]["state"] == "Pass"
     r = client.post(f"/api/parts/{pid}/output-packs", json={"force": False})
     assert r.status_code == 200, r.text
     p = output_pack.wait(pid, r.json()["id"], 600)

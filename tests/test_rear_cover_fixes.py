@@ -7,6 +7,12 @@
     7       Gross weight does not get a new revision before the tool design is decided (the background run follows the flow).
     9       FEA: how long ago the progress moved is known, so the page can show that it still works.
     10      the output pack shows the person's name, not the user name.
+    11      Cavity insert FEA 12.29 mm / 16,194 MPa: core and cavity were not split, so the cavity insert kept steel of the core on a
+            thin bridge and bent like a diving board. Owner's option 1: while they are not split, the insert lines say "Not checked:
+            split core and cavity first" and show no numbers; the other parts are still checked.
+    12      "first process step and output pickup data": Part costing showed Rev.00 with no tick although the part cost was saved, and the
+            pack made the part cost files anyway. Part costing now has a result (Pass when its saved cost is newer than the tool cost
+            and gross weight it is made from); its files wait for it on the Files tab, the Output pack pages and in the pack.
 """
 
 import time
@@ -151,3 +157,68 @@ def test_10_the_output_pack_shows_the_persons_name():
     with db.engine().begin() as conn:                 # a pack made before: stored with the user name, shown with the name
         conn.execute(db.output_packs.update().where(db.output_packs.c.part_id == pid).values(created_by="admin1"))
     assert output_pack.packs(pid)[0]["created_by"] == "Pat Test"
+
+
+def test_11_inserts_are_not_checked_while_core_and_cavity_are_not_split(monkeypatch):
+    from backend.app import fea
+    from tests.test_step_revisions import _fake_fea
+    _fake_fea(monkeypatch, {"fail": False})
+    pid = _mould("RC11")
+    real = register.tool_designs
+
+    def unsplit(part_id, *a, **k):                    # the Rear Cover case: the split left inside and outside joined
+        d, rev, designs = real(part_id, *a, **k)
+        for _, des in designs:
+            des["notes"] = list(des.get("notes") or []) + ["Core and cavity could not be separated cleanly (holes through the part "
+                                                           "link inside and outside): the designer splits the shut-offs."]
+        return d, rev, designs
+    monkeypatch.setattr(register, "tool_designs", unsplit)
+    out = fea.run(pid, everything=True)
+    runs = {r["name"].split(" (")[0].lower(): r for r in out["runs"]}
+    inserts = [r for k, r in runs.items() if k in ("cavity insert", "core insert")]
+    assert inserts, list(runs)
+    for r in inserts:
+        assert r["failed"] and r.get("not_split") and "split them first" in r["error"].lower(), r
+        assert "max_von_mises_mpa" not in r and "max_deflection_mm" not in r          # no impossible numbers shown
+    others = [r for k, r in runs.items() if k not in ("cavity insert", "core insert")]
+    assert others and all(not r.get("failed") and r["max_von_mises_mpa"] == 50.0 for r in others)   # the rest is still checked
+
+    monkeypatch.setattr(register, "tool_designs", real)                            # split: the inserts are checked again
+    out = fea.run(pid, everything=True)
+    assert all(not r.get("failed") for r in out["runs"])
+
+
+def test_12_part_costing_gets_its_tick_and_its_files_wait_for_it(monkeypatch):
+    from tests.test_step_revisions import _ok_watch_steps
+    pid = _mould("RC12")
+    _ok_watch_steps(pid)                              # the steps before it are done (he applied OK on the Watch steps)
+    # gross weight made again on the shot 3D of the final tool design (the background run does this; no flow solver here)
+    monkeypatch.setitem(step_revs.OBSERVE, "gross_weight", lambda *a: step_revs._r("Pass", "gross 100 g (shot 3D)", "gw-final"))
+
+    def pc():
+        return client.get(f"/api/parts/{pid}/steps").json()["part_cost"]
+
+    def cards():
+        o = client.get(f"/api/parts/{pid}/outputs").json()
+        return {it["label"]: it for g in o["groups"] if g["key"] == "part_cost" for it in g["items"]}
+
+    assert pc()["state"] is None                      # not saved yet: no result, no files
+    assert all(c["state"] == "blocked" and "Waits for Part costing" in c["reason"] for c in cards().values()), cards()
+    r = client.post(f"/api/parts/{pid}/output-packs", json={"force": True})      # the pack does not make them either
+    assert r.status_code == 200, r.text
+    done = output_pack.wait(pid, r.json()["id"], 600)
+    assert done["status"] == "done", done
+    items = [it for it in done["items"] if it["group"] == "part_cost"]
+    assert items and all(it["status"] == "n/a" and "Waits for Part costing" in it["reason"] for it in items), items
+
+    r = client.post(f"/api/parts/{pid}/piece-cost", json={})                     # he saves the part cost
+    assert r.status_code == 200, r.text
+    s = pc()
+    assert s["state"] == "Pass" and s["version"] == 1, s                          # Rev.00 with its tick
+    c = cards()
+    assert all(x["state"] == "ready" for x in c.values()), {k: (x["state"], x["reason"]) for k, x in c.items()}
+
+    client.put(f"/api/parts/{pid}", json={"annual_volume": 45000})            # a change the part cost is made from
+    s = pc()
+    assert s["state"] in ("Out of date", "Waits") and s["version"] == 1, s        # no tick until it is saved again
+    assert all(x["state"] == "blocked" and "Waits for Part costing" in x["reason"] for x in cards().values())

@@ -710,7 +710,43 @@ def status(part_id: int, obs: dict | None = None, rows: dict | None = None) -> d
     steps = _states(obs, rows, ORDER)
     from . import step_runner
     return {"part_id": part_id, "steps": steps, "sets": sets(part_id), "gate": _gate_from(steps),
-            "runner": step_runner.state(part_id), "risks": risks(part_id)}
+            "runner": step_runner.state(part_id), "risks": risks(part_id), "part_cost": part_cost_state(part_id, steps)}
+
+
+def part_cost_state(part_id: int, steps: list | None = None) -> dict:
+    """Owner, 2 Jan 2027 ("first process step and output pickup data"): Part costing is a step of its own in the list, after Tool /
+    mould cost and Gross weight. Root cause of "Rev.00, no green tick" with a saved part cost: the step had no result at all (only its
+    version number), and the pack made the part cost files from whatever cost there was.
+    {state: Pass | Out of date | Waits | None, word, version}: Pass = the saved part cost is the one worked out now, and the tool
+    cost and gross weight it is made from are done; Out of date = something it is made from changed since it was saved (save it
+    again); Waits = the tool cost or gross weight is not done."""
+    from . import register
+    versions = register.piece_versions(part_id)
+    if not versions:
+        return {"state": None, "word": "", "version": None}
+    v = versions[0]
+    if steps is None:                                 # pages and the pack: the stored revisions only (nothing is worked out)
+        rows = _rows(part_id)
+        last = {k: h[-1] for k, h in rows.items() if h and not k.startswith("_")}
+        now_revs = {k: r["rev"] for k, r in last.items()}
+        from . import step_decide
+        final = "tool_design" not in last or last["tool_design"]["result"] in ("Pass", "N/A") or bool(
+            (step_decide.current(part_id, last).get("tool_design") or {}).get("closed"))
+        steps = [{"step": k, "state": "Out of date" if stored_stale(k, last[k], now_revs) else last[k]["result"],
+                  "estimate": not final} for k in ("tool_cost", "gross_weight") if k in last]
+    by = {x["step"]: x for x in steps}
+    done = ("Pass", "OK", "Risk", "N/A")
+    for k in ("tool_cost", "gross_weight"):
+        st = by.get(k)
+        if st and (st["state"] not in done or st.get("estimate")):
+            return {"state": "Waits", "word": f"waits for {LABEL[k]}", "version": v["version"]}
+    try:                                              # the saved cost against the cost worked out now (same key = up to date)
+        why = register.piece_summary(part_id)["outdated"]
+    except Exception:  # noqa: BLE001
+        why = ""
+    if why:
+        return {"state": "Out of date", "word": "save the part cost again: " + why[0].lower() + why[1:], "version": v["version"]}
+    return {"state": "Pass", "word": "Pass", "version": v["version"]}
 
 
 def sets(part_id: int) -> list[dict]:

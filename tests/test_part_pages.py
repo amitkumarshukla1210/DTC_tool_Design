@@ -72,7 +72,9 @@ def test_outputs_are_grouped_per_process_with_state():
     assert items and o["latest"] is None
     # owner 2 Jan 2027 (rule 3): with no output pack yet, a file whose step is done is already here ("from <step> Rev.xx");
     # every other file is not made yet
-    assert all(it["state"] == "unchecked" or (it["state"] == "ready" and it["reason"].startswith("from ")) for it in items), \
+    # a part cost file waits for Part costing (no part cost saved yet)
+    assert all(it["state"] == "unchecked" or (it["state"] == "ready" and it["reason"].startswith("from "))
+               or (it["state"] == "blocked" and it["reason"].startswith("Waits for Part costing")) for it in items), \
         [(it["label"], it["state"], it["reason"]) for it in items]
     assert any(it["state"] == "ready" and it["reason"].startswith("from Input data") for it in items)      # the part drawing
     assert all(it["link"].startswith(f"/api/parts/{pid}/") for it in items if it["kind"] == "get")

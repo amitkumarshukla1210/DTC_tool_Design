@@ -170,7 +170,13 @@ window.PartTabs = (function () {
     }
     if (k === "costing") {
       const v = [...(part.piece?.versions || [])].sort((a, b) => a.version - b.version);
-      return v.map((x, i) => ({ rev: x.version - 1, name: no(x.version - 1), word: i < v.length - 1 ? "Obsolete" : "", current: i === v.length - 1 }));
+      // owner, 2 Jan 2027: Part costing has a result of its own (it had only its version number, so never a tick)
+      const pc = steps && steps.part_id === part.id ? steps.part_cost || {} : {};
+      return v.map((x, i) => {
+        const cur = i === v.length - 1, st = cur && pc.version === x.version ? pc.state || "" : "";
+        return { rev: x.version - 1, name: no(x.version - 1), current: cur, state: st === "Waits" ? "" : st,
+          word: cur ? (st === "Pass" ? "Pass" : st === "Out of date" ? "Run again" : st === "Waits" ? pc.word : "") : "Obsolete" };
+      });
     }
     if (!steps || steps.part_id !== part.id) return [];
     if (k === "pack") {
