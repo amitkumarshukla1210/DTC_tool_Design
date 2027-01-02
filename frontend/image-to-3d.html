@@ -99,6 +99,7 @@
         <div class="card">
           <h3 class="block-title" style="margin-top:0">2 · Output <span id="i3RevName"></span></h3>
           <div class="i3-rev-tabs" id="i3Revs" role="tablist"></div>
+          <div class="i3-check bad" id="i3ShapeWarn" hidden></div>
           <div id="i3Check"></div>
           <h4 class="block-title">3D checks before the STEP is saved</h4>
           <div class="table-wrap"><table class="cost-table" data-nofilter id="i3Quality"></table></div>
@@ -115,6 +116,10 @@
             (round part) or top view (flat part) and press <b>Use these photos</b>, or click the outline yourself.</p>
           <div class="i3-photos" id="i3Masks"></div>
           <div class="btn-row">
+            <label style="display:inline-flex; gap:6px; align-items:center">Shape
+              <select id="i3ReShape" data-no-search><option value="round">Round (turned: cup, bottle, shaft)</option>
+                <option value="flat">Flat / box (plate, bracket, block)</option></select></label>
+            <button type="button" class="btn btn-outline" id="i3ReShapeBtn">Make it again with this shape</button>
             <button type="button" class="btn btn-outline" id="i3UseRoles">Use these photos</button>
             <button type="button" class="btn btn-outline" id="i3ClickOpen">Click the side outline myself</button>
           </div>

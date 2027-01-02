@@ -110,7 +110,12 @@
       `<figure><img src="/api/image3d/${j.id}/photo/${p.no}.png?mask=1" alt="" /><figcaption>Photo ${p.no}
         <select data-role="${p.no}" data-no-search>${[["side", "Side view"], ["top", "Top / bottom view"], ["none", "Not used"]].map(([v, t]) =>
           `<option value="${v}" ${roleOf(p) === v ? "selected" : ""}>${t}</option>`).join("")}</select></figcaption></figure>`).join("");
-    $("i3UseRoles").disabled = $("i3ClickOpen").disabled = !!j.moved || shown !== j.revs.length - 1;
+    $("i3UseRoles").disabled = $("i3ClickOpen").disabled = $("i3ReShapeBtn").disabled = !!j.moved || shown !== j.revs.length - 1;
+    $("i3ReShape").value = j.reading.shape;
+    // the photos and his Shape choice disagree (2 Jan 2027: a cup made as Flat / box came out a straight tube)
+    const warn = j.reading.notes.find((t) => t.startsWith("NOTE: the photos look like"));
+    $("i3ShapeWarn").hidden = !warn;
+    $("i3ShapeWarn").textContent = warn ? warn.replace("NOTE: ", "") : "";
     $("i3ClickOpen").hidden = j.reading.shape !== "round";
     // judgement: only on the newest revision, and not once the part is in Parts
     const moved = j.moved;
@@ -165,6 +170,10 @@
     } catch (err) { fail($("i3OutlineStatus"), err); }
     btn.disabled = false;
   }
+  $("i3ReShapeBtn").addEventListener("click", () => {
+    if ($("i3ReShape").value === job.reading.shape) return fail($("i3OutlineStatus"), new Error("That is already the shape of this 3D."));
+    sendOutline({ shape: $("i3ReShape").value }, $("i3ReShapeBtn"));
+  });
   $("i3UseRoles").addEventListener("click", () => {
     const r = roles(), want = job.reading.shape === "round" ? "side" : "top";
     const photo = Number(Object.keys(r).find((k) => r[k] === want) || 0);
