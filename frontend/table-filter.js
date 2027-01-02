@@ -180,7 +180,15 @@
           e.preventDefault();
           popup && popup.dataset.for === `${tableKey(table)}|${col}` ? closePopup() : (openPopup(table, th, col), (popup.dataset.for = `${tableKey(table)}|${col}`));
         });
-        th.appendChild(b);
+        // label and ▾ sit together in one box, centred on each other, so a narrow column never pushes the ▾ onto a
+        // line of its own (that lifted short headings like Rev / File above the long ones)
+        const head = document.createElement("span");
+        head.className = "tf-head";
+        const text = document.createElement("span");
+        text.className = "tf-label";
+        text.append(...th.childNodes);
+        head.append(text, b);
+        th.appendChild(head);
       }
       if (filters(table).size) apply(table);
     }
