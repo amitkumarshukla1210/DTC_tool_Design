@@ -293,6 +293,19 @@ def pct_band(pct) -> str:
     return "done" if p >= 100 else "run" if p >= 1 else "wait"
 
 
+def _pack_files(part_id: int, pack_id: int, n: int, it: dict) -> list[dict]:
+    """The files a pack holds for one output: [{name, url}] (the download of each on its own); [] when it holds none."""
+    files = it.get("files") or ([it] if it.get("file_id") else [])
+    base = f"/api/parts/{part_id}/output-packs/{pack_id}/items/{n}"
+    out = [{"name": f.get("filename") or it["label"], "label": f.get("label") or it["label"],
+            "kind": (f.get("filename") or "").rsplit(".", 1)[-1].upper() if "." in (f.get("filename") or "") else "",
+            "url": base + (f"?k={k}" if k else "")} for k, f in enumerate(files) if f.get("file_id")]
+    kinds = [f["kind"] for f in out]
+    for i, f in enumerate(out):              # button text: PDF / MP4, or PDF 1 / PDF 2 when two files are of one type
+        f["short"] = (f["kind"] if kinds.count(f["kind"]) == 1 else f"{f['kind']} {kinds[:i + 1].count(f['kind'])}").strip() or str(i + 1)
+    return out
+
+
 def outputs(part_id: int) -> dict:
     """Every output of the part's process, grouped like the Output pack, with its live link and its state in the latest pack."""
     from . import output_pack
@@ -344,11 +357,14 @@ def outputs(part_id: int) -> dict:
                     state, reason = ("blocked", f"{names} failed: open it on the left and choose Fix or Go with risk") if names else (
                         "unchecked", "The failed check is decided now. Press Make output pack to make this file.")
             link = f"/api/parts/{part_id}/{x['path']}" if x["kind"] == "get" else None
-            pack_file = (f"/api/parts/{part_id}/output-packs/{latest['id']}/items/{it.get('n', list(done).index(x['label']))}"
-                         if it and it.get("status") == "done" and latest else None)
-            if not pack_file and x["label"] in older:
+            # owner, 2 Jan 2027: one download button per file the pack holds for this output. A simulation / FEA job card holds no
+            # file of its own (its report and video are in "Saved simulation runs" / "FEA results"): it gets no "From pack" (was a
+            # 404 "not made"); an output with several files (PDF + video) gets a button for each, not only the first
+            in_latest = bool(it and it.get("status") == "done" and latest)
+            pack_files = _pack_files(part_id, latest["id"], it.get("n", latest["items"].index(it)), it) if in_latest else []
+            if not in_latest and x["label"] in older:
                 pk, k = older[x["label"]]
-                pack_file = f"/api/parts/{part_id}/output-packs/{pk['id']}/items/{k}"
+                pack_files = _pack_files(part_id, pk["id"], k, pk["items"][k])
                 if latest.get("status") not in ("running", "queued"):
                     state, reason = "ready", f"from {pk['rev']}"        # the newer pack stopped / failed: the older file stands
                 elif (it or {}).get("status") in (None, "waiting", "running"):
@@ -359,11 +375,13 @@ def outputs(part_id: int) -> dict:
                     state, reason, earlier = "ready", f"from {pk['rev']} · {now}", True
                 if ov["out_of_date"]:
                     reason += " (made before the last change)"
+            pack_file = pack_files[0]["url"] if pack_files else None
             if latest and latest.get("status") == "queued" and state == "waiting" and not reason and latest.get("place"):
                 reason = f"in line, place {latest['place']}"            # stage 77j: why it waits (was: no reason at all)
             raw = (it or {}).get("status")
             pct = 100 if state == "ready" else ((it or {}).get("pct") or 0) if raw == "running" else 0 if raw == "waiting" else None
-            items.append({"label": x["label"], "kind": x["kind"], "link": link, "pack_file": pack_file, "state": state, "reason": reason,
+            items.append({"label": x["label"], "kind": x["kind"], "link": link, "pack_file": pack_file, "pack_files": pack_files,
+                          "state": state, "reason": reason,
                           "pct": pct, "band": pct_band(pct), "earlier": earlier,
                           "tab": {"sim": "sim", "fea": "fea"}.get(x["group"]) if x["kind"] != "get" else None})
         groups.append({"key": col["key"], "label": col["label"], "items": items})

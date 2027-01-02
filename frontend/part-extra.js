@@ -157,7 +157,8 @@ window.PartExtra = (function () {
             ${it.pct != null && it.pct < 100 ? `<div class="of-bar"><span style="width:${it.pct}%"></span></div>` : ""}</div><div class="of-btns">
             ${it.link && view(it.link) ? `<a class="btn btn-primary small" target="_blank" rel="noopener" href="${esc(view(it.link, it.label))}">🧊 View</a>` : ""}
             ${it.link ? `<a class="btn btn-outline small" href="${esc(it.link)}" target="_blank" rel="noopener">${view(it.link) ? "⬇" : "Open"}</a>` : ""}
-            ${it.pack_file ? `<a class="btn btn-outline small" href="${esc(it.pack_file)}">⬇ From pack</a>` : ""}
+            ${(it.pack_files || (it.pack_file ? [{ url: it.pack_file }] : [])).map((f, _i, all) => `<a class="btn btn-outline small" data-packfile
+              href="${esc(f.url)}" title="${esc(f.name || "")}">⬇ From pack${all.length > 1 ? ` ${esc(f.short || _i + 1)}` : ""}</a>`).join("")}
             ${it.tab ? `<button type="button" class="btn btn-outline small" data-ptab="${esc(it.tab)}">Go to tab</button>` : ""}</div></div>`; }).join("")}</section>`).join("")}</div>`;
     if (run) setTimeout(() => { if (document.getElementById("ofBox")) files(); }, 4000);
   }
