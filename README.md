@@ -3196,6 +3196,10 @@ dimensions and ISO 2768-m tolerances, density, volume and the software weight. W
   note says so: a flat part is the top view pushed straight up, so a cup comes out as a straight tube. Under Check the
   outline, choose the shape and press *Make it again with this shape* (next Rev, sizes kept). A round top view of a flat part
   is one circle, not many short lines.
+- **Smooth 3D, handle joint (2 Jan 2027).** Small waves of the photo outline (a printed band, a light spot) are smoothed out
+  of the profile, the foot and stem stay. The handle's lower end joins the wall above the inside floor (it used to leave a
+  0.5 mm² face that stopped OK to Parts). View 3D draws a part under 400 mm with a finer mesh and smooth shading, so a
+  round part no longer looks banded (large tools keep the fast mesh).
 - **Shapes it makes today:** turned parts (cup, bowl, bottle, shaft; optional handle) as one revolve, and flat or box parts
   (plate, L bracket, odd outline, open box) as one outline pushed up, with round holes, slots and other through holes.
   Tested on made-up photos of 8 shapes. Not yet: parts that are neither (a bent bracket, a housing with ribs or side
