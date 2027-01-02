@@ -496,7 +496,12 @@ def _outline(mask: np.ndarray) -> dict:
     # (no edge under 2 % of the size); a round hole becomes one circle.
     ext = Polygon(shape.exterior.coords)
     rect = ext.minimum_rotated_rectangle
-    if ext.area / rect.area > 0.97:
+    (ocx, ocy), orad = ext.centroid.coords[0], math.sqrt(ext.area / math.pi)
+    round_outer = ext.symmetric_difference(Point(ocx, ocy).buffer(orad, 64)).area / ext.area < 0.08
+    if round_outer:
+        # Gap found on 2 Jan 2027: a round top view became 24 short jagged lines (51 faces). A round outline is one circle.
+        ext = Point(ocx, ocy).buffer(orad, 32)
+    elif ext.area / rect.area > 0.97:
         minx, miny, maxx, maxy = ext.bounds
         ext = Polygon([(minx, miny), (maxx, miny), (maxx, maxy), (minx, maxy)])
     else:
@@ -524,7 +529,8 @@ def _outline(mask: np.ndarray) -> dict:
 
     return {"outer": norm(ext.exterior.coords), "holes": [norm(o.exterior.coords) for o in others],
             "circles": [norm_pt(cx, cy) + [round(r / s, 5)] for cx, cy, r in circles],
-            "rectangle": len(ext.exterior.coords) == 5, "width_ratio": round(min(w, h) / s, 5)}
+            "rectangle": len(ext.exterior.coords) == 5 and not round_outer, "width_ratio": round(min(w, h) / s, 5),
+            "circle": (norm_pt(ocx, ocy) + [round(orad / s, 5)]) if round_outer else None}
 
 
 def read_photos(contents: list[bytes], shape: str = "auto") -> tuple[dict, list[dict]]:
@@ -541,19 +547,30 @@ def read_photos(contents: list[bytes], shape: str = "auto") -> tuple[dict, list[
     side = sides[0]
     tops = [i for i, p in enumerate(photos) if p["round_top"]]
     notes = []
+    # Gap found in testing: a plate (rectangles are mirror-symmetric too) was read as ROUND. Root cause: two symmetric
+    # photos were enough. Now a round part needs a round top view AND a symmetric side view.
+    # (2 Jan 2027: a real side photo, with a handle on one side and a shadow on the other, scores about 0.75)
+    good_side = photos[side]["symmetry"] >= 0.7 and not photos[side]["round_top"]
+    seen = "round" if good_side and tops else "flat"
     if shape == "auto":
-        # Gap found in testing: a plate (rectangles are mirror-symmetric too) was read as ROUND. Root cause: two symmetric
-        # photos were enough. Now a round part needs a round top view AND a symmetric side view.
-        # (2 Jan 2027: a real side photo, with a handle on one side and a shadow on the other, scores about 0.75)
-        good_side = photos[side]["symmetry"] >= 0.7 and not photos[side]["round_top"]
-        shape = "round" if good_side and tops else "flat"
+        shape = seen
         notes.append(f"Shape read as {'ROUND (turned)' if shape == 'round' else 'FLAT / BOX'}: the best side view is "
                      f"{photos[side]['symmetry'] * 100:.0f} % mirror-symmetric"
                      + (f", photo {tops[0] + 1} looks like a round top view." if tops else ", no round top view was found (a round part needs one).")
                      + " Change Shape if this is wrong.")
     else:
         notes.append(f"Shape chosen by you: {SHAPES[shape]}.")
-    reading = {"shape": shape, "photos": []}
+        # Gap found on 2 Jan 2027: on his laptop the cup photos were made with Shape = Flat / box, so the round top view
+        # was pushed up into a straight tube (no foot, no handle, 51 faces). The app now says so when the photos disagree.
+        if seen != shape:
+            notes.append(
+                f"NOTE: the photos look like a {'ROUND (turned)' if seen == 'round' else 'FLAT / BOX'} part"
+                + (f" (photo {side + 1} is a mirror-symmetric side view, photo {tops[0] + 1} a round top view)" if seen == "round" else "")
+                + f", but you chose {SHAPES[shape]}. "
+                + ("A flat part is made by pushing the top view straight up, so a cup or bottle comes out as a straight tube. "
+                   if shape == "flat" else "")
+                + f"To change it, choose Shape: {SHAPES[seen].split(' (')[0]} under Check the outline.")
+    reading = {"shape": shape, "seen_shape": seen, "photos": []}
     for i, p in enumerate(photos):
         role = ""
         if shape == "round":
@@ -787,7 +804,11 @@ def build(p: dict):
     o = p["outline"]
     sx, sy = L, W / max(o["width_ratio"], 1e-6)
     pts = [(x * sx, y * sy) for x, y in o["outer"]][:-1]
-    wp = cq.Workplane("XY").polyline(pts).close().extrude(H)
+    if o.get("circle"):                                   # a round outline: one circle, not short lines
+        ccx, ccy, cr = o["circle"]
+        wp = cq.Workplane("XY").center(ccx * sx, ccy * sy).circle(cr * (sx + sy) / 2).extrude(H)
+    else:
+        wp = cq.Workplane("XY").polyline(pts).close().extrude(H)
     for hole in o["holes"]:
         wp = wp.cut(cq.Workplane("XY").polyline([(x * sx, y * sy) for x, y in hole][:-1]).close().extrude(H))
     for cx, cy, r in o.get("circles", []):
@@ -798,6 +819,10 @@ def build(p: dict):
         if inner.is_empty or inner.area < 1:
             raise Image3DError("The wall thickness is too big for this part: nothing is left inside.")
         geoms = inner.geoms if inner.geom_type == "MultiPolygon" else [inner]
+        if o.get("circle") and len(geoms) == 1:
+            ccx, ccy, cr = o["circle"]
+            return wp.cut(cq.Workplane("XY").workplane(offset=t).center(ccx * sx, ccy * sy)
+                          .circle(cr * (sx + sy) / 2 - t).extrude(H)).val().clean()
         for g in geoms:
             if g.area > 1:
                 wp = wp.cut(cq.Workplane("XY").workplane(offset=t).polyline(list(g.exterior.coords)[:-1]).close().extrude(H))
@@ -1416,6 +1441,29 @@ def profile_from_points(points: list, other, handle: list | None, w: int, h: int
     return out
 
 
+def _change_shape(job: dict, folder: Path, shape: str) -> dict:
+    """Gap found on 2 Jan 2027: his cup was made with Shape = Flat / box and came out a straight tube. He can change the
+    shape here: all photos are read again for the new shape; his typed sizes, weight and material stay; next Rev."""
+    if shape not in ("round", "flat"):
+        raise Image3DError("Shape choice is not known.")
+    n = len(job["reading"]["photos"])
+    contents = [(folder / f"photo{i}.png").read_bytes() for i in range(1, n + 1)]
+    old = job["inputs"]["shape"] if job["inputs"]["shape"] != "auto" else job["reading"]["shape"]
+    inputs = dict(job["inputs"]) | {"shape": shape}
+    reading, _ = read_photos(contents, shape)
+    params, notes = first_params(inputs, reading)
+    reading["notes"] += notes
+    job["inputs"], job["reading"] = inputs, reading
+    change = {"no": "S", "label": "Shape", "from": None, "to": None, "diff": None,
+              "text": f"shape changed by you: {SHAPES[old].split(' (')[0]} → {SHAPES[shape].split(' (')[0]}"}
+    try:
+        make_revision(job, params, f"Shape changed by you to {SHAPES[shape].split(' (')[0]}", [change])
+    except OutlineError as exc:
+        reading["notes"].append(f"{exc} The 3D is made SOLID for now.")
+        make_revision(job, params | {"hollow": False}, f"Shape changed by you (solid: see the note on the outline)", [change])
+    return _save(job)
+
+
 def correct_outline(jid: str, data: dict) -> dict:
     """He checks the outline the app read and corrects it: which photo is the side (or top) view, and for a round part
     optionally his own clicks on the side outline (and 3 on the handle). Makes the next Rev with the same sizes."""
@@ -1427,6 +1475,9 @@ def correct_outline(jid: str, data: dict) -> dict:
     p = dict(last["params"])
     reading = job["reading"]
     n_photos = len(reading["photos"])
+    new_shape = data.get("shape") or ""
+    if new_shape and new_shape != p["shape"]:
+        return _change_shape(job, folder, new_shape)
     roles = {str(k): v for k, v in (data.get("roles") or {}).items()}
     for k, v in roles.items():
         if v not in ROLES or not k.isdigit() or not 1 <= int(k) <= n_photos:

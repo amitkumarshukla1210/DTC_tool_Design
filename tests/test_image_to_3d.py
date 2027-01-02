@@ -576,3 +576,30 @@ def test_odd_flat_part_keeps_its_slot_as_a_hole():
     assert len(o["holes"]) == 1 and not o["circles"] and not o["rectangle"]
     assert job["revs"][0]["params"]["height"] == pytest.approx(10, rel=0.08)
     _quality_ok(job["revs"][0])
+
+
+def test_cup_made_as_flat_is_told_and_can_be_changed_to_round():
+    """2 Jan 2027, his laptop: the cup photos with Shape = Flat / box and Body = Hollow gave a straight tube of short lines
+    (51 faces). Now the app says the photos look round, a round top view is one circle, and he can change the shape."""
+    job = _make([P.cup_top(), P.cup_side(), P.cup_side(handle=False)], shape="flat", body="hollow").json()
+    rev = job["revs"][0]
+    assert job["reading"]["shape"] == "flat" and job["reading"]["seen_shape"] == "round"
+    assert any(n.startswith("NOTE: the photos look like a ROUND") and "straight tube" in n for n in job["reading"]["notes"])
+    assert job["reading"]["outline"]["circle"] is not None and rev["faces"] <= 6     # one circle, not short lines
+    _quality_ok(rev)
+    r = client.post(f"/api/image3d/{job['id']}/outline", json={"shape": "round"})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    r1 = job["revs"][1]
+    assert r1["params"]["shape"] == "round" and r1["params"]["hollow"] is True and r1["params"]["handle"]
+    assert "Flat / box → Round" in r1["changes"][0]["text"]
+    assert not any(n.startswith("NOTE: the photos look like") for n in job["reading"]["notes"])
+    assert [d["key"] for d in r1["dims"]] == ["diameter", "base_diameter", "height", "wall", "weight"]
+    _quality_ok(r1)
+    assert client.post(f"/api/image3d/{job['id']}/outline", json={"shape": "oval"}).status_code == 400
+
+
+def test_auto_shape_gives_no_shape_note():
+    job = _make(CUP3).json()
+    assert job["reading"]["seen_shape"] == "round"
+    assert not any(n.startswith("NOTE: the photos look like") for n in job["reading"]["notes"])
