@@ -155,8 +155,11 @@ window.StepBoxes = (() => {
       analysis: [[`/api/parts/${id}/design-analysis.pdf`, "⬇ PDF report"]],
       design: [[`/api/parts/${id}/tool-design.pdf`, "⬇ Drawing set (PDF)"], [`/api/parts/${id}/tool-design.zip`, "⬇ Release pack (ZIP)"]],
     }[k] || [];
+    // owner, 2 Jan 2027: every file of the done step here in its tab (video, PDF, STEP / CAD, Excel), from /step-files
+    const all = window.PartTabs?.stepFiles?.(k) || [];
     return `<p class="downloads sb-downloads" data-sb-downloads>${links.map(([u, t]) => `<a class="btn btn-primary small" href="${esc(u)}">${esc(t)}</a>`).join(" ")}
       <button type="button" class="btn btn-outline small" data-ptab="files">All files of this step (Files)</button></p>
+      <div data-sb-files="${k}">${all.length ? window.PartTabs.filesHtml(all) : ""}</div>
       <p class="note">The output pack uses these same files: they are not made again.</p>`;
   }
 

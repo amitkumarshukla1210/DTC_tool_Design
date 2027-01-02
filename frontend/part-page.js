@@ -87,9 +87,55 @@ window.PartTabs = (function () {
     };
     const more = MORE.filter((k) => shown.includes(k));
     $("ppTabs").innerHTML = FLOW.filter((k) => shown.includes(k)).map(btn).join("") + (more.length ? `<hr/>${more.map(btn).join("")}` : "");
+    stepFilesBar();
     bar();
     Object.entries(ps).forEach(([k, el]) => { el.hidden = k !== active || !!old || (k === "input" && !!rev); });
     window.PartExtra?.show(active, part);
+  }
+
+  // Owner, 2 Jan 2027: "in process step, after done green tick, I should be able to [download] from there: all file, video, pdf, step
+  // and cad file, excel which are applicable for the process step"; "inside in process tab. Example Sim 1 done (with risk or ok) after
+  // that I should download the report". Only a ticked step gets them (GET /api/parts/{id}/step-files): in its box 4 for Simulation 1,
+  // Simulation 2, FEA, Design analysis and Tool design (step-boxes.js), at the top of its tab for the other steps.
+  let stepDl = null;
+  const BOXED = ["analysis", "sim", "design", "sim2", "fea"];
+  function stepFiles(k) {
+    const now = current(k), lk = look(now?.state);
+    if (lk !== "done" && lk !== "risk") return [];
+    return stepDl && part && stepDl.part === part.id ? stepDl.data[STEP[k]] || [] : [];
+  }
+  function filesHtml(l) {
+    return `<div class="pp-files-list">${l.map((f) => `<a class="btn btn-outline small" href="${esc(f.url)}" download="${esc(f.filename)}" data-step-file>` +
+      `<b>${esc(f.kind)}</b> ${esc(f.label)}</a>`).join("")}</div>`;
+  }
+  function boxFiles() {                          // box 4 of a boxed step: its full file list (step-boxes.js leaves a place for it)
+    document.querySelectorAll("[data-sb-files]").forEach((el) => {
+      const l = stepFiles(el.dataset.sbFiles);
+      if (l.length) el.innerHTML = filesHtml(l);
+    });
+  }
+  function stepFilesBar() {
+    let box = $("ppStepFiles");
+    if (!box) {
+      if (!$("ppPanes")?.before || typeof document.createElement !== "function") return;   // the page is not drawn yet
+      box = document.createElement("div");
+      box.id = "ppStepFiles";
+      $("ppPanes")?.before(box);
+    }
+    const l = BOXED.includes(active) || old ? [] : stepFiles(active);
+    box.hidden = !l.length;
+    box.innerHTML = l.length ? `<div class="card pp-files" data-step-files="${active}"><b>Files of ${esc(SUB[active])}</b>
+      <span class="note">the step is done: every file it made, ready to download</span>${filesHtml(l)}</div>` : "";
+  }
+  function loadStepFiles() {
+    const id = part?.id;
+    if (!id || !$("ppPanes") || typeof fetch !== "function") return;
+    fetch(`/api/parts/${id}/step-files`).then((r) => (r.ok ? r.json() : null)).then((d) => {
+      if (!d || part?.id !== id) return;
+      const same = stepDl && stepDl.part === id && JSON.stringify(stepDl.data) === JSON.stringify(d);
+      stepDl = { part: id, data: d };
+      if (!same && $("ppTabs").children.length) { stepFilesBar(); boxFiles(); }
+    }).catch(() => {});
   }
 
   const stepOf = (k) => (steps && part && steps.part_id === part.id ? (steps.steps || []).find((x) => x.step === STEP[k]) : null);
@@ -258,6 +304,7 @@ window.PartTabs = (function () {
     if (!part || st.part_id !== part.id) return;
     steps = st;
     tabs();
+    loadStepFiles();
     designNos();
     if (pending && pending === active && !blockedBy(active)) { const k = pending; pending = null; start(k); }
     const b = (st.steps || []).find((x) => x.step === "tool_bom")?.latest?.id ?? null;
@@ -574,5 +621,6 @@ window.PartTabs = (function () {
   }
 
   const costPage = () => ["tool", "gross", "costing"].includes(active);
-  return { costPage, layout, header, first, designNo, open, toActive, clear, steps: setSteps, look, blockedBy, active: () => active };
+  return { costPage, layout, header, first, designNo, open, toActive, clear, steps: setSteps, look, blockedBy, active: () => active,
+    stepFiles, filesHtml };
 })();

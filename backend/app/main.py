@@ -3290,6 +3290,14 @@ def _step_view(part_id: int, make):
         raise HTTPException(404, str(exc)) from None
 
 
+@app.get("/api/parts/{part_id}/step-files")
+def part_step_downloads(part_id: int):
+    """Owner, 2 Jan 2027: every file of each ticked step (video, PDF, STEP / CAD, Excel), for the step list on the part page."""
+    from . import output_pack
+    register.part_detail(part_id, with_rm=False)
+    return output_pack.step_downloads(part_id)
+
+
 @app.get("/api/parts/{part_id}/steps/{step}/latest")
 def part_step_latest(part_id: int, step: str):
     """The newest stored revision of a step, from the database only (at once, also while the present state is worked out)."""

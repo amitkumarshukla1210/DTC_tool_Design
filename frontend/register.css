@@ -422,3 +422,10 @@ details.sb-hidden-fold { display: none; }
 .fea-alive { display: block; margin-top: 4px; font-weight: 600; color: #1e3a8a; }
 .fea-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #2563eb; margin-right: 6px; animation: fea-pulse 1.2s ease-in-out infinite; }
 @keyframes fea-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+
+/* owner, 2 Jan 2027: every file of a done step, inside its tab (dark grey labels) */
+#ppStepFiles { margin: 0 0 12px; }
+.pp-files .note { margin-left: 8px; }
+.pp-files-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.pp-files-list a b { display: inline-block; min-width: 34px; font-size: 10.5px; color: #fff; background: #4a4f57; border-radius: 4px; padding: 0 4px;
+  margin-right: 4px; text-align: center; }

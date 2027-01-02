@@ -372,7 +372,7 @@ def source_step(item: dict) -> str | None:
 _EXT = {"simulation/video": "mp4", "forming-simulation.video": "mp4", "forging/fill.video": "mp4"}
 
 
-def step_files(part_id: int, pt: str | None = None) -> dict:
+def step_files(part_id: int, pt: str | None = None, keep: dict | None = None) -> dict:
     """{output label: {step, step_label, rev, state (ready | decide), files: [{filename, url, label}], note}} from the stored step results."""
     from . import step_decide, step_revs
     pt = pt if pt is not None else part_type(part_id)
@@ -400,7 +400,8 @@ def step_files(part_id: int, pt: str | None = None) -> dict:
             return "ready"
         return "decide"
 
-    td = state("tool_design") if "tool_design" in last else "ready"
+    # a mould with no tool design yet: its tool cost and gross weight are an estimate (no tick, no files), as on the step list
+    td = state("tool_design") if "tool_design" in last else None if step_revs.part_type(part_id) in step_revs.MOULD_TYPES else "ready"
     from .step_runner import RUNNABLE
     waits = {}                                         # rule 1: steps go one by one, so a step after an undecided one has no files yet
     undecided = False
@@ -408,6 +409,8 @@ def step_files(part_id: int, pt: str | None = None) -> dict:
         waits[k] = undecided
         if state(k) == "decide":
             undecided = True
+    if keep is not None:                               # step_downloads: the same states for the step list
+        keep.update(state=state, waits=waits, td=td, last=last)
     base = f"/api/parts/{part_id}/"
     out = {}
     for x in catalogue(pt):
@@ -440,6 +443,45 @@ def step_files(part_id: int, pt: str | None = None) -> dict:
         out[x["label"]] = {"step": k or "input", "step_label": label, "rev": rev, "state": st, "files": files,
                            "note": f"from {label} {rev}".strip() if st == "ready" else f"made by {label} {rev}: waits for your decision (box 4)"}
     return out
+
+
+def step_downloads(part_id: int) -> dict:
+    """Owner, 2 Jan 2027: "in process step, after done green tick, I should be able to [download] from there: all file, video, pdf,
+    step and cad file, excel which are applicable for the process step". {step: [{label, filename, url, kind}]} for each step that is
+    done (the files of rule 3, plus the step's own report, the design analysis PDF and the tool BOM); nothing for a step without a tick."""
+    from . import step_revs
+    keep: dict = {}
+    made = step_files(part_id, keep=keep)
+    state, waits, td, last = keep["state"], keep["waits"], keep["td"], keep["last"]
+    base = f"/api/parts/{part_id}/"
+    out: dict = {}
+
+    def add(k, label, filename, url):
+        if url not in {f["url"] for f in out.setdefault(k, [])}:
+            out[k].append({"label": label, "filename": filename, "url": url, "kind": filename.rsplit(".", 1)[-1].upper()})
+
+    def done(k) -> bool:
+        if k in ("tool_cost", "gross_weight") and td != "ready":
+            return False                                   # an estimate until the tool design is done: no tick, no files
+        if state(k) != "ready" or waits.get(k):
+            return False
+        order = list(step_revs.ORDER)                      # rule 1: nothing after a step that still waits for a decision
+        return not any(state(x) == "decide" for x in order[:order.index(k)]) if k in order else True
+
+    for k, r in last.items():                          # the step's own report of its latest revision
+        if k in step_revs.LABEL and k != "output" and done(k):
+            add(k, f"{step_revs.LABEL[k]} Rev.{r['rev']:02d} report (PDF)", f"{k}_Rev{r['rev']:02d}_report.pdf",
+                f"{base}steps/{k}/{r['rev']}/report.pdf")
+    if done("design_analysis"):
+        add("design_analysis", "Design analysis (PDF)", "design_analysis.pdf", base + "design-analysis.pdf")
+    if done("tool_bom"):
+        add("tool_bom", "Tool BOM (Excel)", "tool_bom.xlsx", base + "tool-bom.xlsx")
+        add("tool_bom", "Tool BOM (PDF)", "tool_bom.pdf", base + "tool-bom.pdf")
+    for label, it in made.items():
+        if it["state"] == "ready" and it["step"] != "input":
+            for f in it["files"]:
+                add(it["step"], f.get("label") or label, f["filename"], f["url"])
+    return {k: v for k, v in out.items() if v}
 
 
 # ---------------------------------------------------------------- start / stop ----------
