@@ -5575,7 +5575,7 @@ def simulation_video_run(part_id: int, progress=None) -> int:
     data, ext = sim_report.moulding_video(res, d, progress=lambda i, n: say(10 + 80 * i / n, f"Drawing the video ({i} of {n} views)"))
     say(95, "Saving")
     pub = simulation.public(res)
-    return _save_sim_run(part_id, rev["rev"], "analysis_video", "Simulation & analysis video", {"corrections": pub["corrections"],
+    return _save_sim_run(part_id, rev["rev"], "analysis_video", "Simulation 1 video (the part alone)", {"corrections": pub["corrections"],
                          "results": {k: pub["results"].get(k) for k in ("cycle_s", "clamp_t")}}, None,
                          (data, f"{d['part_code']}_rev{rev['rev']}_simulation.{ext}"), pub["is_example"])
 
@@ -5603,10 +5603,18 @@ def sim_runs(part_id: int) -> list[dict]:
     out = []
     for r in rows:
         s = r["summary"] or {}
-        out.append({"id": r["id"], "rev": r["rev"], "kind": r["kind"], "title": r["title"], "is_example": bool(r["is_example"]),
-                    "created_by": r["created_by"], "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-                    "pdf": bool(r["pdf_file_id"]), "video": bool(r["video_file_id"]), "corrections": s.get("corrections") or [],
-                    "results": s.get("results") or {}})
+        res = s.get("results") or {}
+        row = {"id": r["id"], "rev": r["rev"], "kind": r["kind"], "title": r["title"], "is_example": bool(r["is_example"]),
+               "created_by": r["created_by"], "created_at": r["created_at"].isoformat() if r["created_at"] else None,
+               "pdf": bool(r["pdf_file_id"]), "video": bool(r["video_file_id"]), "corrections": s.get("corrections") or [],
+               "results": res, "step": "sim1" if r["kind"] == "analysis_video" else "sim2"}
+        if r["kind"] == "analysis_video":
+            # 2 Jan 2027 (Rear Cover: 37.2 s and 23.6 s side by side in Simulation 2): this video is made from Simulation 1 (the
+            # part alone, quick formulas of Simulation rules), not from the flow solver on the mould design. Its cycle and
+            # clamp force are Simulation 1's and the part cost does not use them, so the run list gives them apart
+            # (sim1_results) and shows the Simulation 2 numbers only on the flow simulation runs.
+            row |= {"title": "Simulation 1 video (the part alone)", "results": {}, "sim1_results": res}
+        out.append(row)
     return out
 
 
