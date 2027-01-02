@@ -199,6 +199,32 @@ def _edge_mask(a: np.ndarray, seed_at, grow: np.ndarray | None = None,
     return m, float(np.median(grad[edge])) / flat if edge.any() else 0.0
 
 
+def _refine_edge(m: np.ndarray, a: np.ndarray, bg: np.ndarray, noise: float) -> np.ndarray:
+    """The edge flood puts the outline on the blurred edge, a few pixels outside the part; on a thin part seen from the side
+    (a 4 mm plate) that was +30 %. Near the outline each pixel now goes to the part only if its colour is more than half way
+    from the background to the part's own colour next to it. Where part and background look the same, the flood stays."""
+    from scipy import ndimage
+    k = max(3, int(0.008 * min(m.shape)))
+    inner = ndimage.binary_erosion(m, iterations=2 * k)
+    if inner.sum() < 50:
+        inner = ndimage.binary_erosion(m, iterations=1)
+        if inner.sum() < 10:
+            return m
+    wsum = ndimage.gaussian_filter(inner.astype(float), 3 * k) + 1e-9
+    part = np.dstack([ndimage.gaussian_filter(a[..., c] * inner, 3 * k) / wsum for c in range(3)])
+    band = ndimage.binary_dilation(m, iterations=k) & ~ndimage.binary_erosion(m, iterations=k)
+    full = np.sqrt(((part - bg) ** 2).sum(2))
+    here = np.sqrt(((a - bg) ** 2).sum(2))
+    sure = band & (full > max(6 * noise, 15)) & (wsum > 0.02)
+    out = m.copy()
+    out[sure] = here[sure] > 0.5 * full[sure]
+    out = ndimage.binary_fill_holes(ndimage.binary_opening(out, iterations=1))
+    lab, n = ndimage.label(out)
+    if n > 1:
+        out = lab == (int(np.argmax(ndimage.sum(out, lab, range(1, n + 1)))) + 1)
+    return out if out.sum() > 0.5 * m.sum() else m
+
+
 def _add_colour_bands(m: np.ndarray, a: np.ndarray, noise: float, bg: np.ndarray) -> np.ndarray:
     """A strongly coloured band of the part (a gold rim, a printed band) can stop the edge flood; such pieces that touch
     the part and lie within its own width are part of it. Pieces reaching far outside the part (a light spot) are not."""
@@ -271,12 +297,22 @@ def silhouette(im: Image.Image) -> np.ndarray:
     keep = colour
     for seed in seeds:
         edge, strength = _edge_mask(a, seed, seed_mask=ndimage.binary_erosion(colour, iterations=2))
+        # Gap found on 2 Jan 2027 (an L bracket): the photo's middle was just off the part, so the seed disc itself, a piece
+        # of table, stayed in the mask. Flood once more from the part found WITHOUT the disc: a disc on the table then goes
+        # to the background, a disc inside the part stays (the part is all round it).
+        disc = ndimage.binary_dilation(((np.mgrid[0:h, 0:w][0] - seed[0]) ** 2 + (np.mgrid[0:h, 0:w][1] - seed[1]) ** 2)
+                                       < (0.08 * min(h, w)) ** 2, iterations=3)
+        rest = edge & ~disc
+        if rest.sum() > 2 * (edge & disc).sum():
+            again, s2 = _edge_mask(a, seed, grow=rest)
+            if again.sum() > 0.5 * edge.sum():
+                edge = again
         if strength >= 4.0 and 0.02 <= edge.sum() / (h * w) <= 0.9:
             banded = _add_colour_bands(edge, a, noise, bg)
             if (banded & ~edge).any():                  # a band stopped the flood: flood again from part + band
                 again, _ = _edge_mask(a, seed, grow=banded)
                 banded = again | banded
-            keep = _through_holes(banded, a, bg, noise, strength)
+            keep = _through_holes(_refine_edge(banded, a, bg, noise), a, bg, noise, strength)
             break
     if not keep.any():
         raise Image3DError("No part was found in a photo. Please use a plain background of a different colour from the part.")

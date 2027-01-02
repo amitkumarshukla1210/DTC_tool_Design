@@ -3192,6 +3192,11 @@ dimensions and ISO 2768-m tolerances, density, volume and the software weight. W
 - **Size comparison: always 5 sizes.** Round: D1 rim diameter, D2 foot diameter, D3 height, D4 wall, W weight. Flat: length,
   width, height, wall, weight. Each row shows the size marked on your photo and on the 3D, and the 2D size; fill as many as
   you know, the next Rev is still made. A wall typed on a solid part makes it hollow. Material can be chosen there too.
+- **Shapes it makes today:** turned parts (cup, bowl, bottle, shaft; optional handle) as one revolve, and flat or box parts
+  (plate, L bracket, odd outline, open box) as one outline pushed up, with round holes, slots and other through holes.
+  Tested on made-up photos of 8 shapes. Not yet: parts that are neither (a bent bracket, a housing with ribs or side
+  holes, a casting with pockets); a sharp step on a shaft comes out as a short taper; a curved edge of a flat part is a few
+  straight lines.
 
 ## Done steps in their own colour (2 Jan 2027)
 

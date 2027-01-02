@@ -541,3 +541,38 @@ def test_light_part_on_a_grey_table_is_read_by_its_edges():
     assert iou >= 0.85 and iou > 2 * (c & t).sum() / (c | t).sum()
     ys, xs = np.nonzero(m)
     assert ys.max() <= 525 and xs.min() >= 80 and xs.max() <= 520       # not the light spot, not the shadow
+
+
+# ---- 2 Jan 2027: "the cup is only an example, many shapes will come": other made-up shapes, photos only + one size ----
+
+@pytest.mark.parametrize("photos, form, shape, truth_cm3, tol_pct", [
+    ([P.shaft_side(), P.shaft_top(), P.shaft_side()], {"length": 40, "body": "solid"}, "round",
+     (3.14159265 * 20 ** 2 * 30 + 3.14159265 * 12.5 ** 2 * 50) / 1000, 5),
+    ([P.plate_top(), P.plate_side(), P.plate_side()], {"length": 100}, "flat", (100 * 50 * 6 - 2 * 3.14159265 * 25 * 6) / 1000, 6),
+    ([P.box_top_real(), P.box_side(), P.box_side()], {"length": 120}, "flat", 120 * 80 * 40 / 1000, 4),
+    ([P.bracket_top(), P.bracket_side(), P.bracket_side()], {"length": 100}, "flat",
+     (100 * 25 + 25 * 35 - 2 * 3.14159265 * 16) * 4 / 1000, 8),
+])
+def test_other_shapes_from_photos_and_one_size(photos, form, shape, truth_cm3, tol_pct):
+    r = _make(photos, **form)
+    assert r.status_code == 200, r.text
+    job = r.json()
+    rev = job["revs"][0]
+    assert job["reading"]["shape"] == shape
+    assert rev["metrics"]["volume_cm3"] == pytest.approx(truth_cm3, rel=tol_pct / 100)
+    assert [d["no"] for d in rev["dims"]] == ["D1", "D2", "D3", "D4", "W"]
+    _quality_ok(rev)
+
+
+def test_l_bracket_outline_is_6_lines_and_2_round_holes():
+    job = _make([P.bracket_top(), P.bracket_side(), P.bracket_side()], length=100).json()
+    o = job["reading"]["outline"]
+    assert len(o["outer"]) - 1 == 6 and len(o["circles"]) == 2 and not o["holes"]
+
+
+def test_odd_flat_part_keeps_its_slot_as_a_hole():
+    job = _make([P.odd_top(), P.odd_side(), P.odd_side()], length=120).json()
+    o = job["reading"]["outline"]
+    assert len(o["holes"]) == 1 and not o["circles"] and not o["rectangle"]
+    assert job["revs"][0]["params"]["height"] == pytest.approx(10, rel=0.08)
+    _quality_ok(job["revs"][0])
