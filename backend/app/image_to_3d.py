@@ -406,6 +406,56 @@ def read_photo(content: bytes) -> dict:
 
 # ---------------------------------------------------------------- 3: what the photos show
 
+WAVE = 0.045
+
+
+def _monotone(y: np.ndarray, up: bool) -> np.ndarray:
+    """Closest rising (or falling) line to y: pool-adjacent-violators."""
+    v = list(y if up else -y)
+    blocks = []                                             # [mean, count]
+    for x in v:
+        blocks.append([x, 1])
+        while len(blocks) > 1 and blocks[-2][0] > blocks[-1][0]:
+            m2, c2 = blocks.pop()
+            m1, c1 = blocks.pop()
+            blocks.append([(m1 * c1 + m2 * c2) / (c1 + c2), c1 + c2])
+    out = np.concatenate([np.full(c, m) for m, c in blocks])
+    return out if up else -out
+
+
+def _no_waves(r: np.ndarray) -> np.ndarray:
+    """Keep the turns of the outline whose rise and fall are both more than WAVE; between them the profile only rises or
+    only falls. Then a light 3-point average takes the steps off."""
+    r = np.asarray(r, dtype=float)
+    n = len(r)
+    if n < 5:
+        return r
+    # turning points with a real size: walk the profile, a turn counts once it has moved back by more than WAVE
+    turns, direction, ext = [0], 0, 0
+    for i in range(1, n):
+        if direction >= 0 and r[i] > r[ext]:
+            ext = i
+            direction = 1 if direction == 0 and r[i] - r[0] > WAVE else direction
+        elif direction <= 0 and r[i] < r[ext]:
+            ext = i
+            direction = -1 if direction == 0 and r[0] - r[i] > WAVE else direction
+        if direction == 1 and r[ext] - r[i] > WAVE:
+            turns.append(ext); direction, ext = -1, i
+        elif direction == -1 and r[i] - r[ext] > WAVE:
+            turns.append(ext); direction, ext = 1, i
+    turns.append(n - 1)
+    turns = sorted(set(turns))
+    out = r.copy()
+    for a, b in zip(turns[:-1], turns[1:]):
+        seg = r[a:b + 1]
+        out[a:b + 1] = _monotone(seg, up=seg[-1] >= seg[0])
+    sm = out.copy()
+    sm[1:-1] = (out[:-2] + out[1:-1] + out[2:]) / 3
+    for t in turns:                                         # the turns keep their own size
+        sm[t] = out[t]
+    return sm / max(float(sm.max()), 1e-9)
+
+
 def _profile(half: np.ndarray, n: int = 36) -> list[list[float]]:
     """Normalised side profile [z 0..1 from the bottom, r 0..1] with n points, lightly smoothed."""
     # Gap found on 2 Jan 2027: his side photo had the handle's top curl above the rim, so the top rows held only the handle
@@ -422,6 +472,15 @@ def _profile(half: np.ndarray, n: int = 36) -> list[list[float]]:
     # the widest width there.
     nb = max(2, rows * 4 // 100)
     r[:nb] = r[:nb + 1].max()
+    # 2 Jan 2027 (his cup: "the foot looks rounder than the real cup"): the camera is a little above the part, so the foot's
+    # bottom edge is seen as the lower half of an ellipse and the outline rounds in over the last ~10 % of the height. When
+    # the widest place of the bottom 18 % lies inside it (the outline above is no wider), the rows below it are that ellipse:
+    # they take the widest width, so the foot keeps its flare instead of becoming a bulb. A cone that narrows all the way
+    # down (widest at the top of that band) is left as it is.
+    band = max(4, rows * 18 // 100)
+    k = int(np.argmax(r[:band + 1]))
+    if 0 < k < band - 1 and r[min(rows - 1, band + 2)] <= r[k] * 1.01:
+        r[:k] = r[k]
     from scipy import ndimage
     r = ndimage.median_filter(r, size=max(3, rows // 25), mode="nearest")   # a missing bit of rim or a speck: no kink
     k = max(1, rows // 40)
@@ -430,16 +489,154 @@ def _profile(half: np.ndarray, n: int = 36) -> list[list[float]]:
     zs = np.linspace(0, 1, n)
     rs = np.interp(zs * (rows - 1), np.arange(rows), r) / rmax
     # 2 Jan 2027 ("3D design is not smooth - make it"): small waves of the photo outline (a gold band, a light spot on the
-    # rim) made ripples on the cup. One smoothing curve through the profile takes out waves under about 1 % of the
-    # radius and keeps the real shape (the foot, the stem, the bowl).
-    from scipy.interpolate import UnivariateSpline
-    try:
-        sm = UnivariateSpline(zs, rs, k=3, s=n * 0.01 ** 2)(zs)
-        rs = sm / max(float(sm.max()), 1e-9)
-    except Exception:                                       # a profile too short to fit stays as it is
-        pass
+    # rim) made ripples on the cup. Between the real turns of the outline (the foot, the stem, the widest place) the profile
+    # now only rises or only falls; a dip or bump smaller than WAVE of the radius is taken out. (A smoothing curve was
+    # tried first: it rounded the foot into a bulb and added a small bump, which gave a mould 8 slides instead of 2.)
+    rs = _no_waves(rs)
     rs = np.clip(rs, 0.02, 1.0)
     return [[round(float(z), 4), round(float(v), 4)] for z, v in zip(zs, rs)]
+
+
+def _handle_path(sp: dict) -> dict | None:
+    """2 Jan 2027 ("cup handle picture not matching with original photo ... applicable to future shape also"): the handle
+    was always a circle arc (three points: top, furthest out, bottom), so an ear-shaped handle that curls over near the rim
+    and runs down to the body came out as a round C. Now the handle follows the photo: its middle line is the inside edge of
+    the opening it makes with the body, moved out by half the handle's thickness, smoothed; its thickness is read from the
+    photo too. Works for any loop handle (ear, D, ring, square). None when the handle makes no opening (a solid lug)."""
+    import contourpy
+    from scipy import ndimage
+    raw = sp["raw_crop"].astype(bool)
+    h, w = raw.shape
+    xc, half = sp["axis_px"], sp["half"]
+    R = float(half.max())
+    xs = np.arange(w)[None, :]
+    body = np.abs(xs - xc) <= (half[:, None] + 1)
+    side_r = (raw & (xs > xc) & ~body).sum() >= (raw & (xs < xc) & ~body).sum()
+    sgn = 1 if side_r else -1
+    hand = raw & ~body & ((xs - xc) * sgn > 0)
+    lab, n = ndimage.label(hand)
+    if not n:
+        return None
+    big = lab == (int(np.argmax(ndimage.sum(hand, lab, range(1, n + 1)))) + 1)
+    if big.sum() < 0.002 * h * w:
+        return None
+    hole = ndimage.binary_opening(ndimage.binary_fill_holes(big | body) & ~big & ~body, iterations=2)
+    lab2, n2 = ndimage.label(hole)
+    if not n2:
+        return None
+    hole = lab2 == (int(np.argmax(ndimage.sum(hole, lab2, range(1, n2 + 1)))) + 1)
+    if hole.sum() < max(30, 0.001 * h * w):
+        return None
+    lines = contourpy.contour_generator(z=np.pad(hole, 1).astype(float)).lines(0.5)
+    if not lines:
+        return None
+    c = max(lines, key=len)[:, :2] - 1                      # x, y of the opening's edge, in crop pixels
+    near = ndimage.binary_dilation(big, iterations=3)
+    on = np.array([near[min(h - 1, max(0, int(round(y)))), min(w - 1, max(0, int(round(x))))] for x, y in c])
+    k = len(c)
+    if on.all():                                            # a ring clear of the body: start next to the body
+        s0 = int(np.argmin(np.abs(c[:, 0] - xc)))
+        idx = [(s0 + j) % k for j in range(k)]
+    else:                                                   # the edge along the handle, not along the body
+        best, run = (0, 0), None
+        seq = np.concatenate([on, on])
+        for i, v in enumerate(seq):
+            if v and run is None:
+                run = i
+            if (not v or i == len(seq) - 1) and run is not None:
+                if best[1] - best[0] < i - run < k:
+                    best = (run, i)
+                run = None
+        idx = [j % k for j in range(*best)]
+    inner = c[idx]
+    if len(inner) < 8:
+        return None
+    dt = ndimage.distance_transform_edt(big)
+    thick = 2 * float(np.percentile(dt[big], 95))           # the handle's thickness in the photo
+    hc = np.array([np.nonzero(hole)[1].mean(), np.nonzero(hole)[0].mean()])
+    d = np.gradient(inner, axis=0)
+    d /= np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-9)[:, None]
+    nrm = np.column_stack([-d[:, 1], d[:, 0]])
+    nrm[((inner - hc) * nrm).sum(1) < 0] *= -1              # away from the opening, into the handle
+    mid = inner + nrm * thick / 2
+    # the thickness where the middle line runs (a blob where the handle meets the body would make it too thick)
+    yi0 = np.clip(np.round(mid[:, 1]).astype(int), 0, h - 1)
+    xi0 = np.clip(np.round(mid[:, 0]).astype(int), 0, w - 1)
+    along = dt[yi0, xi0]
+    if (along > 0).sum() >= 5:
+        thick = min(thick, 2 * float(np.median(along[along > 0])) + 1)
+        mid = inner + nrm * thick / 2
+    kk = max(2, len(mid) // 15)
+    pad = np.pad(mid, ((kk, kk), (0, 0)), mode="edge")
+    mid = np.column_stack([np.convolve(pad[:, j], np.ones(2 * kk + 1) / (2 * kk + 1), mode="valid") for j in range(2)])
+    # the part of the middle line inside the body is not handle (a ring that overlaps the body): keep the longest run
+    # outside the body, going round the loop
+    yi = np.clip(np.round(mid[:, 1]).astype(int), 0, h - 1)
+    # (a ring that only touches the body: the part of it along the body, within one thickness, is where it joins)
+    out = np.abs(mid[:, 0] - xc) > half[yi] + (thick if on.all() else thick / 2)
+    if not out.all():
+        m2 = len(mid)
+        closed_loop = on.all()
+        seq = np.concatenate([out, out]) if closed_loop else out
+        best, run = (0, 0), None
+        for i, v in enumerate(seq):
+            if v and run is None:
+                run = i
+            if (not v or i == len(seq) - 1) and run is not None:
+                end = i + (1 if v else 0)
+                if best[1] - best[0] < end - run <= m2:
+                    best = (run, end)
+                run = None
+        mid = mid[[j % m2 for j in range(*best)]]
+        if len(mid) < 6:
+            return None
+    if mid[0, 1] > mid[-1, 1]:
+        mid = mid[::-1]                                     # top joint first
+    seg = np.hypot(*np.diff(mid, axis=0).T)
+    at = np.concatenate([[0], np.cumsum(seg)])
+    t = np.linspace(0, at[-1], 9)
+    pts = np.column_stack([np.interp(t, at, mid[:, 0]), np.interp(t, at, mid[:, 1])])
+    # no sharp turn back (a cusp makes a handle that runs into itself): a point where the line turns by more than
+    # 110 degrees is dropped
+    keep = [pts[0]]
+    for i in range(1, len(pts) - 1):
+        a, b = pts[i] - keep[-1], pts[i + 1] - pts[i]
+        cosang = float(a @ b) / max(float(np.linalg.norm(a) * np.linalg.norm(b)), 1e-9)
+        if cosang > math.cos(math.radians(110)):
+            keep.append(pts[i])
+    keep.append(pts[-1])
+    pts = np.array(keep)
+    path = [[round(float(abs(x - xc) / R), 4), round(float(1 - y / (h - 1)), 4)] for x, y in pts]
+    rr = np.array([q[0] for q in path])
+    zz = np.array([q[1] for q in path])
+    return {"side": "right" if sgn > 0 else "left", "path": path, "bar": round(min(max(thick / R, 0.06), 0.4), 4),
+            "z_top": round(float(min(zz.max(), 0.99)), 4), "z_bottom": round(float(max(zz.min(), 0.02)), 4),
+            "reach": round(float(rr.max() + thick / 2 / R), 4), "from": "photo"}
+
+
+def _handle_depth(top: dict, bar: float) -> float:
+    """How wide the handle is across (seen from above), in units of the body radius: the piece of the top view outside the
+    round body, its area over its length out from the body. The side photo's thickness when it cannot be read."""
+    from scipy import ndimage
+    m = top["mask"]
+    body = ndimage.binary_opening(m, iterations=max(2, int(0.04 * min(m.shape))))
+    ys, xs = np.nonzero(body)
+    if not len(ys):
+        return bar
+    cy, cx = ys.mean(), xs.mean()
+    r = math.sqrt(body.sum() / math.pi)
+    yy, xx = np.mgrid[0:m.shape[0], 0:m.shape[1]]
+    stub = m & (np.hypot(yy - cy, xx - cx) > r * 1.04)
+    lab, n = ndimage.label(stub)
+    if not n:
+        return bar
+    piece = lab == (int(np.argmax(ndimage.sum(stub, lab, range(1, n + 1)))) + 1)
+    py, px = np.nonzero(piece)
+    length = float(np.hypot(py - cy, px - cx).max() - r)
+    if piece.sum() < 0.002 * m.size or length <= 2:
+        return bar
+    depth = float(piece.sum()) / length / r
+    return round(depth, 4) if 0.03 <= depth <= 0.5 else bar
 
 
 def _handle(sp: dict) -> dict | None:
@@ -450,6 +647,25 @@ def _handle(sp: dict) -> dict | None:
     R = float(half.max())
     if (w - 2 * R) / w <= 0.08:
         return None
+    try:
+        got = _handle_path(sp)
+    except Exception:                                       # the photo's handle cannot be traced: the arc below
+        got = None
+    arc = _handle_arc(sp)
+    # the traced line is used when it spans most of the handle's height in the photo; a faint handle (white on grey) can
+    # lose its lower arm, and a small loop at the rim would then replace a handle that runs half way down the cup
+    if got and (arc is None or got["z_top"] - got["z_bottom"] >= 0.6 * (arc["z_top"] - arc["z_bottom"])):
+        return got
+    if arc is not None and got:
+        arc["note"] = "traced line too short"
+    return arc
+
+
+def _handle_arc(sp: dict) -> dict | None:
+    """The handle as one circle arc: top joint, furthest point out, bottom joint (the reading before 2 Jan 2027)."""
+    m, raw, xc, half = sp["crop"], sp["raw_crop"], sp["axis_px"], sp["half"]
+    h, w = m.shape
+    R = float(half.max())
     left = np.array([np.argmax(r) if r.any() else 0 for r in m], dtype=float)
     right = np.array([w - 1 - np.argmax(r[::-1]) if r.any() else 0 for r in m], dtype=float)
     out_r, out_l = right - xc - half, xc - left - half
@@ -597,6 +813,8 @@ def read_photos(contents: list[bytes], shape: str = "auto") -> tuple[dict, list[
         reading["photo_h_over_d"] = round(body_h / max(2 * float(sp["half"].max()), 1), 4)
         handle = _handle(sp)
         if handle:
+            if handle.get("path") and tops:
+                handle["depth"] = _handle_depth(photos[tops[0]], handle["bar"])
             reading["handle"] = handle
             notes.append(f"A handle was seen on one side in photo {side + 1}: it is built as one swept round bar whose ends go "
                          "into the wall. Check it in the 3D.")
@@ -732,7 +950,10 @@ def _inner(outer: np.ndarray, t: float, H: float, where: str = "the side photo")
     # (2 Jan 2027, his footed cup)
     low = outer[(outer[:, 1] > 0.05 * H) & (outer[:, 1] < 0.5 * H)]
     floor = t
-    if len(low):
+    # A stem wide enough for the wall on both sides keeps the even wall down into the foot (the shape the mould design is
+    # built and tested on: 2 slides for the foot). Only a stem too narrow for that gets the floor above it.
+    narrow = len(low) and float(low[:, 0].min()) < max(2.5 * t, 0.12 * float(outer[:, 0].max()))
+    if len(low) and narrow:
         i = int(np.argmin(low[:, 0]))
         foot = outer[outer[:, 1] < low[i, 1], 0]
         if len(foot) and foot.max() > low[i, 0] * 1.1 and low[i, 0] < 0.9 * outer[:, 0].max():
@@ -766,7 +987,31 @@ def _round_solid(p: dict):
     else:
         wp = wp.lineTo(0, H)
     body = wp.close().revolve(360, (0, 0, 0), (0, 1, 0))
+    if p["hollow"] and inner is not None:
+        recess = _foot_recess(outer, t, float(inner[:, 1].min()))
+        if recess is not None:
+            r = _resample(recess, 8)
+            cut = cq.Workplane("XZ").moveTo(0, -1).lineTo(r[0][0], -1).lineTo(*r[0]).spline(r[1:], includeCurrent=True) \
+                .lineTo(0, r[-1][1]).close().revolve(360, (0, 0, 0), (0, 1, 0))
+            body = body.cut(cut)
     return body, inner
+
+
+def _foot_recess(outer: np.ndarray, t: float, floor: float) -> np.ndarray | None:
+    """2 Jan 2027 (footed cup): a foot below the inside floor was solid, a thick lump (sink marks, a heavy part, and a
+    mould with 8 slides where a real cup needs 2). Like a real footed cup, the foot is now hollow from below: the same wall
+    t all round, the underside of the floor t below the inside floor. None when there is no foot."""
+    top = floor - t
+    if top < 2 * t:
+        return None
+    d = np.gradient(outer, axis=0)
+    d /= np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-12)[:, None]
+    q = outer + t * np.column_stack([-d[:, 1], d[:, 0]])
+    q = q[(q[:, 1] >= 0) & (q[:, 1] <= top)]
+    if len(q) < 4 or (q[:, 0] <= max(t, 1.0)).any():
+        return None
+    q = np.vstack([[q[0, 0], 0.0], q[q[:, 1] > 0], [q[-1, 0], top]])
+    return q
 
 
 def _handle_solid(p: dict, inner: np.ndarray | None):
@@ -778,6 +1023,11 @@ def _handle_solid(p: dict, inner: np.ndarray | None):
     outer = _dense_outer(p)
     r_at = lambda z: float(np.interp(z, outer[:, 1], outer[:, 0]))
     bar = max(hd["bar"] * R, 1.0)
+    if hd.get("path"):
+        try:
+            return _handle_from_path(p, hd, outer, inner, bar)
+        except Exception:                                   # the traced line cannot be built: the arc through its ends
+            hd = {k: v for k, v in hd.items() if k != "path"}
     z1, z2 = hd["z_top"] * H, hd["z_bottom"] * H
     if inner is not None:
         # Gap found on 2 Jan 2027 (his cup, Rev.01): the handle's lower end went in below the inside floor, so cutting it
@@ -797,6 +1047,46 @@ def _handle_solid(p: dict, inner: np.ndarray | None):
     start = edge.startPoint()
     prof = cq.Workplane(cq.Plane(origin=start, xDir=cq.Vector(0, 1, 0).cross(tan).normalized(), normal=tan)).circle(bar / 2)
     tube = prof.sweep(path)
+    if inner is not None:                                               # nothing of the handle inside the cup
+        i = _resample(inner, 12)
+        cav = cq.Workplane("XZ").moveTo(0, i[0][1]).lineTo(*i[0]).spline(i[1:], includeCurrent=True) \
+            .lineTo(i[-1][0] + 5, H + 5).lineTo(0, H + 5).close().revolve(360, (0, 0, 0), (0, 1, 0))
+        tube = tube.cut(cav)
+    return tube
+
+
+def _handle_from_path(p: dict, hd: dict, outer: np.ndarray, inner: np.ndarray | None, bar: float):
+    """The handle along its middle line read from the photo (one smooth curve), an oval section (thickness from the side
+    photo, width from the top photo); both ends go into the wall, nothing of it inside the cup."""
+    import cadquery as cq
+    R, H, t = p["diameter"] / 2, p["height"], p["wall"]
+    sign = 1 if hd["side"] == "right" else -1
+    r_at = lambda z: float(np.interp(z, outer[:, 1], outer[:, 0]))
+    depth = max(hd.get("depth", hd["bar"]) * R, 1.0)
+    pts = [(max(q[0] * R, 0.0), min(max(q[1] * H, 0.0), H)) for q in hd["path"]]
+    lo = float(inner[:, 1].min()) + bar / 2 + t if inner is not None else bar / 2
+    hi = H - bar / 2
+    pts = [(r, min(max(z, lo), hi)) for r, z in pts]
+    # out of the body: a point of the path inside the wall is moved to the outside of the wall
+    pts = [(max(r, r_at(z) + bar / 2), z) for r, z in pts]
+    into = t / 2 + bar / 2
+    (r0, z0), (r1, z1) = pts[0], pts[-1]
+    ends = [(r_at(z0) - into, z0)] + pts + [(r_at(z1) - into, z1)]
+    clean = [ends[0]]
+    for q in ends[1:]:
+        if math.hypot(q[0] - clean[-1][0], q[1] - clean[-1][1]) > 0.5 * bar:
+            clean.append(q)
+    if len(clean) < 3:
+        raise Image3DError("The handle read from the photo is too short to build.")
+    xyz = [cq.Vector(sign * r, 0, z) for r, z in clean]
+    path = cq.Workplane("XZ").spline([(sign * r, z) for r, z in clean], includeCurrent=False)
+    edge = path.val()
+    tan = edge.tangentAt(0)
+    prof = cq.Workplane(cq.Plane(origin=edge.startPoint(), xDir=cq.Vector(0, 1, 0), normal=tan)).ellipse(depth / 2, bar / 2)
+    tube = prof.sweep(path)
+    del xyz
+    if not tube.val().isValid() or tube.val().Volume() <= 0:
+        raise Image3DError("The handle read from the photo could not be built as one clean solid.")
     if inner is not None:                                               # nothing of the handle inside the cup
         i = _resample(inner, 12)
         cav = cq.Workplane("XZ").moveTo(0, i[0][1]).lineTo(*i[0]).spline(i[1:], includeCurrent=True) \
@@ -1444,15 +1734,19 @@ def profile_from_points(points: list, other, handle: list | None, w: int, h: int
     out = {"profile": [[round(float(a), 4), round(float(b), 4)] for a, b in zip(zs, r)],
            "photo_h_over_d": round((y1 - y0) / (2 * R), 4), "handle": None}
     if handle:
-        if len(handle) != 3:
-            raise Image3DError("For the handle, click 3 points: top joint, outermost point, bottom joint.")
-        (tx, ty), (mx, my), (bx, by) = (_pt(v, w, h) for v in handle)
-        hs = np.sign(mx - axis) or 1.0
-        bar = 0.12
-        out["handle"] = {"side": "right" if hs > 0 else "left",
-                         "z_top": round(float(np.clip((y1 - min(ty, by)) / (y1 - y0), 0.06, 0.94)), 4),
-                         "z_bottom": round(float(np.clip((y1 - max(ty, by)) / (y1 - y0), 0.06, 0.94)), 4),
-                         "reach": round(abs(mx - axis) / R, 4), "bar": bar}
+        # 2 Jan 2027: his clicks along the handle (3 to 12, top joint first) are the handle's middle line, as the photo
+        # reading makes it, so an ear or D handle is built as he sees it, not as a circle arc
+        if not 3 <= len(handle) <= 12:
+            raise Image3DError("For the handle, click 3 to 12 points along its middle, from the top joint to the bottom joint.")
+        hp = [_pt(v, w, h) for v in handle]
+        hs = np.sign(np.mean([x for x, _ in hp]) - axis) or 1.0
+        path = [[round(float(abs(x - axis) / R), 4), round(float(np.clip((y1 - y) / (y1 - y0), 0.0, 1.0)), 4)] for x, y in hp]
+        if path[0][1] < path[-1][1]:
+            path = path[::-1]
+        zz = [q[1] for q in path]
+        out["handle"] = {"side": "right" if hs > 0 else "left", "path": path, "bar": 0.12, "from": "your clicks",
+                         "z_top": round(max(zz), 4), "z_bottom": round(min(zz), 4),
+                         "reach": round(max(q[0] for q in path), 4)}
     return out
 
 
@@ -1514,6 +1808,10 @@ def correct_outline(jid: str, data: dict) -> dict:
             how = f"your {len(data['points'])} points on photo {chosen}"
             if not data.get("handle") and not data.get("no_handle"):
                 got["handle"] = p.get("handle")
+            elif got.get("handle") and p.get("handle"):        # his clicks give the line; the photo keeps the thickness
+                for k in ("bar", "depth"):
+                    if k in p["handle"] and p["handle"].get("from") == "photo":
+                        got["handle"][k] = p["handle"][k]
         else:
             ph = read_photo((folder / f"photo{chosen}.png").read_bytes())
             got = {"profile": _profile(ph["half"]), "handle": None if data.get("no_handle") else _handle(ph)}
@@ -1814,11 +2112,16 @@ def _model_round_png(p: dict, key: str, no: str) -> bytes:
         d.ellipse([cx - ri, ty - eh * ri / rt, cx + ri, ty + eh * ri / rt], fill=(92, 104, 122))
     if hd:
         z1, z2 = hd["z_top"] * H, hd["z_bottom"] * H
+        if hd.get("path"):
+            z1, z2 = hd["path"][0][1] * H, hd["path"][-1][1] * H
         r1 = float(np.interp(z1, outer[:, 1], outer[:, 0]))
         r2 = float(np.interp(z2, outer[:, 1], outer[:, 0]))
         zm = (z1 + z2) / 2
         rm = max(reach - hd["bar"] * p["diameter"] / 4, float(np.interp(zm, outer[:, 1], outer[:, 0])) + 2)
         pts = _arc3((side * r1, z1), (side * rm, zm), (side * r2, z2))
+        if hd.get("path"):                                 # the handle's own line, as the 3D is built
+            Rh = p["diameter"] / 2
+            pts = [(side * (r1 - 1), z1)] + [(side * q[0] * Rh, q[1] * H) for q in hd["path"]] + [(side * (r2 - 1), z2)]
         bar = max(hd["bar"] * p["diameter"] / 2 * sc, 4)
         d.line([(cx + u * sc, base_y - v * sc) for u, v in pts], fill=(150, 163, 180), width=int(bar), joint="curve")
     # outline of the body
