@@ -3308,7 +3308,7 @@ async function runJob(url, box, onDone, body) {
   }
 }
 
-const kindName = { flow: "Flow simulation", analysis_video: "Analysis video", external: "Attached report", fea: "Strength check (FEA)" };
+const kindName = { flow: "Flow simulation", analysis_video: "Simulation 1 video (the part alone)", external: "Attached report", fea: "Strength check (FEA)" };
 async function loadShot() {
   const el = $("shotInfo");
   if (!el || !part) return;
@@ -3332,7 +3332,8 @@ async function loadRuns() {
     const runs = await api(`/api/parts/${part.id}/sim-runs`);
     const base = `/api/parts/${part.id}/sim-runs`;
     // 22 Dec 2026: the latest saved run is shown with its corrections, as after the run (kept over an app restart)
-    const last = runs.find((r) => r.kind !== "external");
+    // 2 Jan 2027: the latest Simulation 2 run (flow simulation) - a Simulation 1 video is not a Simulation 2 result
+    const last = runs.find((r) => r.kind === "flow") || runs.find((r) => r.kind !== "external");
     const lastHtml = last ? `<div class="card" data-sim-latest><b>Latest saved run</b> · ${esc((last.created_at || "").replace("T", " ").slice(0, 16))} ·
       ${esc(last.title || kindName[last.kind] || last.kind)} · rev ${esc(last.rev)}${last.is_example ? ' <span class="note">(EXAMPLE data)</span>' : ""}
       <h4>${(last.corrections || []).length ? "Corrections required" : "No corrections required"}</h4>
@@ -3342,7 +3343,8 @@ async function loadRuns() {
       <th class="num">Clamp t</th><th class="num">Cycle s</th><th>Corrections</th><th>Files</th><th></th></tr></thead><tbody>
       ${runs.map((r) => `<tr><td>${esc((r.created_at || "").replace("T", " ").slice(0, 16))}</td><td>${esc(r.rev)}</td>
         <td>${esc(r.title || kindName[r.kind] || r.kind)}${r.is_example ? ' <span class="note">(EXAMPLE data)</span>' : ""}</td><td>${esc(r.created_by)}</td>
-        <td class="num">${r.results.clamp_t == null ? "" : fmt(r.results.clamp_t, 0)}</td><td class="num">${r.results.cycle_s == null ? "" : fmt(r.results.cycle_s, 1)}</td>
+        ${r.step === "sim1" ? '<td class="num muted" colspan="2" title="Made from Simulation 1 (the part alone). The cycle and clamp force of Simulation 2 are on the flow simulation runs; the part cost uses those.">see flow run</td>'
+          : `<td class="num">${r.results.clamp_t == null ? "" : fmt(r.results.clamp_t, 0)}</td><td class="num">${r.results.cycle_s == null ? "" : fmt(r.results.cycle_s, 1)}</td>`}
         <td>${r.kind === "external" ? "" : r.corrections.length || "none"}</td>
         <td>${r.pdf ? `<a class="link" href="${base}/${r.id}/pdf">⬇ PDF</a>` : ""} ${r.video ? `<a class="link" href="${base}/${r.id}/video">▶ Video</a>` : ""}</td>
         <td><button type="button" class="btn btn-outline small" data-rundel="${r.id}" title="Delete this run">✕</button></td></tr>`).join("")}</tbody></table></div>`

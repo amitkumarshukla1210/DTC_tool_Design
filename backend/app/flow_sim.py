@@ -451,6 +451,24 @@ def _maximin(g, sources: list[int], value: np.ndarray) -> np.ndarray:
     return best
 
 
+def area_quantile(x: np.ndarray, area: np.ndarray, q: float) -> float:
+    """Quantile of x weighted by face area (q 0..1).
+
+    2 Jan 2027 root cause (Rear Cover, PP 2.5 mm wall: Simulation 2 cycle 37.2 s, Simulation 1 23.6 s): the solver mesh is
+    not even - refine() only splits long triangles, so the many small CAD triangles of fillets, rib roots and bosses stay
+    small and numerous. A plain quantile counted every face once, so those few thick spots (about 1 cm² of the part) made
+    the '95 %' cooling time 26.8 s (a 3.8 mm section) instead of about 12 s for the 2.5 mm wall. By area, as Simulation 1
+    does (simulation.run pct), each mm² of the part counts the same."""
+    x = np.asarray(x, float)
+    w = np.asarray(area, float)
+    ok = np.isfinite(x) & (w > 0)
+    if not ok.any():
+        return float(np.nanquantile(x, q)) if np.isfinite(x).any() else 0.0
+    o = np.argsort(x[ok])
+    cum = np.cumsum(w[ok][o])
+    return float(x[ok][o][min(int(np.searchsorted(cum, q * cum[-1])), len(o) - 1)])
+
+
 def _clusters(flag: np.ndarray, a: np.ndarray, b: np.ndarray, cen: np.ndarray, area: np.ndarray, top: int = 8,
               min_cm2: float = 0.0, min_faces: int = 1) -> list[dict]:
     """Groups of neighbouring flagged faces: area (cm²), centre and span (mm), largest first; groups smaller than min_cm2
@@ -833,7 +851,11 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
     if part_type == "plastic":
         p_clamp = max(p_avg, env["pack_pct"] / 100 * p_cav)
         clamp_t = A_proj * cav * p_clamp * (1 + env["clamp_safety_pct"] / 100) / 1000
-        cycle = t_fill + env["pack_time_s"] + float(np.quantile(t_cool, 0.95)) + env["open_eject_s"]
+        cool95 = area_quantile(t_cool, area, 0.95)
+        # 2 Jan 2027: the hold (pack) time runs inside the cooling time - the cooling formula counts from the end of filling,
+        # when the melt touches the steel, and the hold pressure is on during the first seconds of it. Adding both counted the
+        # hold time twice. The cycle has the longer of the two.
+        cycle = t_fill + max(env["pack_time_s"], cool95) + env["open_eject_s"]
         if any(f["kind"] == "preheat" for f in fx):                    # R6: loading pre-heated inserts takes a little longer
             cycle += fix_reach("fix_preheat_s")
             res["preheat_s"] = fix_reach("fix_preheat_s")
@@ -841,11 +863,12 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
             cycle += float(facts["unscrew_s"])
             res["unscrew_s"] = float(facts["unscrew_s"])
         res |= {"injection_bar": p_machine, "cavity_bar": p_cav, "hold_bar": env["pack_pct"] / 100 * p_cav,
-                "cooling_s": float(np.quantile(t_cool, 0.95))}
+                "cooling_s": cool95, "hold_s": float(env["pack_time_s"]), "open_eject_s": float(env["open_eject_s"])}
     elif part_type == "die_casting":
         clamp_t = A_proj * (1 + env["overflow_pct"] / 100) * cav * env["intensification_bar"] * (1 + env["clamp_safety_pct"] / 100) / 1000
-        cycle = t_fill + float(np.quantile(t_solid, 0.95)) + env["die_open_s"] + env["spray_s"]
-        res |= {"intensification_bar": env["intensification_bar"], "solidification_s": float(np.quantile(t_solid, 0.95)),
+        solid95 = area_quantile(t_solid, area, 0.95)
+        cycle = t_fill + solid95 + env["die_open_s"] + env["spray_s"]
+        res |= {"intensification_bar": env["intensification_bar"], "solidification_s": solid95,
                 "front_speed_m_s": vmean}
     elif part_type == "foundry":
         rho = float(facts.get("density_g_cm3") or 7.0)
@@ -857,8 +880,9 @@ def run(vertices, triangles, part_type: str, mat: dict, window: dict, facts: dic
                 "metallostatic_bar": rho * 9.81 * head_m / 100}
     else:
         clamp_t = A_proj * cav * env["steam_bar"] * (1 + env["clamp_safety_pct"] / 100) / 1000
-        cycle = t_fill + float(np.quantile(t_cool, 0.95)) + env["open_eject_s"]
-        res |= {"steam_bar": env["steam_bar"], "cooling_s": float(np.quantile(t_cool, 0.95))}
+        cool95 = area_quantile(t_cool, area, 0.95)
+        cycle = t_fill + cool95 + env["open_eject_s"]
+        res |= {"steam_bar": env["steam_bar"], "cooling_s": cool95}
     shot_cm3 = env["shot_volume_cm3"]
     rho = float(facts.get("density_g_cm3") or 1.0)
     machine = simulation._machine(part_type, clamp_t) if clamp_t > 0 else {"machine_id": None, "process": None}
@@ -1067,7 +1091,7 @@ def _blow(tri, area, n, cen, a, b, hf, env, facts, steps, say, ax=None, fixes=No
            "wall_max_mm": float(wall.max()), "clamp_t": clamp_t, "blow_bar": env["blow_bar"],
            "preform_od_mm": pre_od, "preform_len_mm": pre_len}
     if t_cool is not None:
-        res["cooling_s"] = float(np.quantile(t_cool, 0.95))
+        res["cooling_s"] = area_quantile(t_cool, area, 0.95)
     clusters = {k: _clusters(f, a, b, cen, area) for k, f in maps.items()}
     # R6 (end-to-end try on the sample bottle: one vent at the middle of a corner ring 65 mm across cleared only its own
     # 15 mm): the air traps are listed in pieces no longer than twice a vent's reach, so a vent is offered along the ring

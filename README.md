@@ -1383,7 +1383,10 @@ who, clamp force, cycle, corrections), to download again later without calculati
   pressure map, **clamp force** from the pressure on the projected area or the hold pressure (die casting: intensification
   pressure; EPS: steam; blow: blow pressure; foundry: the **weight on the cope** against the metal head).
 - **Thermal**: cooling time h² / (π² α) · ln(4/π · (Tm − Tw) / (Te − Tw)) (plastic), solidification B · (h/2)² (Chvorinov; metal, EPS),
-  flow-front temperature.
+  flow-front temperature. **Cycle time** (2 Jan 2027): the cooling / solidification time is the 95 % value **by area** (a few small
+  thick spots - bosses, fillets, rib roots, many small CAD triangles - no longer set the cycle; they are still shown as hot spots), and
+  for plastic the hold time runs inside the cooling time: cycle = fill + the longer of hold and cooling + open / eject. Saved runs keep
+  their old numbers: run Simulation 2 again to get the new cycle into the part cost.
 - **Defects, with where they are** (cm² at x, y, z): short shot / hesitation / misrun (a thin section crossed for longer than its
   freeze-off time, or pressure above the machine), **weld lines / cold shuts** (fronts meeting head-on; weak when the front is
   cooler), **air traps / gas porosity and blow holes** (last to fill; foundry: gas that cannot rise to the vents), **sink marks,
