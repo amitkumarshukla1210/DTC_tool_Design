@@ -102,6 +102,30 @@
     if (!out.length) throw new Error("The 3D file is empty.");
     return new Float32Array(out);
   }
+  // 2 Jan 2027 (a photo cup looked banded): each corner takes the mean normal of the triangles that meet there and bend
+  // by less than 35 degrees, so a curved face shades smooth while a real edge (a rim, a step) stays sharp.
+  function smoothNormals(pos, nor) {
+    const key = (i) => `${Math.round(pos[i] * 1000)},${Math.round(pos[i + 1] * 1000)},${Math.round(pos[i + 2] * 1000)}`;
+    const unit = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+    const faceN = [], groups = new Map();
+    for (let i = 0; i < pos.length; i += 9) {
+      faceN.push(unit([nor[i], nor[i + 1], nor[i + 2]]));
+      for (let k = 0; k < 3; k++) { const kk = key(i + k * 3); if (!groups.has(kk)) groups.set(kk, []); groups.get(kk).push(i / 9); }
+    }
+    const cosMax = Math.cos(35 * Math.PI / 180);
+    for (let t = 0; t < faceN.length; t++) {
+      const f = faceN[t];
+      for (let k = 0; k < 3; k++) {
+        const at = t * 9 + k * 3, s = [0, 0, 0];
+        for (const o of groups.get(key(at))) {
+          const g = faceN[o];
+          if (f[0] * g[0] + f[1] * g[1] + f[2] * g[2] >= cosMax) { s[0] += g[0]; s[1] += g[1]; s[2] += g[2]; }
+        }
+        const u = unit(s);
+        nor[at] = u[0]; nor[at + 1] = u[1]; nor[at + 2] = u[2];
+      }
+    }
+  }
   function show3d(pos) {
     const cv = document.createElement("canvas"); $("stage").appendChild(cv);
     const gl = cv.getContext("webgl", { antialias: true });
@@ -112,6 +136,7 @@
       const nn = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
       for (let k = 0; k < 3; k++) for (let d = 0; d < 3; d++) { nor[i + k * 3 + d] = nn[d]; lo[d] = Math.min(lo[d], pos[i + k * 3 + d]); hi[d] = Math.max(hi[d], pos[i + k * 3 + d]); }
     }
+    smoothNormals(pos, nor);
     const ctr = lo.map((v, d) => (v + hi[d]) / 2), size = Math.hypot(...hi.map((v, d) => v - lo[d])) || 1;   // fit by the diagonal: the whole part shows in any view
     const VS = `attribute vec3 p; attribute vec3 n; uniform mat4 m; uniform mat3 r; varying float l;
       void main(){ gl_Position = m * vec4(p, 1.0); vec3 nn = normalize(r * n); l = 0.3 + 0.7 * abs(dot(nn, normalize(vec3(0.35, 0.45, 0.82)))); }`;

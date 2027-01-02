@@ -28,7 +28,11 @@ def _stl_of(shape) -> bytes:
     fd, path = tempfile.mkstemp(suffix=".stl")
     os.close(fd)
     try:
-        cq.exporters.export(shape, path, exportType="STL", tolerance=0.2, angularTolerance=0.3)
+        # 2 Jan 2027 (a photo cup looked banded): a part under 400 mm gets a finer mesh (about 6 degrees a step round a
+        # curve instead of 17), a large tool keeps the fast mesh.
+        diag = shape.BoundingBox().DiagonalLength
+        tol, ang = (min(0.2, max(diag / 2000, 0.02)), 0.1) if diag < 400 else (0.2, 0.3)
+        cq.exporters.export(shape, path, exportType="STL", tolerance=tol, angularTolerance=ang)
         with open(path, "rb") as fh:
             return fh.read()
     finally:

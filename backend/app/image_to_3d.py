@@ -429,6 +429,15 @@ def _profile(half: np.ndarray, n: int = 36) -> list[list[float]]:
     rmax = max(r.max(), 1e-9)
     zs = np.linspace(0, 1, n)
     rs = np.interp(zs * (rows - 1), np.arange(rows), r) / rmax
+    # 2 Jan 2027 ("3D design is not smooth - make it"): small waves of the photo outline (a gold band, a light spot on the
+    # rim) made ripples on the cup. One smoothing curve through the profile takes out waves under about 1 % of the
+    # radius and keeps the real shape (the foot, the stem, the bowl).
+    from scipy.interpolate import UnivariateSpline
+    try:
+        sm = UnivariateSpline(zs, rs, k=3, s=n * 0.01 ** 2)(zs)
+        rs = sm / max(float(sm.max()), 1e-9)
+    except Exception:                                       # a profile too short to fit stays as it is
+        pass
     rs = np.clip(rs, 0.02, 1.0)
     return [[round(float(z), 4), round(float(v), 4)] for z, v in zip(zs, rs)]
 
@@ -770,6 +779,12 @@ def _handle_solid(p: dict, inner: np.ndarray | None):
     r_at = lambda z: float(np.interp(z, outer[:, 1], outer[:, 0]))
     bar = max(hd["bar"] * R, 1.0)
     z1, z2 = hd["z_top"] * H, hd["z_bottom"] * H
+    if inner is not None:
+        # Gap found on 2 Jan 2027 (his cup, Rev.01): the handle's lower end went in below the inside floor, so cutting it
+        # at the inside left a 0.5 mm² sliver of the inside face and "No tiny faces" stopped OK to Parts. The lower end
+        # now joins the wall above the floor, with the bar and a wall between.
+        floor = float(inner[:, 1].min())
+        z2 = min(max(z2, floor + bar / 2 + t), z1 - 2 * bar)
     zm = (z1 + z2) / 2
     sign = 1 if hd["side"] == "right" else -1
     into = t / 2 + bar / 2                                               # ends inside the wall, well past its surface

@@ -603,3 +603,39 @@ def test_auto_shape_gives_no_shape_note():
     job = _make(CUP3).json()
     assert job["reading"]["seen_shape"] == "round"
     assert not any(n.startswith("NOTE: the photos look like") for n in job["reading"]["notes"])
+
+
+# ---- 2 Jan 2027: his Rev.01 could not go to Parts (a 0.5 mm² face) and the 3D did not look smooth ----
+
+def test_handle_low_end_joins_above_the_floor_so_no_tiny_face():
+    job = _make(CUP3, length=86, thickness=2.5, body="hollow").json()
+    p = dict(job["revs"][0]["params"])
+    p["handle"] = dict(p["handle"]) | {"z_bottom": 0.05}                # lower end read at the foot, as on his cup
+    shape = i3.build(p)
+    assert len(shape.Solids()) == 1 and shape.isValid()
+    assert min(f.Area() for f in shape.Faces()) >= 1.0                  # no sliver left by the inside cut
+
+
+def test_small_waves_of_the_photo_outline_are_smoothed_but_the_foot_stays():
+    rows = 300
+    z = np.linspace(0, 1, rows)                                          # bottom first
+    r = np.where(z < 0.12, 45.0, np.where(z < 0.25, 35.0, 35 + 60 * (z - 0.25)))   # foot, stem, widening bowl
+    r = r + np.where((z > 0.85) & (z < 0.9), -1.5, 0.0)                  # a 1.5 px dip at the gold band
+    prof = np.array(i3._profile(r[::-1]))                                # _profile takes the top row first
+    top = prof[prof[:, 0] > 0.6][:, 1]
+    assert np.all(np.diff(top) > -0.004)                                 # the dip is gone: the bowl only widens
+    assert prof[2, 1] > prof[8, 1] + 0.05                                # the foot is still wider than the stem
+
+
+def test_viewer_gives_a_small_part_a_finer_mesh_and_smooth_shading():
+    from backend.app import viewer
+    import tempfile
+    cyl = cq.Workplane("XY").circle(40).extrude(60).val()
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "c.step"
+        cq.exporters.export(cyl, str(path))
+        stl = viewer.step_stl(path.read_bytes())
+    n = int.from_bytes(stl[80:84], "little")
+    assert n > 150                                                       # about 6 degrees a step round the circle
+    html = (Path(__file__).resolve().parents[1] / "frontend" / "viewer.html").read_text()
+    assert "smoothNormals(pos, nor)" in html
