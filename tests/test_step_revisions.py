@@ -45,6 +45,21 @@ def _ok_watch_steps(pid):
             assert r.status_code == 200, r.text
 
 
+def _run_deciding(pid, stop_at=()):
+    """step_runner.run_now as he works with rule 1: where the re-run waits at a Watch step he applies OK, and it runs on."""
+    done = []
+    for _ in range(8):
+        out = step_runner.run_now(pid, "test")
+        done += out.get("done") or []
+        k = out.get("stopped_at")
+        if not k or k in stop_at or "(Watch)" not in (out.get("message") or ""):
+            break
+        t = client.get(f"/api/parts/{pid}/steps/{k}/decision").json()
+        r = client.post(f"/api/parts/{pid}/steps/{k}/decision", json={"rows": [{"key": p["key"], "choice": "ok"} for p in t["points"]]})
+        assert r.status_code == 200, r.text
+    return dict(out, done=done)
+
+
 def _fake_fea(monkeypatch, state):
     """FEA results without CalculiX (seconds instead of minutes): the B plate is over the limit while state['fail']."""
     def check(shape, size, force_n, patch, strip, R, title="", face_n=0.0):
