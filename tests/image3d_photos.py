@@ -71,3 +71,26 @@ def cut_off(bg=(235, 235, 228), fg=(60, 90, 140)):
     im = Image.new("RGB", (400, 400), bg); d = ImageDraw.Draw(im)
     d.rectangle([100, 100, 420, 300], fill=fg)
     return png(im)
+
+
+def pale_cup_side():
+    """Hard case (2 Jan 2027): a light cup in shade on a grey table of almost the same brightness, with a soft light
+    spot and a soft shadow on the table, and a coloured band near the rim. Same profile and 5 px/mm as cup_side."""
+    import numpy as np
+    from PIL import ImageFilter
+    h = w = 600
+    yy, xx = np.mgrid[0:h, 0:w].astype(float)
+    table = 150 + 20 * (xx / w) - 10 * (yy / h)                         # uneven light across the table
+    table += 45 * np.exp(-(((xx - 470) / 40) ** 2 + ((yy - 120) / 30) ** 2))   # soft light spot
+    table -= 30 * np.exp(-(((xx - 180) / 60) ** 2 + ((yy - 540) / 25) ** 2))   # soft shadow
+    bg = Image.fromarray(np.dstack([table, table, table * 0.97]).clip(0, 255).astype("uint8"))
+    part = Image.new("L", (w, h), 0); d = ImageDraw.Draw(part)
+    s = 5; cx, y0 = 300, 520
+    pts = [(-23, 0), (-23, 6), (-18, 14), (-30, 20), (-40, 45), (-43, 73), (43, 73), (40, 45), (30, 20), (18, 14), (23, 6), (23, 0)]
+    d.polygon([(cx + x * s, y0 - y * s) for x, y in pts], fill=255)
+    shade = 178 - 27 * (xx - 300) / 215                                  # cup lit from the left: 205 .. 151
+    cup = Image.fromarray(np.dstack([shade, shade, shade * 0.98]).clip(0, 255).astype("uint8"))
+    im = Image.composite(cup, bg, part)
+    dd = ImageDraw.Draw(im)
+    dd.rectangle([cx - 43 * s + 4, y0 - 68 * s, cx + 43 * s - 4, y0 - 65 * s], fill=(176, 140, 60))   # gold band
+    return png(im.filter(ImageFilter.GaussianBlur(1.2)))

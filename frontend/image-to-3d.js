@@ -11,8 +11,9 @@
     meta = await api("/api/image3d/meta");
     $("i3Min").textContent = meta.min_photos;
     $("i3Max").textContent = meta.max_photos;
-    $("i3Material").innerHTML = `<option value="">Choose…</option>` +
-      meta.materials.map((m) => `<option value="${esc(m.material)}" data-d="${m.density}">${esc(m.material)} · ${m.density} g/cm³</option>`).join("");
+    const matOpts = meta.materials.map((m) => `<option value="${esc(m.material)}" data-d="${m.density}">${esc(m.material)} · ${m.density} g/cm³</option>`).join("");
+    $("i3Material").innerHTML = `<option value="">Not known yet</option>` + matOpts;
+    $("i3FixMaterial").innerHTML = `<option value="">Keep as it is</option>` + matOpts;
     $("i3Shape").innerHTML = Object.entries(meta.shapes).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
     $("i3Body").innerHTML = Object.entries(meta.bodies).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("");
     $("i3Project").innerHTML = options(meta.projects.map((p) => ({ code: p.id, name: `${p.code} · ${p.name}` })), "", "Choose…");
@@ -73,7 +74,7 @@
        <td class="num">${x.check.diff_pct == null ? "—" : `${x.check.diff_pct > 0 ? "+" : ""}${fmt(x.check.diff_pct, 2)}`}</td>
        <td>${x.check.ok == null ? "—" : x.check.ok ? "OK" : "Not OK"}</td><td>${x.quality_ok ? "OK" : "Not OK"}</td></tr>`).join("") + "</tbody>";
     const c = r.check;
-    $("i3Check").innerHTML = `<div class="i3-check ${c.ok ? "ok" : "bad"}" id="i3CheckBox">Weight check: ${esc(c.text)}${c.ok === false
+    $("i3Check").innerHTML = `<div class="i3-check ${c.ok === false ? "bad" : "ok"}" id="i3CheckBox">Weight check: ${esc(c.text)}${c.ok === false
       ? `. Type your actual sizes in the size comparison below to make the next Rev.` : ""}</div>`;
     const q = r.quality || [];
     $("i3Quality").innerHTML = `<thead><tr><th>Check</th><th>Result</th><th>What it found</th></tr></thead><tbody>` + q.map((x) =>
@@ -81,9 +82,9 @@
        <td>${esc(x.text)}</td></tr>`).join("") + `</tbody>`;
     const m = r.metrics;
     $("i3Tiles").innerHTML = [
-      ["Density", `${fmt(m.density, 3)} g/cm³`, j.inputs.material],
+      ["Density", m.density == null ? "—" : `${fmt(m.density, 3)} g/cm³`, j.inputs.material || "material not chosen yet"],
       ["Volume", `${fmt(m.volume_cm3, 2)} cm³`, `${fmt(m.bbox_mm.x, 1)} × ${fmt(m.bbox_mm.y, 1)} × ${fmt(m.bbox_mm.z, 1)} mm`],
-      ["Software weight", `${fmt(m.weight_g, 2)} g`, "volume × density"],
+      ["Software weight", m.weight_g == null ? "—" : `${fmt(m.weight_g, 2)} g`, "volume × density"],
       ["Actual weight", c.actual_g ? `${fmt(c.actual_g, 2)} g` : "—", "yours"],
       ["Difference", c.diff_g == null ? "—" : `${c.diff_g > 0 ? "+" : ""}${fmt(c.diff_g, 2)} g`, "software − actual"],
       ["Difference %", c.diff_pct == null ? "—" : `${c.diff_pct > 0 ? "+" : ""}${fmt(c.diff_pct, 2)} %`, `limit ±${c.tol_pct ?? meta.weight_tol_pct} %`],
@@ -101,10 +102,16 @@
       <th class="num">Min</th><th class="num">Max</th></tr></thead><tbody>` + r.dims.filter((d) => d.key !== "weight").map((d) =>
       `<tr><td><b>${d.no}</b></td><td>${esc(d.label)}</td><td class="num">${fmt(d.value, 2)}</td><td class="num">${d.tol}</td>
        <td class="num">${fmt(d.min, 3)}</td><td class="num">${fmt(d.max, 3)}</td></tr>`).join("") + "</tbody>";
-    const changes = (r.changes || []).map((x) => `${x.no} ${x.label}: ${x.from ?? "—"} → ${x.to}${x.why ? ` (${x.why})` : ""}`);
+    const changes = (r.changes || []).map((x) => x.text ? `${x.text}${x.why ? ` (${x.why})` : ""}`
+      : `${x.no} ${x.label}: ${x.from ?? "—"} → ${x.to}${x.why ? ` (${x.why})` : ""}`);
     $("i3Notes").innerHTML = [...j.reading.notes, ...changes].map((t) => `<li>${esc(t)}</li>`).join("");
+    const roleOf = (p) => /side/.test(p.role) ? "side" : /top/.test(p.role) ? "top" : "none";
     $("i3Masks").innerHTML = j.reading.photos.map((p) =>
-      `<figure><img src="/api/image3d/${j.id}/photo/${p.no}.png?mask=1" alt="" /><figcaption>Photo ${p.no}: ${esc(p.role)}</figcaption></figure>`).join("");
+      `<figure><img src="/api/image3d/${j.id}/photo/${p.no}.png?mask=1" alt="" /><figcaption>Photo ${p.no}
+        <select data-role="${p.no}" data-no-search>${[["side", "Side view"], ["top", "Top / bottom view"], ["none", "Not used"]].map(([v, t]) =>
+          `<option value="${v}" ${roleOf(p) === v ? "selected" : ""}>${t}</option>`).join("")}</select></figcaption></figure>`).join("");
+    $("i3UseRoles").disabled = $("i3ClickOpen").disabled = !!j.moved || shown !== j.revs.length - 1;
+    $("i3ClickOpen").hidden = j.reading.shape !== "round";
     // judgement: only on the newest revision, and not once the part is in Parts
     const moved = j.moved;
     $("i3OkBtn").disabled = $("i3NotOkBtn").disabled = !last || !!moved;
@@ -123,20 +130,95 @@
   }
 
   function fixRows(r) {
+    // every size in its own row (his rule, 2 Jan 2027): his photo with the size marked, the 3D with the same size marked,
+    // the 2D size the software used, and his actual size (as many as he knows)
+    const pic = (d, kind) => {
+      const src = `/api/image3d/${job.id}/rev/${shown}/size/${d.key}/${kind}.png`;
+      return `<a href="${src}" target="_blank"><img class="i3-size-pic" src="${src}" loading="lazy" alt="${esc(d.no)} ${esc(d.label)} on the ${kind === "photo" ? "photo" : "3D"}" /></a>`;
+    };
+    const twoD = (d) => d.key === "weight" ? (r.metrics.weight_g == null ? "— (choose the material)" : `${fmt(r.metrics.weight_g, 2)} g`)
+      : d.value == null ? "— (solid)" : fmt(d.value, 2);
     $("i3FixRows").innerHTML = r.dims.map((d) =>
-      `<tr><td><b>${d.no}</b></td><td>${esc(d.label)}</td><td class="num">${d.value == null ? "—" : fmt(d.value, 2)}</td>
-       <td><input type="checkbox" data-wrong="${d.key}" /></td>
-       <td><input type="number" step="any" min="0" name="${d.key}" placeholder="actual" /></td>
+      `<tr><td><b>${d.no}</b></td><td>${esc(d.label)}</td><td>${pic(d, "photo")}</td><td>${pic(d, "model")}</td>
+       <td class="num">${twoD(d)}</td>
+       <td><input type="number" step="any" min="0" name="${d.key}" placeholder="${d.key === "weight" && r.check.actual_g ? `yours: ${fmt(r.check.actual_g, 2)} g` : `actual${d.key === "weight" ? " (g)" : " (mm)"}`}" /></td>
        <td class="num" data-diff="${d.key}">—</td></tr>`).join("");
     $("i3Create").textContent = `Create 3D Rev.${String(job.revs.length).padStart(2, "0")}`;
-    // typing an actual value ticks Not OK by itself
     $("i3FixRows").querySelectorAll("input[type=number]").forEach((inp) => inp.addEventListener("input", () => {
-      $("i3FixRows").querySelector(`[data-wrong="${inp.name}"]`).checked = inp.value !== "";
       const d = r.dims.find((x) => x.key === inp.name), cell = $("i3FixRows").querySelector(`[data-diff="${inp.name}"]`);
-      const diff = inp.value === "" || d.value == null ? null : Number(inp.value) - d.value;
+      const base = d.key === "weight" ? r.metrics.weight_g : d.value;
+      const diff = inp.value === "" || base == null ? null : Number(inp.value) - base;
       cell.textContent = diff == null ? "—" : `${diff > 0 ? "+" : ""}${fmt(diff, 2)}`;
     }));
   }
+
+  // ---- check and correct the outline (2 Jan 2027): photo roles, or his own clicks on the side photo ----
+  const roles = () => Object.fromEntries([...document.querySelectorAll("[data-role]")].map((s) => [s.dataset.role, s.value]));
+  async function sendOutline(body, btn) {
+    btn.disabled = true;
+    status($("i3OutlineStatus"), "Making the new 3D from the corrected outline…");
+    try {
+      const j = await api(`/api/image3d/${job.id}/outline`, { method: "POST", body: JSON.stringify(body) });
+      status($("i3OutlineStatus"), `${j.revs.at(-1).rev} made from the corrected outline.`, "ok");
+      $("i3Click").hidden = true;
+      show(j);
+    } catch (err) { fail($("i3OutlineStatus"), err); }
+    btn.disabled = false;
+  }
+  $("i3UseRoles").addEventListener("click", () => {
+    const r = roles(), want = job.reading.shape === "round" ? "side" : "top";
+    const photo = Number(Object.keys(r).find((k) => r[k] === want) || 0);
+    if (!photo) return fail($("i3OutlineStatus"), new Error(`Please mark one photo as ${want === "side" ? "Side view" : "Top / bottom view"}.`));
+    sendOutline({ roles: r, photo }, $("i3UseRoles"));
+  });
+
+  const clicks = { side: [], other: [], handle: [] };
+  let cmode = "side", cphoto = 0, cimg = null;
+  const help = { side: "Click along ONE side of the part's outline, from the foot up to the rim (8 to 12 points).",
+                 other: "Click once on the OTHER side of the part, at its widest place.",
+                 handle: "Handle (optional): click its top joint, its outermost point, then its bottom joint." };
+  function drawClicks() {
+    const c = $("i3Canvas"), g = c.getContext("2d");
+    g.drawImage(cimg, 0, 0, c.width, c.height);
+    const dot = (p, col) => { g.fillStyle = col; g.beginPath(); g.arc(p[0] * c.width, p[1] * c.height, 5, 0, 7); g.fill(); };
+    g.strokeStyle = "#1f5fa8"; g.lineWidth = 2; g.beginPath();
+    [...clicks.side].sort((a, b) => a[1] - b[1]).forEach((p, i) => (i ? g.lineTo : g.moveTo).call(g, p[0] * c.width, p[1] * c.height));
+    g.stroke();
+    clicks.side.forEach((p) => dot(p, "#1f5fa8")); clicks.other.forEach((p) => dot(p, "#e07b1f")); clicks.handle.forEach((p) => dot(p, "#374151"));
+    $("i3ClickHelp").textContent = help[cmode];
+    $("i3ClickCount").textContent = `${clicks.side.length} outline points, ${clicks.other.length} other side, ${clicks.handle.length} handle`;
+  }
+  $("i3ClickOpen").addEventListener("click", () => {
+    const r = roles();
+    cphoto = Number(Object.keys(r).find((k) => r[k] === "side") || job.reading.side_photo || 0);
+    if (!cphoto) return fail($("i3OutlineStatus"), new Error("Please mark one photo as Side view first."));
+    clicks.side = []; clicks.other = []; clicks.handle = [];
+    cimg = new Image();
+    cimg.onload = () => { const c = $("i3Canvas"); c.width = cimg.naturalWidth; c.height = cimg.naturalHeight; $("i3Click").hidden = false; drawClicks(); };
+    cimg.src = `/api/image3d/${job.id}/photo/${cphoto}.png`;
+  });
+  document.querySelectorAll("[data-cmode]").forEach((b) => b.addEventListener("click", () => {
+    cmode = b.dataset.cmode;
+    document.querySelectorAll("[data-cmode]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+    drawClicks();
+  }));
+  $("i3Canvas").addEventListener("click", (e) => {
+    const c = e.currentTarget, box = c.getBoundingClientRect();
+    const p = [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height];
+    if (cmode === "other") clicks.other = [p];
+    else if (cmode === "handle") { if (clicks.handle.length < 3) clicks.handle.push(p); }
+    else clicks.side.push(p);
+    drawClicks();
+  });
+  $("i3ClickUndo").addEventListener("click", () => { (clicks[cmode].length ? clicks[cmode] : clicks.side).pop(); drawClicks(); });
+  $("i3ClickClear").addEventListener("click", () => { clicks.side = []; clicks.other = []; clicks.handle = []; drawClicks(); });
+  $("i3ClickMake").addEventListener("click", () => {
+    if (clicks.side.length < 5) return fail($("i3OutlineStatus"), new Error("Please click at least 5 points along one side of the outline."));
+    if (!clicks.other.length) return fail($("i3OutlineStatus"), new Error("Please click once on the other side, at the widest place."));
+    if (clicks.handle.length && clicks.handle.length !== 3) return fail($("i3OutlineStatus"), new Error("For the handle, click 3 points or none."));
+    sendOutline({ roles: roles(), photo: cphoto, points: clicks.side, other: clicks.other[0],
+                  handle: clicks.handle.length ? clicks.handle : null }, $("i3ClickMake"));
+  });
 
   $("i3Revs").addEventListener("click", (e) => { const b = e.target.closest("[data-rev]"); if (b) show(job, Number(b.dataset.rev)); });
 
@@ -151,6 +233,7 @@
     e.preventDefault();
     const values = {};
     $("i3FixRows").querySelectorAll("input[type=number]").forEach((i) => { if (i.value !== "") values[i.name] = i.value; });
+    if ($("i3FixMaterial").value) values.material = $("i3FixMaterial").value;
     if (!Object.keys(values).length) return fail($("i3JudgeStatus"), new Error("Type at least one actual value."));
     $("i3Create").disabled = true;
     status($("i3JudgeStatus"), "Making the new 3D…");

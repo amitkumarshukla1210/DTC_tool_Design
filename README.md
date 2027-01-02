@@ -3177,6 +3177,22 @@ dimensions and ISO 2768-m tolerances, density, volume and the software weight. W
 - The four limits are rows of Master data → Parameters (part type `all`), added once if missing, never changed.
 - Code: `backend/app/image_to_3d.py`, `frontend/image-to-3d.html/.js`. Tests: `tests/test_image_to_3d.py` (made-up photos only).
 
+### Update 2 Jan 2027: 3D from the photos alone, check the outline, 5 sizes with pictures
+
+- **Only the photos are needed.** Length, height, thickness, weight and material are optional. With no size the 3D is drawn
+  100 mm across in the photo's proportions ("scale is not known"); the first real size typed (at the start or in a Rev) sets
+  the scale of the whole part. No material: no weight check yet. Thickness not given: 3 % of the size (1 to 4 mm).
+- **New outline method.** The part is found by its edges (watershed from the middle of the photo, the table light modelled as a
+  smooth surface), so a white part on a grey table, light spots and shadows are read right; coloured bands of the part are kept,
+  holes through the part stay holes. The old colour method is used when the edges are too weak.
+- **Check the outline.** Each photo is shown with what was read; choose which photo is the side (round) or top (flat) view, or
+  click the side outline yourself (one side foot to rim, one click on the other side, 3 clicks on a handle).
+- **Clear messages.** "The inside closes up" now names the photo and says the wall is fine when the outline is the cause; the
+  first 3D is then made solid instead of stopping.
+- **Size comparison: always 5 sizes.** Round: D1 rim diameter, D2 foot diameter, D3 height, D4 wall, W weight. Flat: length,
+  width, height, wall, weight. Each row shows the size marked on your photo and on the 3D, and the 2D size; fill as many as
+  you know, the next Rev is still made. A wall typed on a solid part makes it hollow. Material can be chosen there too.
+
 ## Done steps in their own colour (2 Jan 2027)
 
 - In the step list on the left of the part page a step that is **done** (Pass, or Risk accepted: you went with the risk on its
