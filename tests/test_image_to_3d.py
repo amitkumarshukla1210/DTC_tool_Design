@@ -639,3 +639,52 @@ def test_viewer_gives_a_small_part_a_finer_mesh_and_smooth_shading():
     assert n > 150                                                       # about 6 degrees a step round the circle
     html = (Path(__file__).resolve().parents[1] / "frontend" / "viewer.html").read_text()
     assert "smoothNormals(pos, nor)" in html
+
+
+# ---- 2 Jan 2027: "cup handle picture not matching with original photo ... applicable to future shape also", and the foot
+# looked rounder than the real cup ----
+
+EAR3 = [P.ear_cup_side(), P.cup_side(handle=False), P.cup_top()]
+
+
+def test_ear_handle_follows_the_photo_not_a_circle():
+    job = _make(EAR3, length=86, thickness=2.5, body="hollow").json()
+    hd = job["reading"]["handle"]
+    assert hd["from"] == "photo" and hd["side"] == "right" and len(hd["path"]) >= 5
+    path = np.array(hd["path"])
+    assert path[0][1] > 0.8 and path[-1][1] < 0.5                        # joins high under the rim and low down
+    assert path[:, 0].max() == pytest.approx(62 / 43, abs=0.12)           # goes out as far as in the photo
+    top_z = path[int(np.argmax(path[:, 1]))][1]
+    assert top_z > 0.88                                                  # curls up over, near the rim
+    c = path.mean(axis=0)                                                # not one circle: the distances differ a lot
+    dist = np.hypot(*(path - c).T)
+    assert dist.std() / dist.mean() > 0.15
+    rev = job["revs"][0]
+    _quality_ok(rev)
+    assert rev["metrics"]["bbox_mm"]["x"] == pytest.approx(43 + 62, rel=0.08)   # body half + handle reach
+
+
+def test_foot_seen_from_above_keeps_its_width_at_the_bottom():
+    job = _make(EAR3, length=86).json()
+    prof = job["reading"]["profile"]
+    assert prof[0][1] == pytest.approx(23 / 43, abs=0.04)                # the foot's bottom, not the ellipse below it
+    assert prof[0][1] >= max(q[1] for q in prof[:4]) - 0.01              # widest at the bottom: no bulb
+
+
+def test_his_clicks_along_the_handle_make_its_line():
+    job = _make(EAR3, length=86, thickness=2.5, body="hollow").json()
+    clicks = [(41, 66), (50, 71), (58, 70), (62, 64), (61, 55), (56, 45), (46, 35), (33, 27)]
+    body = {"roles": {"1": "side"}, "photo": 1, "points": [_px(x, y) for x, y in CUP_LEFT], "other": _px(43, 73),
+            "handle": [[(280 + x * 5) / 640, (520 - z * 5) / 600] for x, z in clicks]}
+    body["points"] = [[(280 + x * 5) / 640, (520 - y * 5) / 600] for x, y in CUP_LEFT]
+    body["other"] = [(280 + 43 * 5) / 640, (520 - 73 * 5) / 600]
+    r = client.post(f"/api/image3d/{job['id']}/outline", json=body)
+    assert r.status_code == 200, r.text
+    r1 = r.json()["revs"][1]
+    hd = r1["params"]["handle"]
+    assert hd["from"] == "your clicks" and len(hd["path"]) == 8 and hd["side"] == "right"
+    assert hd["path"][0][1] > hd["path"][-1][1]                          # top joint first
+    _quality_ok(r1)
+    bad = body | {"handle": body["handle"][:2]}
+    r = client.post(f"/api/image3d/{job['id']}/outline", json=bad)
+    assert r.status_code == 400 and "3 to 12 points" in r.json()["detail"]

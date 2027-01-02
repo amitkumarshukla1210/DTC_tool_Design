@@ -161,3 +161,19 @@ def box_top_real(bg=(150, 152, 150)):
     shade = 185 - 25 * (xx - 80) / 480
     box = Image.fromarray(np.dstack([shade, shade * 0.98, shade * 0.93]).clip(0, 255).astype("uint8"))
     return png(Image.composite(box, im, part).filter(ImageFilter.GaussianBlur(1.0)))
+
+
+def ear_cup_side(bg=(235, 235, 228), fg=(60, 90, 140)):
+    """A cup with an ear-shaped handle (2 Jan 2027, like his tea cup): it leaves the body just under the rim, curls out and
+    over, and runs down to join the body low down. Foot seen a little from above: its bottom edge is half an ellipse.
+    Body 86 mm across at the rim, 73 mm high, foot 46 mm. 5 px = 1 mm."""
+    import math
+    im = Image.new("RGB", (640, 600), bg); d = ImageDraw.Draw(im)
+    s = 5; cx, y0 = 280, 520
+    pts = [(-23, 0), (-23, 6), (-18, 14), (-30, 20), (-40, 45), (-43, 73), (43, 73), (40, 45), (30, 20), (18, 14), (23, 6), (23, 0)]
+    d.polygon([(cx + x * s, y0 - y * s) for x, y in pts], fill=fg)
+    d.ellipse([cx - 23 * s, y0 - 3 * s, cx + 23 * s, y0 + 3 * s], fill=fg)          # the foot's bottom edge from above
+    # ear: top joint at z 66 on the wall, out to x 60 at z 70, over and down the outside to x 62 z 55, in to the wall at z 30
+    line = [(41, 66), (50, 71), (58, 70), (62, 64), (61, 55), (56, 45), (46, 35), (33, 27)]
+    d.line([(cx + x * s, y0 - z * s) for x, z in line], fill=fg, width=7 * s // 2, joint="curve")
+    return png(im)

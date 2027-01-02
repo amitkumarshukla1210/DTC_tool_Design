@@ -185,7 +185,7 @@
   let cmode = "side", cphoto = 0, cimg = null;
   const help = { side: "Click along ONE side of the part's outline, from the foot up to the rim (8 to 12 points).",
                  other: "Click once on the OTHER side of the part, at its widest place.",
-                 handle: "Handle (optional): click its top joint, its outermost point, then its bottom joint." };
+                 handle: "Handle (optional): click along the middle of the handle, from where it joins at the top to where it joins at the bottom (3 to 12 clicks)." };
   function drawClicks() {
     const c = $("i3Canvas"), g = c.getContext("2d");
     g.drawImage(cimg, 0, 0, c.width, c.height);
@@ -193,6 +193,11 @@
     g.strokeStyle = "#1f5fa8"; g.lineWidth = 2; g.beginPath();
     [...clicks.side].sort((a, b) => a[1] - b[1]).forEach((p, i) => (i ? g.lineTo : g.moveTo).call(g, p[0] * c.width, p[1] * c.height));
     g.stroke();
+    if (clicks.handle.length > 1) {
+      g.strokeStyle = "#374151"; g.beginPath();
+      clicks.handle.forEach((p, i) => (i ? g.lineTo : g.moveTo).call(g, p[0] * c.width, p[1] * c.height));
+      g.stroke();
+    }
     clicks.side.forEach((p) => dot(p, "#1f5fa8")); clicks.other.forEach((p) => dot(p, "#e07b1f")); clicks.handle.forEach((p) => dot(p, "#374151"));
     $("i3ClickHelp").textContent = help[cmode];
     $("i3ClickCount").textContent = `${clicks.side.length} outline points, ${clicks.other.length} other side, ${clicks.handle.length} handle`;
@@ -215,7 +220,7 @@
     const c = e.currentTarget, box = c.getBoundingClientRect();
     const p = [(e.clientX - box.left) / box.width, (e.clientY - box.top) / box.height];
     if (cmode === "other") clicks.other = [p];
-    else if (cmode === "handle") { if (clicks.handle.length < 3) clicks.handle.push(p); }
+    else if (cmode === "handle") { if (clicks.handle.length < 12) clicks.handle.push(p); }
     else clicks.side.push(p);
     drawClicks();
   });
@@ -224,7 +229,7 @@
   $("i3ClickMake").addEventListener("click", () => {
     if (clicks.side.length < 5) return fail($("i3OutlineStatus"), new Error("Please click at least 5 points along one side of the outline."));
     if (!clicks.other.length) return fail($("i3OutlineStatus"), new Error("Please click once on the other side, at the widest place."));
-    if (clicks.handle.length && clicks.handle.length !== 3) return fail($("i3OutlineStatus"), new Error("For the handle, click 3 points or none."));
+    if (clicks.handle.length && clicks.handle.length < 3) return fail($("i3OutlineStatus"), new Error("For the handle, click at least 3 points along it, or none."));
     sendOutline({ roles: roles(), photo: cphoto, points: clicks.side, other: clicks.other[0],
                   handle: clicks.handle.length ? clicks.handle : null }, $("i3ClickMake"));
   });
