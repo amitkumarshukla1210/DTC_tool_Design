@@ -370,7 +370,7 @@ def _delete_part(part_id: int, confirm_code: str = "", backup: bool = True) -> d
         # the tables below also go with the part (ON DELETE CASCADE): deleted here as well, whatever the database does
         for t in (db.fin_fea_part_runs, db.tool_drawing_data, db.tool_drawing_edits, db.tool_reviews, db.design_skill_events,
                   db.tool_fea_runs, db.saved_files, db.sim_runs, db.shot_weights, db.output_packs, db.step_revisions,
-                  db.step_snapshots, db.risk_acceptances, db.fea_decisions, db.output_pack_auto, db.cooling_designs, db.mould_compares):
+                  db.step_snapshots, db.risk_acceptances, db.fea_decisions, db.step_decisions, db.output_pack_auto, db.cooling_designs, db.mould_compares):
             conn.execute(t.delete().where(t.c.part_id == part_id))
         conn.execute(db.revisions.delete().where(db.revisions.c.part_id == part_id))
         conn.execute(db.parts.delete().where(db.parts.c.id == part_id))
@@ -4326,7 +4326,7 @@ def _file_stamp(path) -> tuple:
 # strength check result wrote such a line and threw the kept tool design away, even in the middle of an output pack.
 RESULT_ONLY_ACTIONS = ("fea_run", "simulation_saved", "simulation_deleted", "rm_cost_calculated", "piece_cost_calculated",
                        "supplier_added", "supplier_changed", "supplier_removed", "tool_review",
-                       "step_revision", "risk_accepted", "fix_chosen",
+                       "step_revision", "risk_accepted", "fix_chosen", "step_decision",
                        "fea_decision", "fea_fix_approved", "fea_fix_until_pass",          # stage 78b: records of results / choices
                        "mould_fix_approved",                              # stage 80: the record; the fixes are in tool_inputs
                        "blank_concept_approved")                          # stage 80 R5: the record; the concept is in sheet_inputs
@@ -4336,11 +4336,13 @@ PART_RESULT_COLUMNS = ("rm_cost_id", "rm_cost_inr", "tool_cost_id", "tool_cost_i
                        "updated_at")
 
 
-def _design_fingerprint(part_id: int, files: bool = True) -> str:
+def _design_fingerprint(part_id: int, files: bool = True, costs: bool = True) -> str:
     """Everything a tool design depends on: the part row (status = release), its revisions, stored tool costs, inserts,
     drawing data, the design skills, and the master data files (rates, mould & die database, register setup, master data).
     files=False (stage 77m, the kept tool design): the part's own data only - an update rewrites the master data files
-    (merge), so their file times change although nothing in them did."""
+    (merge), so their file times change although nothing in them did. costs=False (the design analysis, owner 2 Jan 2027): without
+    the newest stored tool cost version - a cost worked out again (same inputs: they are on the part row) is a result, not an input;
+    with it the design analysis ran again by itself and got a new revision after every cost run (Rear Cover, 2 Jan 2027)."""
     import hashlib
     import json
     from . import costing_db
@@ -4356,7 +4358,7 @@ def _design_fingerprint(part_id: int, files: bool = True) -> str:
         # shrinkage: only what is really used counts (stamp below), so a new column or a blank value makes no design again
         bits = [{k: v for k, v in dict(part).items() if k not in PART_RESULT_COLUMNS and k != "shrinkage_pct"},
                 mx(db.revisions.c.id, db.revisions.c.part_id == part_id),
-                mx(db.tool_costs.c.id, db.tool_costs.c.part_id == part_id),
+                mx(db.tool_costs.c.id, db.tool_costs.c.part_id == part_id) if costs else None,
                 [tuple(r) for r in conn.execute(select(db.part_inserts.c.id, db.part_inserts.c.insert_part_id)
                                                 .where(db.part_inserts.c.part_id == part_id))],
                 [(r[0], str(r[1])) for r in conn.execute(select(db.tool_drawing_data.c.id, db.tool_drawing_data.c.edited_at)

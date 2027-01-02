@@ -657,6 +657,8 @@ def risks(part_id: int, open_only: bool = False) -> list[dict]:
 def _states(obs: dict, rows: dict, keys) -> list[dict]:
     open_risks = {r["step"]: r for r in risks(rows.get("_part_id") or 0, open_only=True)} if rows.get("_part_id") else {}
     cur = {k: (rows.get(k) or [None])[-1] for k in ORDER}
+    from . import step_decide
+    decided = step_decide.current(rows["_part_id"], cur) if rows.get("_part_id") else {}
     now_revs = {s: cur[s]["rev"] for s in ORDER if cur.get(s)}
     out = []
     for k in keys:
@@ -678,10 +680,25 @@ def _states(obs: dict, rows: dict, keys) -> list[dict]:
             else:
                 state = last["result"] if last else o["result"]
         risk = open_risks.get(k)
-        if risk and state == "Fail":
+        dec = decided.get(k)
+        if risk and state in ("Fail", "Watch") and (k in CHECKS or risk["step_rev_id"] == (last or {}).get("id")):
             state = "Risk"
+        # owner, 2 Jan 2027 (rule 2): the decision table closes a Watch or Fail step: every point OK -> "OK" (done), one or more
+        # Go with risk -> "Risk" (done, risk accepted). A change on a row leaves the step open for its next revision.
+        if dec and dec["closed"] and state in ("Fail", "Watch", "Risk"):
+            state = "Risk" if dec["risk"] else "OK"
         out.append({"step": k, "label": LABEL[k], "state": state, "now": now, "check": k in CHECKS,
-                    "open_lines": (o or {}).get("open_lines") or [], "latest": _public(last), "revisions": [_public(h) for h in reversed(hist)], "risk": risk})
+                    "open_lines": (o or {}).get("open_lines") or [], "latest": _public(last), "revisions": [_public(h) for h in reversed(hist)], "risk": risk,
+                    "decision": dec})
+    # owner, 2 Jan 2027 (Rear Cover run): "no tick until final". Tool / mould cost and Gross weight were a green Pass right after the
+    # upload: a cost from the estimate (Stage C, gross weight by formula) counted as done. While the tool design is not done (Pass, OK
+    # or Go with risk) they are an estimate: same state and numbers, marked so the page shows them without the done colour and tick.
+    by = {x["step"]: x for x in out}
+    td = by.get("tool_design")
+    final = td is None or td["state"] in ("Pass", "OK", "Risk", "N/A")
+    for k in ("tool_cost", "gross_weight"):
+        if k in by:
+            by[k]["estimate"] = by[k]["state"] == "Pass" and not final
     return out
 
 
@@ -724,9 +741,13 @@ def _gate_from(steps: list[dict]) -> dict:
             blocked.append({"step": s["step"], "label": s["label"], "rev": last.get("rev"), "lines": s["open_lines"],
                             "detail": f"{n} failed line{'' if n == 1 else 's'} without a pass or a Go with risk: {', '.join(s['open_lines'][:4])}"
                                       + (f" and {n - 4} more" if n > 4 else "")})
+        elif s["state"] == "OK" and last.get("result") == "Fail" and s.get("decision"):
+            d = s["decision"]
+            risky.append({"step": s["step"], "label": s["label"], "rev": last.get("rev"), "detail": last.get("detail") or s["now"],
+                          "reason": "decided OK", "by": d["by"], "at": d["at"] or ""})
         elif s["state"] == "Fail":
             blocked.append({"step": s["step"], "label": s["label"], "rev": last.get("rev"), "detail": last.get("detail") or s["now"]})
-        elif s["state"] == "Risk":
+        elif s["state"] == "Risk" and s.get("risk"):
             r = s["risk"]
             risky.append({"step": s["step"], "label": s["label"], "rev": r["step_rev"], "detail": r["detail"], "reason": r["reason"],
                           "by": r["accepted_by"], "at": r["accepted_at"]})
@@ -756,6 +777,7 @@ def gate(part_id: int, user: str | None = None) -> dict:
         nr = list(conn.execute(select(db.risk_acceptances.c.id, db.risk_acceptances.c.closed_at)
                                .where(db.risk_acceptances.c.part_id == part_id)))
         nr.append(conn.execute(select(func.max(db.fea_decisions.c.id)).where(db.fea_decisions.c.part_id == part_id)).scalar())
+        nr.append(conn.execute(select(func.max(db.step_decisions.c.id)).where(db.step_decisions.c.part_id == part_id)).scalar())
     key = (saved_files.state_hash(saved_files.part_state(part_id)), str(nr))
     hit = _GATE_MEMO.get(part_id)
     if hit and hit[0] == key and time.time() - hit[1] < GATE_MEMO_S:
@@ -785,13 +807,12 @@ def require(part_id: int) -> dict:
 # ---------------------------------------------------------------- Fix / Go with risk ----------
 
 def go_with_risk(part_id: int, step: str, reason: str, user: dict | None) -> dict:
-    """Owner's decisions 1-2: any logged-in user, with a written reason; kept for ever (who, when, which check, the numbers)."""
+    """Owner's decisions 1-2: any logged-in user; kept for ever (who, when, which check, the numbers). The reason may stay empty
+    (owner, 2 Jan 2027: "reason is option - i may type or not")."""
     from . import register
     if step not in CHECKS:
         raise StepError(f"Go with risk is for a failed check ({', '.join(LABEL[k] for k in CHECKS)}).")
-    reason = (reason or "").strip()
-    if len(reason) < 5:
-        raise StepError("Write the reason for going with the risk (at least a few words).")
+    reason = (reason or "").strip()                 # owner, 2 Jan 2027: the reason is optional
     st = refresh(part_id)
     s = next(x for x in st["steps"] if x["step"] == step)
     if s["state"] == "Risk":
@@ -799,7 +820,7 @@ def go_with_risk(part_id: int, step: str, reason: str, user: dict | None) -> dic
     if s["state"] != "Fail":
         raise StepError(f"{LABEL[step]} is {s['state']}, not Fail: there is no risk to accept.")
     last = s["latest"]
-    who = (user or {}).get("username") or (user or {}).get("name") or register.user()
+    who = (user or {}).get("name") or (user or {}).get("username") or register.user()
     if step == "fea":                                # the same choice for every line that has none yet (FEA page: line by line)
         from . import fea, fea_decisions
         rows = [x for x in fea_decisions.lines(fea.summary(part_id)["tools"]) if not x["out_of_date"] and x["decision"] != "risk"]

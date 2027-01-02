@@ -38,9 +38,11 @@
           <div class="note">${esc(p.project)} · ${esc(TYPES[p.part_type] || p.part_type || "–")}${p.packs.length > 1 ? ` · ${p.packs.length} revisions` : ""}</div>
           <button type="button" class="btn btn-outline small op-start" data-part="${p.id}" ${busy ? "disabled" : ""}>${p.packs.length ? "New revision" : "Make output pack"}</button>`;
         if (!packs.length) {
-          return `<tr><td data-tf-value="${esc(partCode)}">${partCell}</td><td colspan="${cols.length + 4}" class="note">No output pack yet.</td></tr>`;
+          // owner, 2 Jan 2027, rule 3: no pack yet, but the files of the steps that are done show in their columns
+          return window.OutputPacks.stepsRow(p.id, p.catalogue, p.steps_files, cols, { partCell, partCode, all: true })
+            || `<tr><td data-tf-value="${esc(partCode)}">${partCell}</td><td colspan="${cols.length + 4}" class="note">No output pack yet.</td></tr>`;
         }
-        return window.OutputPacks.rows(p.id, packs, cols, { partCell, partCode, all: true });
+        return window.OutputPacks.rows(p.id, packs, cols, { partCell, partCode, all: true, steps: p.steps_files });
       }).join("");
       window.OutputPacks.swap($("out"), parts.length ? `<div class="table-wrap"><table class="cost-table pk-table" id="packsTable">${window.OutputPacks.head(cols, true)}<tbody>${body}</tbody></table></div>`
         : '<p class="note">No part matches.</p>');

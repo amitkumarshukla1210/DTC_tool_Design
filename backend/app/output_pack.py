@@ -204,6 +204,17 @@ def _decided(part_id: int, pack: dict) -> bool:
     return not step_revs.gate(part_id, user="output pack")["blocked"]
 
 
+def person(who: str | None) -> str:
+    """The name of the person behind a user name ("admin1" -> "Pat Kumar"), else as stored (owner, 2 Jan 2027: "the output pack
+    shows your name, not admin1"). Packs made before kept the user name: they show the name too."""
+    who = who or ""
+    if not who:
+        return who
+    with db.engine().connect() as conn:
+        n = conn.execute(select(db.users.c.name).where(db.users.c.username == who)).scalar()
+    return (n or "").strip() or who
+
+
 def _row(r) -> dict:
     d = dict(r)
     for k in ("created_at", "started_at", "finished_at"):
@@ -211,6 +222,8 @@ def _row(r) -> dict:
             d[k] = d[k].isoformat(timespec="seconds")
     d["rev"] = rev_label(d["rev_no"])
     d["items"] = d.get("items") or []
+    if "created_by" in d:
+        d["created_by"] = person(d["created_by"])
     return d
 
 
@@ -314,7 +327,113 @@ def overview(part_id: int) -> dict:
     return {"part_id": part_id, "part_type": pt, "columns": columns(pt), "auto": auto_on(part_id), "out_of_date": out_of_date,
             "auto_in_s": max(0, round(AUTO_DELAY_S - (time.time() - waiting[1]))) if waiting and auto_on(part_id) else None,
             "packs": [_public(p) for p in ps],
-            "catalogue": [{"group": x["group"], "label": x["label"], "kind": x["kind"]} for x in catalogue(pt)]}
+            "catalogue": [{"group": x["group"], "label": x["label"], "kind": x["kind"]} for x in catalogue(pt)],
+            "steps_files": _safe_step_files(part_id, pt)}
+
+
+def _safe_step_files(part_id: int, pt: str) -> dict:
+    try:
+        return step_files(part_id, pt)
+    except Exception:  # noqa: BLE001 - the pages stay as they were when the steps cannot be read
+        return {}
+
+
+# ---------------------------------------------------------------- files from the steps ----------
+# Owner, 2 Jan 2027, rule 3: "as i completed process step output and file should have data". The Files tab, the Output pack page and the
+# Output packs page said "not checked yet · Make the output pack" / "not made yet" / "..." although Simulation 2, the Tool BOM and the
+# tool cost were done: they only knew the files of a made pack. Now each output shows its file as soon as the step that makes it has
+# its result: ready when that step is done (Pass, OK or Go with risk), "waits for your decision" while its decision table is open. The
+# pack puts these same files in its ZIP (it takes the simulation and FEA results from the steps and runs nothing again).
+
+def source_step(item: dict) -> str | None:
+    """The step whose result an output is made from; "" = the part itself (always there); None = made by the pack only."""
+    path, g, kind = item.get("path") or "", item["group"], item["kind"]
+    if path in ("drawing.pdf", "drawing.dxf"):
+        return ""
+    if path.startswith(("simulation/", "part-fix/", "forming-simulation", "forging/fill")):
+        return "sim1"
+    if kind == "runs" or path in ("flow-simulation", "shot.step", "fin-sim") or path.startswith("process-parameters"):
+        return "sim2"
+    if g == "fea":
+        return "fea"
+    if g in ("design", "2d", "3d"):
+        return "tool_design"
+    if g == "strip":
+        return "stage_drawings" if path.startswith("stage-drawings") else "strip_layout"
+    if g == "tool_cost":
+        return "tool_cost"
+    if g == "rm":
+        return "gross_weight"
+    if g == "part_cost":
+        return "tool_cost"
+    return None
+
+
+_EXT = {"simulation/video": "mp4", "forming-simulation.video": "mp4", "forging/fill.video": "mp4"}
+
+
+def step_files(part_id: int, pt: str | None = None) -> dict:
+    """{output label: {step, step_label, rev, state (ready | decide), files: [{filename, url, label}], note}} from the stored step results."""
+    from . import step_decide, step_revs
+    pt = pt if pt is not None else part_type(part_id)
+    rows = step_revs._rows(part_id)
+    last = {k: h[-1] for k, h in rows.items() if h and not k.startswith("_")}
+    decided = step_decide.current(part_id, last)
+    with db.engine().connect() as conn:
+        risky = {(r["step"], r["step_rev_id"]) for r in conn.execute(select(db.risk_acceptances.c.step, db.risk_acceptances.c.step_rev_id).where(
+            (db.risk_acceptances.c.part_id == part_id) & db.risk_acceptances.c.closed_at.is_(None))).mappings()}
+
+    def state(k: str) -> str | None:
+        r = last.get(k)
+        if not r or r["result"] in ("Not run", "N/A"):
+            return None
+        if r["result"] == "Pass":
+            return "ready"
+        d = decided.get(k)
+        if (d and d["closed"]) or (k, r["id"]) in risky:
+            return "ready"
+        return "decide"
+
+    td = state("tool_design") if "tool_design" in last else "ready"
+    from .step_runner import RUNNABLE
+    waits = {}                                         # rule 1: steps go one by one, so a step after an undecided one has no files yet
+    undecided = False
+    for k in RUNNABLE:
+        waits[k] = undecided
+        if state(k) == "decide":
+            undecided = True
+    base = f"/api/parts/{part_id}/"
+    out = {}
+    for x in catalogue(pt):
+        k = source_step(x)
+        if k is None:
+            continue
+        st = "ready" if k == "" else state(k)
+        if k in ("tool_cost", "gross_weight") and st == "ready" and td != "ready":
+            st = None                                  # an estimate until the tool design is done: no file yet (no early tick)
+        if st and k and waits.get(k):
+            st = None
+        if not st:
+            continue
+        r = last.get(k) or {}
+        files = []
+        if x["kind"] == "get":
+            name = x["path"].replace("/", "_")
+            if x["path"] in _EXT:
+                name = f"{x['path'].split('/')[0].split('.')[0]}.{_EXT[x['path']]}"
+            files = [{"filename": name, "url": base + x["path"], "label": x["label"]}]
+        elif x["kind"] == "runs":
+            run = (r.get("source") or {}).get("sim_run") or (r.get("numbers") or {}).get("run_id")
+            if run:
+                files = [{"filename": f"simulation_run_{run}.pdf", "url": f"{base}sim-runs/{run}/pdf", "label": "Simulation 2 report"},
+                         {"filename": f"simulation_run_{run}.mp4", "url": f"{base}sim-runs/{run}/video", "label": "Simulation 2 video"}]
+        elif x["kind"] == "fea" and r:
+            files = [{"filename": f"FEA_Rev{r['rev']:02d}.pdf", "url": f"{base}steps/fea/{r['rev']}/report.pdf", "label": "FEA result"}]
+        label = step_revs.LABEL.get(k, "Input data") if k else "Input data"
+        rev = f"Rev.{r['rev']:02d}" if r else ""
+        out[x["label"]] = {"step": k or "input", "step_label": label, "rev": rev, "state": st, "files": files,
+                           "note": f"from {label} {rev}".strip() if st == "ready" else f"made by {label} {rev}: waits for your decision (box 4)"}
+    return out
 
 
 # ---------------------------------------------------------------- start / stop ----------
@@ -340,7 +459,7 @@ def start(part_id: int, user: dict | None, auto: bool = False, force: bool = Fal
             items=items, state=st, state_hash=full, auto_hash=auto_h, design_stage=d.get("status") or "",
             changed=saved_files.what_changed(latest.get("state") if latest else None, st) if latest else "first pack",
             auto=bool(auto), part_type=pt, user_id=(user or {}).get("id"), gate=g, steps=_step_revs(part_id),
-            created_by=(user or {}).get("username") or (user or {}).get("name") or "local user"))
+            created_by=(user or {}).get("name") or (user or {}).get("username") or "local user"))
         pid = res.inserted_primary_key[0]
         if not auto:                            # your click switches auto on for this part (switch it off on the panel)
             conn.execute(db.output_pack_auto.delete().where(db.output_pack_auto.c.part_id == part_id))
@@ -1127,7 +1246,8 @@ def listing(project_id: int | None = None, group: str = "") -> dict:
             continue
         if (procs.get(p["process"] or "") or {}).get("is_assembly"):
             continue
-        out.append(p | {"part_type": pt, "packs": by.get(p["id"], [])})
+        out.append(p | {"part_type": pt, "packs": by.get(p["id"], []), "steps_files": _safe_step_files(p["id"], pt),
+                        "catalogue": [{"group": x["group"], "label": x["label"], "kind": x["kind"]} for x in catalogue(pt)]})
     return {"columns": columns(), "parts": out}
 
 

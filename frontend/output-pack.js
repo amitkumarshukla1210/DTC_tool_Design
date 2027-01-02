@@ -16,13 +16,18 @@ window.OutputPacks = (function () {
 
   // one line per output (label + its files: "Tool drawing  PDF DXF"); jobs (simulation, FEA) show ✓ when done
   const base = (label) => String(label).replace(/\s*\([^)]*\)\s*$/, "");
-  function cell(pid, p, items) {
+  // owner, 2 Jan 2027, rule 3: a step that is done fills its outputs at once (sf = steps_files of the part: label -> the step's files)
+  const stepLinks = (sf) => (sf.files || []).map((f) => `<a class="pk-link pk-step${sf.state === "ready" ? "" : " pk-decide"}" title="${esc(sf.note)}" href="${esc(f.url)}">${esc(kindOf(f.filename))}</a>${viewLink(f.url, f, f.label, "pk-link")}`).join("")
+    || `<span class="${sf.state === "ready" ? "pk-ok" : "note"}" title="${esc(sf.note)}">${sf.state === "ready" ? "✓" : "…"} ${esc(sf.rev)}</span>`;
+  function cell(pid, p, items, sf) {
     if (!items || !items.length) return '<span class="note">–</span>';
     const lines = new Map();
     for (const it of items) {
       const files = it.files || (it.file_id ? [it] : []);
       let html = "";
-      if (files.length) {
+      if (!files.length && sf && sf[it.label] && !(it.kind === "job" && it.status === "done")) {
+        html = stepLinks(sf[it.label]);
+      } else if (files.length) {
         html = files.map((f, k) => { const href = `/api/parts/${pid}/output-packs/${p.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}`;
           return `<a class="pk-link" title="${esc((f.label || it.label) + " · " + f.filename + " · " + kb(f.size || 0))}"
           href="${href}">${esc(kindOf(f.filename))}</a>${viewLink(href, f, f.label || it.label, "pk-link")}`; }).join("");
@@ -44,6 +49,7 @@ window.OutputPacks = (function () {
   const STATUS_WORD = { done: "Done", running: "Running", queued: "Waiting", failed: "Failed", stopped: "Stopped" };
 
   function progress(p) {
+    if (p.status === "steps") return '<div class="pk-word">Files of the done steps</div><div class="note">no pack made yet</div>';
     const pct = Math.round(p.progress || 0);
     const run = p.status === "running" || p.status === "queued";
     const word = p.status === "done" ? "Yes · 100 %" : run ? `${pct} %` : `${p.status} · ${pct} %`;
@@ -58,10 +64,18 @@ window.OutputPacks = (function () {
           ${p.changed && p.changed !== "first pack" ? `<div class="note" title="What changed">${esc(p.changed)}</div>` : ""}</td>
         <td>${esc(p.design_stage || "")}</td>
         <td class="pk-prog" data-tf-value="${esc(STATUS_WORD[p.status] || p.status || "")}">${progress(p)}${p.status === "running" || p.status === "queued" ? ` <button type="button" class="btn btn-outline small pk-stop" data-part="${pid}" data-pack="${p.id}">Stop</button>` : ""}${p.status === "queued" && p.place > 1 ? ` <button type="button" class="btn btn-outline small pk-next" data-part="${pid}" data-pack="${p.id}" title="Run this pack right after the one being made now">Make this pack next</button>` : ""}</td>
-        ${cols.map((c) => `<td>${cell(pid, p, (p.groups || {})[c.key])}</td>`).join("")}
+        ${cols.map((c) => `<td>${cell(pid, p, (p.groups || {})[c.key], i === 0 ? opts.steps : null)}</td>`).join("")}
         <td data-tf-value="${p.zip_file_id ? (p.zip_stage === "quick" ? "ZIP (files only)" : "ZIP ready") : "No ZIP yet"}">${p.zip_file_id ? `<a class="btn ${p.zip_stage === "quick" ? "btn-outline" : "btn-primary"} small" href="/api/parts/${pid}/output-packs/${p.id}/pack.zip" title="${esc(p.zip_name)}">⬇ ZIP</a>
           <div class="note">${kb(p.zip_size || 0)}${p.zip_stage === "quick" ? "<br/>files only: simulation and FEA still running" : ""}</div>` : ""}</td>
       </tr>`).join("");
+  }
+
+  function stepsRow(pid, catalogue, sf, cols, opts = {}) {
+    if (!sf || !Object.keys(sf).length) return "";
+    const groups = {};
+    (catalogue || []).forEach((x, n) => (groups[x.group] = groups[x.group] || []).push({ ...x, n, status: "waiting" }));
+    return rows(pid, [{ id: 0, rev: "From the steps", created_at: "", created_by: "", design_stage: "", status: "steps", groups }], cols, { ...opts, steps: sf })
+      .replace('<td class="pk-prog"', '<td class="pk-prog note" title="No output pack yet: these files come from the steps that are done"');
   }
 
   function head(cols, partCol) {
@@ -80,7 +94,8 @@ window.OutputPacks = (function () {
           next revision (after it has not changed for 2 min)</label></span>
         ${o.out_of_date ? `<span class="badge missing">Out of date: the part changed${o.auto && o.auto_in_s != null ? `, next revision in ~${o.auto_in_s} s` : ""}</span>` : ""}
         <span class="status" id="pkStatus"></span></div>
-      ${o.packs.length ? `<div class="table-wrap"><table class="cost-table pk-table">${head(o.columns)}<tbody>${rows(o.part_id, o.packs, o.columns)}</tbody></table></div>`
+      ${o.packs.length ? `<div class="table-wrap"><table class="cost-table pk-table">${head(o.columns)}<tbody>${rows(o.part_id, o.packs, o.columns, { steps: o.steps_files })}</tbody></table></div>`
+        : stepsRow(o.part_id, o.catalogue, o.steps_files, o.columns) ? `<div class="table-wrap"><table class="cost-table pk-table">${head(o.columns)}<tbody>${stepsRow(o.part_id, o.catalogue, o.steps_files, o.columns)}</tbody></table></div>`
         : '<p class="note">No output pack yet.</p>'}`;
   }
 
@@ -92,8 +107,14 @@ window.OutputPacks = (function () {
     const label = Object.fromEntries((o.columns || []).map((c) => [c.key, c.label]));
     const made = latest ? latest.items || [] : [];
     const items = made.length ? made.map((it, n) => ({ ...it, n })) : (o.catalogue || []).map((it) => ({ ...it, status: "not made" }));
+    const sf = o.steps_files || {};
+    const fromStep = (it) => { const files = it.files || (it.file_id ? [it] : []);
+      return !files.length && !(it.kind === "job" && it.status === "done") && !it.reused && sf[it.label] ? sf[it.label] : null; };
     const word = (it) => {
       const files = it.files || (it.file_id ? [it] : []);
+      const st = fromStep(it);
+      if (st) return st.state === "ready" ? `<span class="badge status" title="${esc(st.note)}">ready</span> <span class="note">${esc(st.note)}</span>`
+        : `<span class="badge missing">waiting for your decision</span> <span class="note">${esc(st.note)}</span>`;
       if (files.length || (it.kind === "job" && it.status === "done") || it.reused) return '<span class="badge status">ready</span>';
       // 30 Dec 2026: every output still waiting was called "making…", so a pack that stood at one of them could not be read
       if (it.status === "running") return `<b class="note">making… ${it.pct || 0} %</b>`;
@@ -102,6 +123,9 @@ window.OutputPacks = (function () {
       return `<span class="badge missing" title="${esc(it.reason || "")}">${esc(it.status === "failed" ? "failed" : "not available")}</span>`;
     };
     const links = (it) => {
+      const st = fromStep(it);
+      if (st) return (st.files || []).map((f) => `${viewLink(f.url, f, f.label, "btn btn-primary small")} <a class="btn btn-outline small" href="${esc(f.url)}" title="${esc(f.filename)}">⬇ ${esc(kindOf(f.filename))}</a>`).join(" ")
+        || (it.kind === "job" ? `<span class="note">${esc(st.note)}</span>` : "");
       const files = it.files || (it.file_id ? [it] : []);
       return files.map((f, k) => { const href = `/api/parts/${o.part_id}/output-packs/${latest.id}/items/${it.n}${files.length > 1 ? `?k=${k}` : ""}`;
         return `${viewLink(href, f, f.label || it.label, "btn btn-primary small")} <a class="btn btn-outline small" href="${href}"
@@ -118,8 +142,9 @@ window.OutputPacks = (function () {
       ${latest ? `<div class="pk-latest">${progress(latest)}${latest.status === "queued" && latest.place > 1 ? ` <button type="button" class="btn btn-outline small pk-next" data-part="${o.part_id}" data-pack="${latest.id}" title="Run this pack right after the one being made now">Make this pack next</button>` : ""}</div>` : ""}
       <div class="table-wrap"><table class="cost-table pk-rows"><thead><tr><th>Output</th><th>Status</th><th>Revision</th><th>Made</th><th>Download</th></tr></thead><tbody>
       ${items.map((it) => { const g = it.group !== group ? (group = it.group, `<tr class="vs-head"><th colspan="5">${esc(label[it.group] || it.group)}</th></tr>`) : "";
-        return `${g}<tr><td>${esc(it.label)}</td><td>${word(it)}</td><td>${latest && it.status !== "not made" ? esc(latest.rev) : "—"}</td>
-          <td class="note">${latest && it.status !== "not made" ? esc(when(latest.finished_at || latest.created_at)) : ""}</td><td>${latest ? links(it) : ""}</td></tr>`; }).join("")}
+        const st = fromStep(it);
+        return `${g}<tr><td>${esc(it.label)}</td><td>${word(it)}</td><td>${st ? esc(`${st.step_label} ${st.rev}`) : latest && it.status !== "not made" ? esc(latest.rev) : "—"}</td>
+          <td class="note">${!st && latest && it.status !== "not made" ? esc(when(latest.finished_at || latest.created_at)) : ""}</td><td>${latest || st ? links(it) : ""}</td></tr>`; }).join("")}
       </tbody></table></div>
       ${o.packs.length ? `<details class="card add-insert"><summary class="btn btn-outline small">All revisions of the output pack (${o.packs.length})</summary>
         <div class="table-wrap"><table class="cost-table pk-table">${head(o.columns)}<tbody>${rows(o.part_id, o.packs, o.columns, { all: true })}</tbody></table></div></details>` : ""}`;
@@ -139,5 +164,5 @@ window.OutputPacks = (function () {
     window.scrollTo(x, y);
   }
 
-  return { viewType, viewUrl, panelHtml, itemsHtml, rows, head, kindOf, swap, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
+  return { stepsRow, viewType, viewUrl, panelHtml, itemsHtml, rows, head, kindOf, swap, busy: (packs) => packs.some((p) => p.status === "running" || p.status === "queued") };
 })();

@@ -160,7 +160,7 @@ def test_with_logins_the_pack_runs_as_its_user_and_follows_tool_groups(server, n
     p = server.post(f"/api/parts/{pid}/output-packs", json={})
     assert p.status_code == 200, p.text
     done = output_pack.wait(pid, p.json()["id"], 1500)
-    assert done["status"] == "done" and done["created_by"] == "pam"
+    assert done["status"] == "done" and done["created_by"] == "Pam"      # owner 2 Jan 2027: the person's name, not the login
     assert all(x["status"] in ("done", "n/a") for x in done["items"])
     assert sum(x["status"] == "done" for x in done["items"]) >= 20               # made logged in as pam (no 401)
     with db.engine().connect() as conn:                                           # the service login was removed

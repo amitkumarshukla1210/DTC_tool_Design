@@ -382,3 +382,43 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
 .cl-side { border: 1px solid #dde2e8; border-radius: 6px; padding: 10px 12px; min-width: 0; } .cl-side legend { font-weight: 600; padding: 0 4px; }
 .cl-side label { display: flex; flex-direction: column; font-size: 13px; margin-bottom: 8px; } .cl-side input:not([type=checkbox]), .cl-side select { width: 100%; box-sizing: border-box; }
 .cl-side .cl-tick { flex-direction: row; gap: 6px; align-items: center; }
+
+/* Step boxes (owner, 2 Jan 2027, rule 2): Simulation 1, Simulation 2 and FEA as 4 big numbered boxes, one after the other, the last one
+   the decision table. Done = light green with the number ticked; waiting = grey; to decide = navy edge; Fail = dark grey, white text.
+   No red anywhere. */
+.sb-flow { display: flex; flex-direction: column; gap: 14px; margin: 4px 0 16px; }
+.sb-box { background: var(--white); border: 1px solid var(--grey-border); border-left: 6px solid var(--grey-border); border-radius: 14px; padding: 14px 18px 16px; }
+.sb-head { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-size: 18px; }
+.sb-no { flex: 0 0 auto; width: 34px; height: 34px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--brand, #0b2a4a); color: #fff; font-weight: 800; font-size: 17px; }
+.sb-title { font-weight: 800; }
+.sb-state { margin-left: auto; font-size: 12.5px; font-weight: 700; border-radius: 999px; padding: 2px 10px; background: #f1f5f9; color: #334155; }
+.sb-state:empty { display: none; }
+.sb-box[data-look="done"] { border-left-color: #16a34a; background: #f8fefa; }
+.sb-box[data-look="done"] .sb-no { background: #16a34a; }
+.sb-box[data-look="done"] .sb-state { background: #dcfce7; color: #166534; }
+.sb-box[data-look="todo"] { border-left-color: var(--brand, #0b2a4a); box-shadow: 0 0 0 2px rgba(11, 42, 74, .08); }
+.sb-box[data-look="todo"] .sb-state { background: #0b2a4a; color: #fff; }
+.sb-box[data-look="watch"] { border-left-color: #d97706; }
+.sb-box[data-look="watch"] .sb-state { background: #fef3c7; color: #92400e; }
+.sb-box[data-look="fail"] .sb-state { background: #4b5563; color: #fff; }
+.sb-box[data-look="run"] .sb-state { background: #dbeafe; color: #1e3a8a; }
+.sb-box[data-look="wait"] .sb-no { background: #9ca3af; }
+.sb-waits .sb-box { background: #f3f4f6; opacity: .78; }
+.sb-waitline { margin: 0; padding: 10px 14px; border-radius: 10px; background: #e5e7eb; color: #1f2937; font-weight: 600; }
+.sb-body > details.sb-unfold { border: 0; padding: 0; margin: 0; background: none; box-shadow: none; }
+.sb-body > details.sb-unfold > summary { display: none; }
+details.sb-hidden-fold { display: none; }
+.sb-table select { min-width: 12em; font-size: 14px; padding: 4px 6px; }
+.sb-table input { width: 100%; min-width: 10em; }
+.sb-level { font-weight: 700; border-radius: 999px; padding: 1px 8px; font-size: 12px; }
+.sb-level.sb-fail { background: #4b5563; color: #fff; }
+.sb-level.sb-watch { background: #fef3c7; color: #92400e; }
+.sb-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sb-ok { background: #dcfce7; color: #14532d; border-radius: 10px; padding: 8px 12px; }
+.sb-change { border-left: 4px solid var(--brand, #0b2a4a); }
+.sb-card { margin-bottom: 14px; }
+/* FEA live sign (owner, 2 Jan 2027): a pulsing dot and a clock while a line is solved */
+.fea-alive { display: block; margin-top: 4px; font-weight: 600; color: #1e3a8a; }
+.fea-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #2563eb; margin-right: 6px; animation: fea-pulse 1.2s ease-in-out infinite; }
+@keyframes fea-pulse { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }

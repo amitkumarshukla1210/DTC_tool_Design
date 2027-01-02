@@ -779,7 +779,7 @@ function toolBlock(p) {
       <div id="conceptOut"></div></details>
       <details class="card add-insert"><summary class="btn btn-outline small">Simulation &amp; analysis (wall, draft, sink, cycle, clamp)</summary>
       <p class="note">Quick analytical check from the 3D model and the Simulation rules in Master data. For the filling, pressure and the defects
-        (weld lines, air traps / blow holes, porosity, stress) use <b>Flow simulation</b> below.</p>
+        (weld lines, air traps / blow holes, porosity, stress) see <b>Simulation 2</b> (flow simulation on the mould design).</p>
       <button type="button" class="btn btn-outline small" id="simRun">Analyse</button>
       <a class="link" href="/api/parts/${p.id}/simulation/report.pdf">PDF report with maps</a> ·
       <button type="button" class="btn btn-outline small" id="simVideo">▶ Make the video</button> <span class="status" id="simStatus"></span>
@@ -2703,6 +2703,17 @@ async function productionDataLoad() {
       </tbody></table></div>`).join("")}`;
 }
 
+// Owner, 2 Jan 2027 (Rear Cover run): "FEA shows a live sign that it's still working". The B plate took 18 minutes and the page stood at
+// 33 % for 10 of them with nothing moving: one line's solver gives no percent while it works. Now a clock counts the time on the
+// present line and in all, every second, and a dot pulses, so a working check never looks stuck.
+const mmss = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, "0")} s` : `${Math.floor(s)} s`);
+function feaAlive(onLine, total) {
+  return `<i class="fea-dot" aria-hidden="true"></i> still working: ${mmss(onLine)} on this line · ${mmss(total)} in all. A large part can take 10-20 minutes on one line.`;
+}
+setInterval(() => document.querySelectorAll("[data-fea-alive]").forEach((el) => {
+  el.innerHTML = feaAlive((Date.now() - Number(el.dataset.since)) / 1000, (Date.now() - Number(el.dataset.total)) / 1000);
+}), 1000);
+
 // structural check (FEA) of the load-carrying tool parts with Gmsh + CalculiX (stage 45)
 // stage 77l: the FEA tab is never an empty card - "working" text first, then the result or the reason it failed (with Try again)
 function feaWaitHtml(started) {
@@ -2745,17 +2756,24 @@ async function feaLoad(again) {
   const jobLine = !lj || lj.status === "stopped" ? stoppedLine : lj.status === "failed"
     ? `<p class="status error" data-fea-stopped>The last strength check stopped${lj.source && lj.source !== "job" ? ` (${esc(lj.source)})` : ""}: ${esc(lj.error || "no reason given")}</p>`
     : `<p class="status" data-fea-running data-wait-pct="${Number(lj.pct) || 0}">Strength check running${lj.text ? ` · ${esc(lj.text)}` : ""}. Each line is stored as soon as it is finished.
+      <span class="fea-alive" data-fea-alive data-since="${Date.now() - 1000 * (Number(lj.moved_s) || 0)}" data-total="${Date.now() - 1000 * (Number(lj.elapsed_s) || 0)}">${feaAlive(Number(lj.moved_s) || 0, Number(lj.elapsed_s) || 0)}</span>
       ${lj.id ? `<button type="button" class="btn btn-outline small" data-job-stop="${esc(lj.id)}">Stop</button>` : ""}</p>`;
-  box.innerHTML = `<h4>Strength check (FEA) of the load-carrying parts</h4>${jobLine}
+  // owner, 2 Jan 2027 (rule 2): with the step boxes the load goes to box 1, the run stays in box 2, the tables go to box 3 and the
+  // decision is the table of box 4 (step-boxes.js); without them the page is as before
+  const boxed = !!window.StepBoxes;
+  const loadRows = r.tools.flatMap((t) => t.parts.map((p) => [t.name, p.item, p.name, p.run && !p.run.failed ? `${fmt(p.run.force_n / 1000, 1)} kN` : "", p.run?.load_source || "", p.run?.support || ""]));
+  box.innerHTML = `<div data-fe-part="load"><h4>Strength check (FEA) of the load-carrying parts</h4>
     <p class="note">Real FEA: Gmsh meshes each part, CalculiX solves it. Load: press tools - the press force on the part's outline; moulds - the melt load (Simulation 2 clamp × <code>fea_melt_load_factor</code>) on the outline and the rest of the machine force over the B plate's parting face; limits, steel data,
       mesh size and the parts checked are in Mould &amp; die database → Design rules (<code>fea_*</code>)${r.tools.some((t) => t.is_example) ? ' <span class="badge example">EXAMPLE</span>' : ""}.</p>
+    ${boxed && loadRows.length ? `<div class="table-wrap"><table class="cost-table" data-nofilter data-fe-load><thead><tr><th>Tool</th><th>Item</th><th>Part to check</th><th>Load</th><th>From</th><th>Support</th></tr></thead><tbody>
+      ${loadRows.map((x) => `<tr>${x.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>` : ""}</div>${jobLine}
     ${pr.available ? `<p><button type="button" class="btn btn-primary small" id="feRun" ${running ? "disabled" : ""}>${runText} · tool design ${tdNo(r.design_rev)}</button>
         ${some && !running ? '<button type="button" class="btn btn-outline small" id="feRunAll">Check all lines again</button>' : ""}</p><div id="feJob"></div>`
       : `<p><span class="badge missing">Not available</span> <span class="note">${esc(pr.message)}</span></p>`}
-    ${bad.length && !running ? feaDecideBar(r, bad) : ""}
-    ${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ the allowed stress of each part's steel (Tool materials; ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa when its steel has none)</p>
+    ${bad.length && !running && !boxed ? feaDecideBar(r, bad) : ""}
+    <div data-fe-part="result">${r.tools.map((t) => `<p><b>${esc(t.name)}</b> · limits: deflection ≤ ${fmt(t.rules.fea_max_deflection_mm, 3)} mm, von Mises ≤ the allowed stress of each part's steel (Tool materials; ${fmt(t.rules.fea_allow_stress_mpa, 0)} MPa when its steel has none)</p>
       <div class="table-wrap" style="max-height:none"><table class="cost-table"><thead><tr><th>Item</th><th>Part</th><th>Load</th><th>Support</th><th>Deflection (mm)</th><th>Von Mises (MPa)</th><th>Result</th><th>Decision</th><th>Picture</th></tr></thead><tbody>
-      ${t.parts.map((p) => { const x = p.run, decide = `<td>${feaDecision(p, isBad(p), running)}</td>`; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
+      ${t.parts.map((p) => { const x = p.run, decide = `<td>${feaDecision(p, isBad(p), running, boxed)}</td>`; return `<tr><td>${esc(p.item)}</td><td>${esc(p.name)}</td>
         ${x && x.failed ? `<td>${fmt(x.force_n / 1000, 1)} kN<br/><span class="note">${esc(x.load_source || "")}</span></td><td>${esc(x.support || "")}</td>
           <td colspan="2"><span class="status error">Could not be checked: ${esc(x.error || "no reason given")}</span></td>
           <td><span class="badge missing">NOT CHECKED</span><br/><span class="note">${esc(x.by)} · ${esc((x.at || "").replace("T", " "))}</span></td>${decide}<td></td>`
@@ -2766,7 +2784,7 @@ async function feaLoad(again) {
           <td><a class="link" href="/api/parts/${part.id}/fea/${x.id}.png" target="_blank">picture</a></td>`
           : `<td colspan="7"><span class="note">not checked on this revision</span></td>`}</tr>`; }).join("")}
       </tbody></table></div>${t.parts.some((p) => p.run?.mesh_note) ? `<ul class="note" data-fea-mesh>${t.parts.filter((p) => p.run?.mesh_note).map((p) =>
-        `<li><b>${esc(p.item)} ${esc(p.name)}</b>: ${esc(p.run.mesh_note)}</li>`).join("")}</ul>` : ""}`).join("")}
+        `<li><b>${esc(p.item)} ${esc(p.name)}</b>: ${esc(p.run.mesh_note)}</li>`).join("")}</ul>` : ""}`).join("")}</div>
     ${r.fix_offered && !running ? `<div class="card" id="feFix" data-fea-fix><b>Strength check failed - choose the next step</b>
       <p class="note">A ${r.tools.some((t) => t.parts.some((p) => /^B plate/.test(p.name) && p.run && !p.run.ok)) ? "B plate" : r.tools.some((t) => t.parts.some((p) => /insert/i.test(p.name) && p.run && !p.run.ok)) ? "mould insert" : "bottom shoe"} is over a limit on tool design ${tdNo(r.design_rev)}. The limits stay as they are: the tool design is corrected.</p>
       <p><button type="button" class="btn btn-primary small" id="feFupShow" data-fea-fix-until-pass>Fix until pass…</button>
@@ -2790,9 +2808,10 @@ async function feaLoad(again) {
       : g.blocked.length || open ? "" : '<p class="status">Tool BOM, cost and output are open.</p>';
   }).catch(() => {});
   $("feFixShow")?.addEventListener("click", () => feaFixShow(pid, Number($("feFixShow").dataset.chosen) > 0));
-  if (bad.length && !running) feaDecideWire(box, pid, bad);
+  if (bad.length && !running && !boxed) feaDecideWire(box, pid, bad);
   $("feFupShow")?.addEventListener("click", () => feaFixUntilPass(pid));
   if (typeof feaFixUntilPassLast === "function") feaFixUntilPassLast(pid);     // stage 78c R3: the last Fix until pass
+  window.StepBoxes?.fea();
   if (running) setTimeout(() => { if ($("feBox") === box && !$("feJob")?.innerHTML.trim()) feaLoad(true); }, 8000);
   const run = (body) => {
     $("feRun").disabled = true;
@@ -2805,12 +2824,13 @@ async function feaLoad(again) {
 }
 
 // ---------- decision per failed line of the FEA table: Do correction / Go with risk (owner, 25 Dec 2026) ----------
-function feaDecision(p, bad, running) {
+function feaDecision(p, bad, running, boxed) {
   const x = p.run, d = p.decision || {};
   const said = d.decision === "risk" ? `<b>Go with risk</b><br/><span class="note">${esc(d.reason)} · ${esc(d.by)} · ${esc((d.at || "").slice(0, 16).replace("T", " "))}</span>`
     : d.decision === "correct" ? "<b>Do correction</b>" : "";
   if (!bad) return p.out_of_date && x && !x.ok ? `${said}<br/><span class="note">to be checked again</span>` : "";
   if (running) return said || '<span class="note">decide when the check is done</span>';
+  if (boxed) return said || '<span class="note">decide in box 4</span>';
   return `<select data-fd="${x.id}" aria-label="Decision for ${esc(p.name)}"><option value="">— choose —</option>
       <option value="correct" ${d.decision === "correct" ? "selected" : ""} ${p.can_correct ? "" : "disabled"}>Do correction${p.can_correct ? "" : " (not automatic for this part)"}</option>
       <option value="risk" ${d.decision === "risk" ? "selected" : ""}>Go with risk</option></select>

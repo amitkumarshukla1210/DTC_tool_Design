@@ -69,7 +69,12 @@ def test_outputs_are_grouped_per_process_with_state():
     pid = bracket(project("TB3"))
     o = client.get(f"/api/parts/{pid}/outputs").json()
     items = [it for g in o["groups"] for it in g["items"]]
-    assert items and o["latest"] is None and all(it["state"] == "unchecked" for it in items)
+    assert items and o["latest"] is None
+    # owner 2 Jan 2027 (rule 3): with no output pack yet, a file whose step is done is already here ("from <step> Rev.xx");
+    # every other file is not made yet
+    assert all(it["state"] == "unchecked" or (it["state"] == "ready" and it["reason"].startswith("from ")) for it in items), \
+        [(it["label"], it["state"], it["reason"]) for it in items]
+    assert any(it["state"] == "ready" and it["reason"].startswith("from Input data") for it in items)      # the part drawing
     assert all(it["link"].startswith(f"/api/parts/{pid}/") for it in items if it["kind"] == "get")
 
 
