@@ -704,6 +704,24 @@ risk_acceptances = Table(
     Index("ix_risk_acceptances_part", "part_id"),
 )
 
+# Decision table of a step (owner, 2 Jan 2027, rule 2): Design analysis, Simulation 1, Tool design, Simulation 2 and FEA end with a
+# table of the points found, one dropdown per point (OK / Go with risk / Part 3D change / Mould design change / Tool design correction),
+# an optional reason, and Apply. A row belongs to one step revision; only added, never changed; the newest row of a revision counts.
+# rows: [{key, text, level, choice, reason}]; closed: every point is OK or Go with risk (the step is done).
+step_decisions = Table(
+    "step_decisions", meta,
+    Column("id", Integer, primary_key=True),
+    Column("part_id", ForeignKey("parts.id", ondelete="CASCADE"), nullable=False),
+    Column("step", String(30), nullable=False),
+    Column("step_rev_id", Integer),
+    Column("step_rev", Integer),
+    Column("rows", JSON),
+    Column("closed", Boolean, default=False),
+    Column("by", String(100), default=""),
+    Column("at", DateTime, default=now),
+    Index("ix_step_decisions_part", "part_id"),
+)
+
 # Decision per line of the FEA table (owner, 25 Dec 2026: "out of 12 lines, 10 go with risk, 2 need correction"): added only, never
 # changed; the newest row of a run counts. decision: correct | risk | "" (taken back). A line not calculated again keeps its run,
 # and so its decision.

@@ -340,6 +340,9 @@ def outputs(part_id: int) -> dict:
         from . import step_revs
         gate = step_revs.gate(part_id)
     groups = []
+    steps_files = ov.get("steps_files") or {}
+    from .output_pack import _part_cost_done
+    pc_wait = _part_cost_done(part_id) if ov["part_type"] not in ("assembly", "fin") else ""
     for col in ov["columns"]:
         items = []
         for x in output_pack.catalogue(ov["part_type"]):
@@ -375,6 +378,18 @@ def outputs(part_id: int) -> dict:
                     state, reason, earlier = "ready", f"from {pk['rev']} · {now}", True
                 if ov["out_of_date"]:
                     reason += " (made before the last change)"
+            # owner, 2 Jan 2027, rule 3: the step that makes the file is done -> its file is here now, without a pack; made but its
+            # decision table is still open -> the file is here to look at, "waits for your decision"
+            sf = steps_files.get(x["label"])
+            waited = state == "not_possible" and str(reason or "").startswith("Waits for Part costing")   # the pack waited for the step
+            if sf and (waited or (not in_latest and not earlier and state in ("unchecked", "waiting", "blocked"))):
+                state = "ready" if sf["state"] == "ready" else "blocked"
+                reason = sf["note"]
+                pack_files = [{"name": f["filename"], "label": f["label"], "kind": f["filename"].rsplit(".", 1)[-1].upper(), "url": f["url"],
+                               "short": f["filename"].rsplit(".", 1)[-1].upper(), "from_step": True} for f in sf["files"]
+                              if x["kind"] != "get"]                     # a file made on click has its Open button already
+            if x["group"] == "part_cost" and pc_wait:       # owner, 2 Jan 2027: no part cost file while Part costing is not done
+                state, reason, pack_files = "blocked", pc_wait, []
             pack_file = pack_files[0]["url"] if pack_files else None
             if latest and latest.get("status") == "queued" and state == "waiting" and not reason and latest.get("place"):
                 reason = f"in line, place {latest['place']}"            # stage 77j: why it waits (was: no reason at all)

@@ -1273,6 +1273,17 @@ def _too_slow_before(names: set) -> dict:
     return {k: n for k, n in slow.items() if solved.get(k, 0) < n}
 
 
+NOT_SPLIT = ("Not checked: core and cavity are not split. Split them first (Design rules: close side holes up to, or split "
+             "the shut-offs by hand), then run the FEA again.")
+UNSPLIT_NOTE = "Core and cavity could not be separated"
+
+
+def _not_split(des: dict, c, pt: str) -> bool:
+    """A cavity or core insert of a mould whose core and cavity could not be split (mould_design.split_core_cavity note)."""
+    return (pt in ("plastic", "die_casting") and c.name.lower().split(" (")[0] in ("cavity insert", "core insert")
+            and any(str(n).startswith(UNSPLIT_NOTE) for n in des.get("notes") or []))
+
+
 def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=None) -> list:
     """The parts to check: (des, part, force, source, strip, patch, R, title, shape, note, key, error) in page order.
     only(des, part) -> bool picks some of them (stage 80 R5: the preview of a large-blank concept checks one bottom shoe)."""
@@ -1310,6 +1321,12 @@ def make_jobs(part_id: int, d: dict, rev: dict, designs: list, tr: dict, only=No
                 Rc |= {"fea_max_deflection_mm": max(float(R["fea_max_deflection_mm"]), float(sl["limit_mm"])),
                        "_defl_from": sl["text"]}
             shape = note = key = err = None
+            if _not_split(des, c, pt):
+                # owner 2 Jan 2027 (option 1, Rear Cover): with core and cavity not split, the cavity insert keeps steel of the core
+                # hanging on a thin bridge; the FEA bent that like a diving board (12.29 mm / 16,194 MPa). No numbers until split.
+                jobs.append((des, c, force, source, strip, patch, Rc, title, None, None, ("not_split", des["key"], c.no),
+                             FeaError(NOT_SPLIT)))
+                continue
             try:
                 nets = []
                 shape, note = _fea_shape(c, R["fea_mesh_mm"] / 2, nets)
@@ -1403,6 +1420,8 @@ def run(part_id: int, progress=None, everything: bool = False) -> dict:
                 errors.append(f"{des['name']}: {c.name}: {exc}")
                 res, png = {"ok": False, "failed": True, "error": str(exc), "force_n": round(force, 1),
                             "support": _support_text(strip), "seconds": round(time.time() - t0, 1)}, None
+                if str(exc) == NOT_SPLIT:
+                    res["not_split"] = True
             done += 1
             res |= {"load_source": source, "design_rev": int(des.get("design_rev") or 0),     # stage 78a: checked on this tool design
                     "line": line_of(des, c, R)}

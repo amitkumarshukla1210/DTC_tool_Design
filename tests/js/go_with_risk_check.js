@@ -15,13 +15,14 @@ const must = (ok, text) => { if (!ok) { console.log("FAILED: " + text); process.
   must(!/output are open/.test(await p.innerText("#feBox")), "the FEA page does not say the outputs are open");
   await shot("fea");
   await p.click('.pp-step[data-ptab="sim2"]');
-  await p.waitForSelector('[data-decide="sim2"] [data-decide-risk]', { timeout: 60000 });
-  await p.click("[data-decide-risk]");
-  must(/Write the reason/.test(await p.innerText('[data-decide="sim2"]')), "a reason is needed");
-  await p.fill("[data-decide-why]", "weld line is on the hidden side");
+  // owner, 2 Jan 2027: the decision is the table of box 4 (a dropdown per row, the reason optional)
+  const t4 = '.sb-flow[data-sb="sim2"] .sb-box[data-box="4"]';
+  await p.waitForSelector(`${t4} tr[data-sb-key]`, { timeout: 60000 });
+  await p.click(`${t4} [data-sb-all="risk"]`);
+  await p.fill(`${t4} tr[data-sb-key] [data-sb-reason]`, "weld line is on the hidden side");
   await shot("sim2");
-  await p.click("[data-decide-risk]");
-  await p.waitForFunction(() => /Saved/.test(document.querySelector('[data-decide="sim2"] b')?.textContent || ""), null, { timeout: 60000 });
+  await p.click(`${t4} [data-sb-apply]`);
+  await p.waitForFunction((s) => /is done/.test(document.querySelector(s)?.textContent || ""), t4, { timeout: 60000 });
   must(/Risk accepted/.test(await p.innerText('.pp-step[data-ptab="sim2"]')), "the step on the left says Risk accepted");
   await shot("sim2_saved");
   await p.goto(`${url}/part?id=${id}&tab=files`);                       // as after coming back to the page

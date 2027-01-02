@@ -3296,6 +3296,28 @@ def part_step_latest(part_id: int, step: str):
     return _step_view(part_id, lambda v: v.latest(part_id, step))
 
 
+@app.get("/api/parts/{part_id}/steps/{step}/decision")
+def part_step_decision(part_id: int, step: str):
+    """Box 4 of a step (owner, 2 Jan 2027, rule 2): the points found, the dropdown choices and the decision of this revision."""
+    from . import step_decide
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return step_decide.table(part_id, step)
+    except step_decide.DecideError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
+@app.post("/api/parts/{part_id}/steps/{step}/decision")
+def part_step_decide(part_id: int, step: str, data: dict):
+    """Apply the decision table: {rows: [{key, choice, reason}]} for every point. OK or Go with risk on all = the step is done."""
+    from . import fea_decisions, step_decide
+    register.part_detail(part_id, with_rm=False)
+    try:
+        return step_decide.decide(part_id, step, list((data or {}).get("rows") or []), auth.current() or {"username": register.user()})
+    except (step_decide.DecideError, fea_decisions.DecisionError, step_revs.StepError) as exc:
+        raise HTTPException(400, str(exc)) from None
+
+
 @app.get("/api/parts/{part_id}/steps/{step}/compare")
 def part_step_compare(part_id: int, step: str, a: int, b: int):
     """Two revisions of a step side by side: the numbers, and the lines that differ."""

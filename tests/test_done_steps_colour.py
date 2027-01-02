@@ -25,7 +25,7 @@ def _step_css() -> list[str]:
 def test_done_means_pass_or_risk_accepted():
     js = (FRONT / "part-page.js").read_text()
     look = re.search(r"const LOOK = \{([^}]*)\}", js).group(1)
-    assert dict(re.findall(r"(\w+): \"(\w+)\"", look)) == {"Pass": "done", "Risk": "risk", "Watch": "watch", "Fail": "fail"}
+    assert dict(re.findall(r"(\w+): \"(\w+)\"", look)) == {"Pass": "done", "OK": "done", "Risk": "risk", "Watch": "watch", "Fail": "fail"}
     assert re.search(r'lk === "done" \|\| lk === "risk"', js)          # the tick: done and risk accepted only
 
 

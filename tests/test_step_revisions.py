@@ -33,6 +33,33 @@ def _steps(pid) -> dict:
     return {s["step"]: s for s in r.json()["steps"]} | {"_all": r.json()}
 
 
+def _ok_watch_steps(pid):
+    """Owner 2 Jan 2027 (rule 1): a Watch step waits for his decision table; here he runs the design analysis (as the page
+    does) and applies OK on each Watch step."""
+    from backend.app import design_analysis
+    design_analysis.run(pid)
+    for k, st in _steps(pid).items():
+        if k != "_all" and st.get("state") == "Watch" and k in ("design_analysis", "sim1", "tool_design", "sim2"):
+            t = client.get(f"/api/parts/{pid}/steps/{k}/decision").json()
+            r = client.post(f"/api/parts/{pid}/steps/{k}/decision", json={"rows": [{"key": p["key"], "choice": "ok"} for p in t["points"]]})
+            assert r.status_code == 200, r.text
+
+
+def _run_deciding(pid, stop_at=()):
+    """step_runner.run_now as he works with rule 1: where the re-run waits at a Watch step he applies OK, and it runs on."""
+    done = []
+    for _ in range(8):
+        out = step_runner.run_now(pid, "test")
+        done += out.get("done") or []
+        k = out.get("stopped_at")
+        if not k or k in stop_at or "(Watch)" not in (out.get("message") or ""):
+            break
+        t = client.get(f"/api/parts/{pid}/steps/{k}/decision").json()
+        r = client.post(f"/api/parts/{pid}/steps/{k}/decision", json={"rows": [{"key": p["key"], "choice": "ok"} for p in t["points"]]})
+        assert r.status_code == 200, r.text
+    return dict(out, done=done)
+
+
 def _fake_fea(monkeypatch, state):
     """FEA results without CalculiX (seconds instead of minutes): the B plate is over the limit while state['fail']."""
     def check(shape, size, force_n, patch, strip, R, title="", face_n=0.0):
@@ -123,7 +150,7 @@ def test_fea_fail_blocks_bom_cost_output_then_risk_then_fix_reruns_by_itself_and
     assert any(h["action"] == "fix_chosen" for h in register.part_detail(pid)["history"])
 
     # decision 2: Go with risk needs a reason; then the outputs are made with the red warning; the record is kept
-    assert client.post(f"/api/parts/{pid}/steps/fea/risk", json={"reason": ""}).status_code == 400
+    # owner 2 Jan 2027: the reason is optional now (checked in test_step_decisions); a step that did not fail still has no risk
     assert client.post(f"/api/parts/{pid}/steps/sim2/risk", json={"reason": "not failed"}).status_code == 400
     r = client.post(f"/api/parts/{pid}/steps/fea/risk", json={"reason": "trial lot only, B plate checked at T0"})
     assert r.status_code == 200, r.text
@@ -164,16 +191,26 @@ def test_fea_fail_blocks_bom_cost_output_then_risk_then_fix_reruns_by_itself_and
     a = client.post(f"/api/parts/{pid}/fea/fix", json={"note": "pillars", "chosen": True})
     assert a.status_code == 200, a.text
     state["fail"] = False
+    _ok_watch_steps(pid)
     monkeypatch.setenv("DTC_AUTO_RERUN", "1")                      # decision 3: the later steps run again by themselves
     s = _steps(pid)                                                # sees the FEA out of date → starts the re-run
     # the correction makes the corrected design at once (its pillars are checked on the mould base really used): Rev01, the FEA is still on Rev00
     assert s["tool_design"]["state"] == "Pass" and s["tool_design"]["latest"]["rev"] == 1
     assert s["fea"]["state"] == "Out of date" and s["fea"]["latest"]["rev"] == 0
     t0 = time.time()
-    while step_runner.state(pid).get("running") and time.time() - t0 < 600:
-        time.sleep(1)
+    for _ in range(4):                          # rule 1: a re-run that meets a Watch step waits; his OK starts it again
+        while step_runner.state(pid).get("running") and time.time() - t0 < 600:
+            time.sleep(1)
+        run = step_runner.state(pid)
+        if not (run.get("stopped_at") and "Waits for your decision" in (run.get("message") or "") and "(Watch)" in run["message"]):
+            break
+        k = run["stopped_at"]
+        t = client.get(f"/api/parts/{pid}/steps/{k}/decision").json()
+        assert client.post(f"/api/parts/{pid}/steps/{k}/decision",
+                           json={"rows": [{"key": p["key"], "choice": "ok"} for p in t["points"]]}).status_code == 200
+        time.sleep(0.5)
     run = step_runner.state(pid)
-    assert not run["running"] and any(d["step"] == "fea" for d in run["done"]), run
+    assert not run["running"] and any(d["step"] == "fea" for d in run["done"]), (run.get("message"), run.get("stopped_at"), run.get("done"))
     s = _steps(pid)
     assert s["tool_design"]["latest"]["rev"] == 1 and "tool design Rev00 → Rev01" in s["tool_design"]["latest"]["change"]
     assert s["fea"]["state"] == "Pass" and s["fea"]["latest"]["rev"] == 1 and s["fea"]["latest"]["made_from"]["tool_design"] == 1
@@ -194,13 +231,22 @@ def test_auto_rerun_stops_at_the_first_failed_check(monkeypatch):
     _fake_fea(monkeypatch, state)
     pid = _mould("SR4")
     _steps(pid)
-    out = step_runner.run_now(pid, "test")
-    # stage 80 R5 (owner "1+2"): Simulation 2 of this mould shows a defect, now a Fail: the re-run stops there first
-    assert out["stopped_at"] == "sim2" and "Stopped at Simulation 2 (mould / die) Rev00 Fail" in out["message"], out
+    # owner 2 Jan 2027 (rule 1): a Watch step waits for his decision table first; he applies OK on each one
+    for _ in range(6):
+        out = step_runner.run_now(pid, "test")
+        if out["stopped_at"] == "sim2":
+            break
+        assert "Waits for your decision" in out["message"], out
+        t = client.get(f"/api/parts/{pid}/steps/{out['stopped_at']}/decision").json()
+        r = client.post(f"/api/parts/{pid}/steps/{out['stopped_at']}/decision",
+                        json={"rows": [{"key": p["key"], "choice": "ok"} for p in t["points"]]})
+        assert r.status_code == 200, r.text
+    # stage 80 R5 (owner "1+2"): Simulation 2 of this mould shows a defect, now a Fail: the re-run stops there
+    assert out["stopped_at"] == "sim2" and "Simulation 2 (mould / die) Rev00 (Fail)" in out["message"], out
     r = client.post(f"/api/parts/{pid}/steps/sim2/risk", json={"reason": "test: defect accepted"})
     assert r.status_code == 200, r.text
     out = step_runner.run_now(pid, "test")
-    assert out["stopped_at"] == "fea" and "Stopped at FEA Rev00 Fail" in out["message"], out
+    assert out["stopped_at"] == "fea" and "FEA Rev00 (Fail)" in out["message"], out
     assert [d["step"] for d in out["done"]][-1] == "fea"
     assert "tool_cost" not in [d["step"] for d in out["done"]][-1:]          # nothing after the failed check
 

@@ -69,9 +69,7 @@ def test_two_lines_corrected_the_others_go_with_risk_and_only_the_two_are_checke
     rest = [x for x in rows if x not in chosen]
     assert all(p["can_correct"] for _, p in shoes) and not any(p["can_correct"] for k, p in rows if p["name"].startswith("Die plate"))
 
-    # the risk needs a reason; a line without an automatic correction cannot be sent to it; one bad line stores nothing
-    a = _decide(pid, *[(p["run"]["id"], "risk", "") for _, p in rest])
-    assert a.status_code == 400 and "reason" in a.json()["detail"]
+    # owner 2 Jan 2027: the reason is optional; a line without an automatic correction cannot be sent to it; one bad line stores nothing
     plate = next(p for _, p in rows if p["name"].startswith("Die plate"))
     a = _decide(pid, (rest[0][1]["run"]["id"], "risk", "trial lot only"), (plate["run"]["id"], "correct", ""))
     assert a.status_code == 400 and "no automatic correction" in a.json()["detail"]

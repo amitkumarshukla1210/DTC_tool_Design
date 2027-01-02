@@ -70,9 +70,12 @@ window.PartTabs = (function () {
     const ps = panes();
     noSim2(ps);
     ["sim", "sim2"].forEach((k) => {
-      decide(k, ps[k]);
-      window.NextRev?.draw(k, ps[k], steps && part && steps.part_id === part.id ? (steps.steps || []).find((x) => x.step === STEP[k]) : null);
+      if (!window.StepBoxes) decide(k, ps[k]);          // with the step boxes the decision is the table of box 4
+      window.NextRev?.draw(k, ps[k], stepOf(k));
     });
+    if (window.StepBoxes && part && !part.is_assembly) {
+      ["analysis", "sim", "design", "sim2", "fea"].forEach((k) => { if (has(ps[k]) || ps[k].querySelector(".sb-flow, [data-sb-card]")) window.StepBoxes.draw(k, ps[k], stepOf(k), blockedBy(k)); });
+    }
     const ok = (k) => ["input", "bom", "files", "history"].includes(k) || (k === "revisions" && !part?.is_assembly) || has(ps[k]) || (k === "fea" && ps.fea.children.length);
     const shown = TABS.filter(([k]) => ok(k)).map(([k]) => k);
     if (!shown.includes(active)) active = "input";
@@ -89,10 +92,29 @@ window.PartTabs = (function () {
     window.PartExtra?.show(active, part);
   }
 
+  const stepOf = (k) => (steps && part && steps.part_id === part.id ? (steps.steps || []).find((x) => x.step === STEP[k]) : null);
+  // Owner, 2 Jan 2027, rule 1: "step should run one by one, example sim1 done then after next step should start". The step before in
+  // the flow (Design analysis -> Simulation 1 -> Tool design -> Simulation 2 -> FEA) must be done (Pass, OK, Risk, or not needed) before
+  // this one starts; its name, or "" when it may start. Root cause of the Rear Cover run (2 Jan 2027): opening the Simulation 1 page
+  // pressed Analyse by itself while Design analysis was still running, and the Tool design / FEA pages made the tool design by themselves.
+  const ORDERED = ["analysis", "sim", "design", "sim2", "fea"];
+  const DONE_STATES = ["Pass", "OK", "Risk", "N/A"];
+  function blockedBy(k) {
+    const i = ORDERED.indexOf(k);
+    if (i < 1 || !steps || !part || steps.part_id !== part.id) return "";
+    for (let j = i - 1; j >= 0; j--) {
+      const s = stepOf(ORDERED[j]);
+      if (!s || s.state === "N/A") continue;
+      if (!DONE_STATES.includes(s.state)) return `${SUB[ORDERED[j]]}${s.state === "Watch" || s.state === "Fail" ? " decision" : ""}`;
+    }
+    return "";
+  }
+  let pending = null;            // a page opened before the steps were read: started when they are, if it may start
+
   // owner, 1 Jan 2027: "done" = OK (Pass) or he went with the risk on the not-OK points (Risk accepted): such a step has its own colour in the
   // list, so he sees at a glance which steps are done. Watch (points to look at, no decision taken), Fail and steps not run keep their own look.
   // No red anywhere: a Fail is dark grey with white text.
-  const LOOK = { Pass: "done", Risk: "risk", Watch: "watch", Fail: "fail" };
+  const LOOK = { Pass: "done", OK: "done", Risk: "risk", Watch: "watch", Fail: "fail" };
   const look = (state) => LOOK[state] || "";
 
   // Simulation 2 is shown for every part (owner, 25 Dec 2026: "there is no simulation 2 in this"): where no mould is filled, with the reason
@@ -148,7 +170,13 @@ window.PartTabs = (function () {
     }
     if (k === "costing") {
       const v = [...(part.piece?.versions || [])].sort((a, b) => a.version - b.version);
-      return v.map((x, i) => ({ rev: x.version - 1, name: no(x.version - 1), word: i < v.length - 1 ? "Obsolete" : "", current: i === v.length - 1 }));
+      // owner, 2 Jan 2027: Part costing has a result of its own (it had only its version number, so never a tick)
+      const pc = steps && steps.part_id === part.id ? steps.part_cost || {} : {};
+      return v.map((x, i) => {
+        const cur = i === v.length - 1, st = cur && pc.version === x.version ? pc.state || "" : "";
+        return { rev: x.version - 1, name: no(x.version - 1), current: cur, state: st === "Waits" ? "" : st,
+          word: cur ? (st === "Pass" ? "Pass" : st === "Out of date" ? "Run again" : st === "Waits" ? pc.word : "") : "Obsolete" };
+      });
     }
     if (!steps || steps.part_id !== part.id) return [];
     if (k === "pack") {
@@ -165,8 +193,9 @@ window.PartTabs = (function () {
     const running = steps.runner?.running && steps.runner?.step && steps.runner.step === STEP[k];
     const out = v.map((x, i) => {
       const cur = i === v.length - 1 && !again;
-      return { rev: x.rev, name: no(x.rev), current: cur, word: cur ? (s.state === "Risk" ? "Risk accepted" : late ? (running ? "Running" : "Run again") : s.state) : "Obsolete",
-        state: cur ? (late ? "Out of date" : s.state) : "" };
+      // an estimate (tool cost / gross weight before the tool design is done): no done colour, no tick (owner, 2 Jan 2027)
+      return { rev: x.rev, name: no(x.rev), current: cur, word: cur ? (s.state === "Risk" ? "Risk accepted" : late ? (running ? "Running" : "Run again") : s.estimate ? "Estimate" : s.state) : "Obsolete",
+        state: cur ? (late ? "Out of date" : s.estimate ? "Estimate" : s.state) : "" };
     });
     // a calculation that waits gets a new revision only when its result differs; a check made on an older tool design: its next revision is still to be run (owner: "FEA Rev.00 Obsolete, new tab Rev.01 to run again")
     if (again) out.push({ rev: null, name: no(v.length ? v[v.length - 1].rev + 1 : 0), current: true, run: true, word: running ? "Running" : v.length ? "Run again" : k === "stages" && document.querySelector("#sgBox[data-making]") && active === k ? "Making" : "Not run yet" });
@@ -230,10 +259,42 @@ window.PartTabs = (function () {
     steps = st;
     tabs();
     designNos();
+    if (pending && pending === active && !blockedBy(active)) { const k = pending; pending = null; start(k); }
     const b = (st.steps || []).find((x) => x.step === "tool_bom")?.latest?.id ?? null;
     if (bomRev?.part === part.id && bomRev.id !== b && !dirty) window.PartExtra?.again("bom", part, active === "bom");
     bomRev = { part: part.id, id: b };
     if (!dirty && !old && behind(active)) redraw();
+    else if (newerCost()) tiles();
+  }
+
+  // Owner, 2 Jan 2027 (Rear Cover run): "the boxes at the top refresh after a save, without reloading the page". Root cause: a save that
+  // makes a new tool / RM cost version in the background (the out-of-date steps run by themselves) left the tiles on the numbers the
+  // page was opened with (19.3 lakh shown, 19.86 stored) until a reload; the page was drawn again only on the cost tabs. Now the steps,
+  // read after every save and on every tab, show the newer version and the tiles are read again on any tab.
+  const topVersion = (l) => Math.max(0, ...(l || []).map((v) => v.version || 0));
+  function newerCost() {
+    if (!steps || !part || steps.part_id !== part.id || part.is_assembly) return false;
+    const num = (st, f) => (steps.steps || []).find((x) => x.step === st)?.latest?.numbers?.[f] || 0;
+    return num("tool_cost", "tool_version") > Math.max(part.toolTrace?.version || 0, topVersion(part.toolVersions))
+      || num("gross_weight", "rm_version") > topVersion(part.rmVersions);
+  }
+  let tilesBusy = false;
+  async function tiles() {
+    if (tilesBusy || !part) return;
+    const p = part, id = p.id, get = (u) => window.DTC.api(u).catch(() => null);
+    tilesBusy = true;
+    try {
+      const [d, tt, tv, rv, pc] = await Promise.all([get(`/api/parts/${id}`), get(`/api/parts/${id}/tool-cost/trace`), get(`/api/parts/${id}/tool-cost`),
+        get(`/api/parts/${id}/rm-cost`), get(`/api/parts/${id}/piece-cost`)]);
+      if (part !== p) return;
+      if (d?.rm) p.rm = d.rm;
+      if (d?.tool) p.tool = d.tool;
+      if (tt) p.toolTrace = tt;
+      if (Array.isArray(tv)) p.toolVersions = tv;
+      if (Array.isArray(rv)) p.rmVersions = rv;
+      if (pc) { p.piece = pc; p.piecePending = false; }
+      header();
+    } finally { tilesBusy = false; }
   }
 
   // an earlier revision, read only: GET /api/parts/{id}/steps/{step}/{rev}
@@ -371,6 +432,11 @@ window.PartTabs = (function () {
   // started its blocks, the Tool design tab asked the cavities again before it showed the kept design, and the Simulation
   // tab showed Sim 1 and Sim 2 only after a click on Analyse / Flow simulation.
   function start(k) {
+    if (["sim", "design", "fea"].includes(k) && part && !part.is_assembly && (!steps || steps.part_id !== part.id || blockedBy(k))) {
+      pending = k;               // rule 1: not before the step before is done (the boxes say what it waits for)
+      if (k === "fea") stored("fea");
+      return;
+    }
     const out = document.getElementById("tdOut");
     if ((k === "design" || k === "fea") && out && !out.children.length && document.getElementById("tdRun") && !out.dataset.started) {
       out.dataset.started = "1";
@@ -508,5 +574,5 @@ window.PartTabs = (function () {
   }
 
   const costPage = () => ["tool", "gross", "costing"].includes(active);
-  return { costPage, layout, header, first, designNo, open, toActive, clear, steps: setSteps, look };
+  return { costPage, layout, header, first, designNo, open, toActive, clear, steps: setSteps, look, blockedBy, active: () => active };
 })();

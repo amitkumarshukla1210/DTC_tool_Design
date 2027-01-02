@@ -54,6 +54,12 @@ def test_the_pages_answer_while_the_steps_run_again(tmp_path):
                 steps |= {d["step"] for d in run.get("done") or []}
                 if not run.get("running") and "tool_design" in steps:
                     break
+                k = run.get("stopped_at")
+                if not run.get("running") and k and "(Watch)" in (run.get("message") or ""):
+                    # owner 2 Jan 2027 (rule 1): the re-run waits at a Watch step; he applies OK and it runs on
+                    t = c.get(f"/api/parts/{pid}/steps/{k}/decision").json()
+                    assert c.post(f"/api/parts/{pid}/steps/{k}/decision",
+                                  json={"rows": [{"key": p["key"], "choice": "ok"} for p in t["points"]]}).status_code == 200
             time.sleep(0.1)
         assert "tool_design" in steps and not run["errors"], run
         assert max(waits) < LONGEST_S, sorted(waits, reverse=True)[:5]

@@ -37,6 +37,9 @@ def stopping() -> bool:
 def _public(job: dict) -> dict:
     out = {k: v for k, v in job.items() if not k.startswith("_")}
     out["elapsed_s"] = round((job["finished"] or time.time()) - job["started"], 1)
+    # owner, 2 Jan 2027: "FEA shows a live sign that it's still working" - how long ago the progress last moved (the solver of one
+    # line can work 10-20 minutes without a new percent: the page shows it still works, with the time on this line)
+    out["moved_s"] = round(time.time() - (job.get("moved") or job["started"]), 1) if job["status"] == "running" else None
     with _LOCK:
         ahead = sum(1 for j in _JOBS.values() if j["status"] in ("queued", "running") and j["created"] < job["created"])
     if job["status"] == "queued":
@@ -61,7 +64,10 @@ def start(part_id: int, kind: str, fn, user: str = "") -> dict:
     def progress(pct: float, text: str) -> None:
         if job.get("_stop"):
             raise Stopped("Stopped")
-        job["pct"] = max(job["pct"], min(99, int(pct)))
+        new = max(job["pct"], min(99, int(pct)))
+        if new != job["pct"] or text != job["text"]:
+            job["moved"] = time.time()
+        job["pct"] = new
         job["text"] = text
 
     def work():
@@ -70,6 +76,7 @@ def start(part_id: int, kind: str, fn, user: str = "") -> dict:
             if job["status"] == "stopped":                  # stopped while it waited for its turn
                 return
             job["status"], job["started"] = "running", time.time()
+            job["moved"] = job["started"]
         _HERE.job = job
         token = auth.set_current(job["_user"]) if job.get("_user") else None
         try:

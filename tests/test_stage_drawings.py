@@ -178,8 +178,9 @@ def test_out_of_date_stage_drawings_are_made_again_by_themselves():
     pid = _make("bracket", STAGE, "SDQ")
     register.compute_rm(pid, "test"), register.compute_tool(pid, "test")
     _stages(pid)
+    from tests.test_step_revisions import _run_deciding
     client.put(f"/api/parts/{pid}", json={"sheet_inputs": {"mode": "progressive"}})
-    out = step_runner.run_now(pid, "test")
+    out = _run_deciding(pid)          # owner 2 Jan 2027 (rule 1): a Watch step waits for his decision table, then runs on
     assert "stage_drawings" in [x["step"] for x in out["done"]], out
     s = next(s for s in client.get(f"/api/parts/{pid}/steps").json()["steps"] if s["step"] == "stage_drawings")
     assert s["state"] == "Pass" and [r["rev"] for r in s["revisions"]] == [1, 0]

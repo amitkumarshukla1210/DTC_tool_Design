@@ -18,7 +18,7 @@ from sqlalchemy import select
 from . import projects_db as db
 
 CHOICES = ("correct", "risk", "")
-MIN_REASON = 5
+MIN_REASON = 0                  # owner, 2 Jan 2027: the reason for Go with risk is optional
 
 
 class DecisionError(ValueError):

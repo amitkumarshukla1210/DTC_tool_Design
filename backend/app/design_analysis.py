@@ -387,7 +387,7 @@ def _rows_hash(path: Path) -> str:
 
 def key(part_id: int) -> tuple:
     from . import costing_db
-    return (ANALYSIS_FORMAT, part_id, register._design_fingerprint(part_id, files=False), _content(master_data.path()),
+    return (ANALYSIS_FORMAT, part_id, register._design_fingerprint(part_id, files=False, costs=False), _content(master_data.path()),
             _pg_content() if costing_db.is_pg() else _content(costing_db.path()))
 
 
@@ -452,6 +452,12 @@ def now(part_id: int, again: bool = False) -> dict:
     got = kept(part_id)
     if got is not None:
         return got
+    from . import step_runner
+    r = step_runner.state(part_id)
+    if r.get("running") and r.get("step") == "Design analysis":
+        # owner, 2 Jan 2027: "Design analysis doesn't run twice by itself" - the background run works it out now: the page waits for
+        # that one instead of starting a second one of its own
+        return {"part_id": part_id, "working": True, "seconds": 0}
     with _KEPT_LOCK:
         b = _BUILDS.get(part_id)
         if b and not b["proc"].is_alive():
@@ -813,3 +819,18 @@ def _fmt(v) -> str:
 
 def _esc(s) -> str:
     return str(s if s is not None else "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def wait_own(part_id: int, limit_s: float = 1200.0) -> bool:
+    """The page's own process works out the analysis of the present data: wait for it (True = it is kept now), so the background run
+    does not work out the same analysis a second time (owner, 2 Jan 2027)."""
+    import time
+    t0 = time.time()
+    while time.time() - t0 < limit_s:
+        with _KEPT_LOCK:
+            b = _BUILDS.get(part_id)
+            alive = bool(b) and b["proc"].is_alive() and b.get("key") == key(part_id)
+        if not alive:
+            return kept(part_id) is not None
+        time.sleep(2)
+    return kept(part_id) is not None

@@ -378,7 +378,8 @@ def test_real_sheet_metal_job_makes_the_die_files(monkeypatch):
         "fields": {"material": "CRCA IS 513 CR1 / D (DC01)", "process": "sheet_metal_multistage", "annual_volume": 100000}})
     z = zipfile.ZipFile(BytesIO(data))
     index = z.read(next(n for n in z.namelist() if n.endswith("00 Index.txt"))).decode()
-    bad = [ln.strip() for ln in index.splitlines() if "n/a" in ln or "failed" in ln]
+    # owner 2 Jan 2027: part cost files wait for the Part costing step (no part cost is saved here), so they are not made
+    bad = [ln.strip() for ln in index.splitlines() if ("n/a" in ln or "failed" in ln) and "Waits for Part costing" not in ln]
     assert not [b for b in bad if "part-fix" in b or "die" in b.lower() or "tool" in b.lower() or "stage" in b.lower()], bad
     names = " ".join(z.namelist()).lower()
     for ext in (".step", ".dxf", ".pdf", ".zip", ".xlsx"):

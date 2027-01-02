@@ -146,7 +146,7 @@ window.PartExtra = (function () {
         ${o.latest?.status === "done" ? `<a class="btn btn-outline small" href="/api/parts/${part.id}/output-packs/${o.latest.id}/pack.zip">⬇ Latest pack (ZIP)</a>` : ""}</div></div>
       <p class="note">${o.latest ? `Latest pack ${esc(o.latest.rev || "")} ${o.latest.status === "queued" ? "waiting in line" : esc(o.latest.status)}${o.latest.status === "running" ? ` ${Math.round(o.latest.progress || 0)} %` : ""} · ${esc(when(o.latest.created_at))} · <b>${o.files_ready} of ${o.files_total} files ready</b>${run && o.files_earlier ? ` (${o.files_earlier} from an earlier pack until ${esc(o.latest.rev || "the new pack")} is made)` : ""}.` : "No output pack made yet."}
         ${o.out_of_date ? '<b>The part changed after the latest pack: make it again.</b>' : ""}
-        Green = file ready; grey = not possible for this part (reason shown). Open = make the file now from the current data.</p>
+        Green = file ready (made by its step as soon as the step is done, or by the pack); grey = not possible for this part (reason shown). Open = make the file now from the current data.</p>
       ${o.latest?.status === "queued" && o.latest.line_text ? `<p class="note of-line"><b>${esc(o.latest.line_text)}</b>
         ${o.latest.place > 1 ? ' <button type="button" class="btn btn-outline small" id="ofNext" title="Run this pack right after the one being made now">Make this pack next</button>' : ""}</p>` : ""}
       <p class="status" id="ofStatus"></p>
@@ -158,7 +158,7 @@ window.PartExtra = (function () {
             ${it.link && view(it.link) ? `<a class="btn btn-primary small" target="_blank" rel="noopener" href="${esc(view(it.link, it.label))}">🧊 View</a>` : ""}
             ${it.link ? `<a class="btn btn-outline small" href="${esc(it.link)}" target="_blank" rel="noopener">${view(it.link) ? "⬇" : "Open"}</a>` : ""}
             ${(it.pack_files || (it.pack_file ? [{ url: it.pack_file }] : [])).map((f, _i, all) => `<a class="btn btn-outline small" data-packfile
-              href="${esc(f.url)}" title="${esc(f.name || "")}">⬇ From pack${all.length > 1 ? ` ${esc(f.short || _i + 1)}` : ""}</a>`).join("")}
+              href="${esc(f.url)}" title="${esc(f.name || "")}">⬇ ${f.from_step ? esc(f.short || "File") : `From pack${all.length > 1 ? ` ${esc(f.short || _i + 1)}` : ""}`}</a>`).join("")}
             ${it.tab ? `<button type="button" class="btn btn-outline small" data-ptab="${esc(it.tab)}">Go to tab</button>` : ""}</div></div>`; }).join("")}</section>`).join("")}</div>`;
     if (run) setTimeout(() => { if (document.getElementById("ofBox")) files(); }, 4000);
   }

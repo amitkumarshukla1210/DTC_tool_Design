@@ -66,7 +66,9 @@ def _run_step(part_id: int, step: str, why: str) -> None:
     from . import apart, fea
     reason = f"auto re-run ({why})"[:280]
     if step == "design_analysis":
-        apart.call("design_analysis", "run", part_id)
+        from . import design_analysis
+        if not design_analysis.wait_own(part_id):          # the page works it out already: that one is used, not a second run
+            apart.call("design_analysis", "run", part_id)
     elif step == "strip_layout":
         apart.call("register", "sheet_layout_result", part_id)
     elif step == "stage_drawings":
@@ -101,9 +103,15 @@ def _stopped_by_user(part_id: int, step: str) -> bool:
 
 
 def _next(st: dict, tried: set) -> tuple[str | None, dict | None]:
-    """(step to run next, failed check that stops the run)."""
-    for s in st["steps"]:
-        if s["state"] == "Fail":
+    """(step to run next, step that stops the run). Owner, 2 Jan 2027, rule 1: "step should run one by one, example sim1 done then
+    after next step should start". A step with points to decide (Watch or Fail, decision table not applied) stops the run: the
+    steps after it wait. Before, only a Fail stopped it, so Tool design and Simulation 2 ran while Simulation 1 had points to check."""
+    from . import step_decide
+    # in the order of the process flow (RUNNABLE), not the order of the Revisions tab: the gross weight from the shot 3D comes after the
+    # tool design (with the tab's order it ran before the tool design decision: Gross weight Rev.01 by itself, Rear Cover 2 Jan 2027)
+    order = {k: i for i, k in enumerate(RUNNABLE)}
+    for s in sorted(st["steps"], key=lambda x: order.get(x["step"], len(order))):
+        if s["state"] == "Fail" or (s["state"] == "Watch" and s["step"] in step_decide.DECIDE):
             return None, s
         if s["state"] in ("Out of date", "Not run") and s["step"] in RUNNABLE and s["step"] not in tried:
             return s["step"], None
@@ -123,8 +131,8 @@ def run_now(part_id: int, why: str = "data changed", asked: bool = False) -> dic
             step, failed = _next(st, tried)
             if failed:
                 rev = (failed.get("latest") or {}).get("rev")
-                msg = (f"Stopped at {failed['label']} Rev{rev:02d} Fail: choose Fix or Go with risk on the Revisions tab."
-                       if rev is not None else f"Stopped at {failed['label']} Fail.")
+                msg = (f"Waits for your decision on {failed['label']} Rev{rev:02d} ({failed['state']}): the decision table on its page."
+                       if rev is not None else f"Stopped at {failed['label']} {failed['state']}.")
                 _say(part_id, stopped_at=failed["step"], message=msg)
                 break
             if step is None:

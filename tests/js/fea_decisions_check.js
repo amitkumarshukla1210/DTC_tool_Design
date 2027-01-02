@@ -9,24 +9,24 @@ const { chromium } = require("playwright");
   const fail = (m) => { console.log("FAIL " + m); process.exitCode = 1; };
   const shot = (n) => (process.env.SHOTS ? page.screenshot({ path: `${process.env.SHOTS}/${n}.png` }) : null);
   await page.goto(`${base}/part?id=${pid}&tab=fea`);
-  await page.waitForSelector("[data-fd]", { timeout: 90000 });
+  // owner, 2 Jan 2027: the decision per line is the table of box 4 (OK / Go with risk / Tool design correction, reason optional)
+  const t4 = '.sb-flow[data-sb="fea"] .sb-box[data-box="4"]';
+  await page.waitForSelector(`${t4} tr[data-sb-key]`, { timeout: 90000 });
   await page.waitForSelector('#ppTabs [data-ptab="sim2"]', { timeout: 60000 });
   const steps = await page.$$eval("#ppTabs .pp-step", (l) => l.map((b) => b.dataset.ptab));
   if (steps.indexOf("bom") !== steps.indexOf("tool") - 1) fail("Tool BOM is not just before the tool cost: " + steps);
+  if (await page.$("[data-fd]") || await page.$("#fdBar")) fail("a second place to decide on the FEA page");
   await shot("1_fea_decisions");
-  // one reason for every line, the first bottom shoe goes to correction
-  const rows = await page.$$eval("[data-fd]", (l) => l.map((s) => ({ id: s.dataset.fd, fix: !s.querySelector('[value="correct"]').disabled })));
+  // the first line with an automatic correction goes to correction, the others go with risk
+  const rows = await page.$$eval(`${t4} tr[data-sb-key]`, (l) => l.map((r) => ({ key: r.dataset.sbKey, fix: !r.querySelector('option[value="tool"]').title })));
   if (!rows.some((r) => !r.fix)) fail("a die plate offers an automatic correction");
   const one = rows.find((r) => r.fix);
-  await page.selectOption(`[data-fd="${one.id}"]`, "correct");
-  await page.click("#fdRiskAll");
-  await page.click("#fdSave");
-  await page.waitForFunction(() => /reason/.test(document.querySelector("#fdStatus")?.textContent || ""), null, { timeout: 30000 });   // no reason: not stored
-  await page.fill("#fdReason", "trial lot only, checked at T0");
+  await page.click(`${t4} [data-sb-all="risk"]`);
+  await page.selectOption(`${t4} tr[data-sb-key="${one.key}"] select`, "tool");
+  await page.fill(`${t4} tr[data-sb-key]:last-child [data-sb-reason]`, "trial lot only, checked at T0");
   await shot("2_fea_reason");
-  await page.click("#fdSave");
+  await page.click(`${t4} [data-sb-apply]`);
   await page.waitForFunction(() => /^Correct the 1 line/.test(document.querySelector("#feFixShow")?.textContent.trim() || ""), null, { timeout: 60000 });
-  if (!/all decided/.test(await page.textContent("#fdBar"))) fail("not all decided");
   await page.click("#feFixShow");
   await page.waitForSelector("#feFixApply", { timeout: 60000 });
   if ((await page.$$(".feFixDie")).length !== 1) fail("the correction does not take the one chosen line");
