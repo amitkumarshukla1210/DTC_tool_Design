@@ -78,8 +78,9 @@ window.PartTabs = (function () {
     if (!shown.includes(active)) active = "input";
     const btn = (k) => {
       const now = k === "sim2" && notNeeded() ? { name: "Not needed" } : current(k);
-      return `<button type="button" role="tab" class="pp-step${k === active ? " on" : ""}" aria-selected="${k === active}" aria-controls="pane-${k}" data-ptab="${k}">
-        <span>${esc(SUB[k])}</span>${now ? `<small>${esc(now.name)}${now.word ? ` · ${esc(now.word)}` : ""}</small>` : ""}</button>`;
+      const lk = look(now?.state);
+      return `<button type="button" role="tab" class="pp-step${k === active ? " on" : ""}${lk ? ` st-${lk}` : ""}" aria-selected="${k === active}" aria-controls="pane-${k}" data-ptab="${k}"${lk ? ` data-look="${lk}"` : ""}${lk === "done" || lk === "risk" ? ' title="Done"' : ""}>
+        <span>${esc(SUB[k])}${lk === "done" || lk === "risk" ? '<i class="pp-tick" aria-label="Done">✓</i>' : ""}</span>${now ? `<small>${esc(now.name)}${now.word ? ` · <em class="pp-word">${esc(now.word)}</em>` : ""}</small>` : ""}</button>`;
     };
     const more = MORE.filter((k) => shown.includes(k));
     $("ppTabs").innerHTML = FLOW.filter((k) => shown.includes(k)).map(btn).join("") + (more.length ? `<hr/>${more.map(btn).join("")}` : "");
@@ -87,6 +88,12 @@ window.PartTabs = (function () {
     Object.entries(ps).forEach(([k, el]) => { el.hidden = k !== active || !!old || (k === "input" && !!rev); });
     window.PartExtra?.show(active, part);
   }
+
+  // owner, 1 Jan 2027: "done" = OK (Pass) or he went with the risk on the not-OK points (Risk accepted): such a step has its own colour in the
+  // list, so he sees at a glance which steps are done. Watch (points to look at, no decision taken), Fail and steps not run keep their own look.
+  // No red anywhere: a Fail is dark grey with white text.
+  const LOOK = { Pass: "done", Risk: "risk", Watch: "watch", Fail: "fail" };
+  const look = (state) => LOOK[state] || "";
 
   // Simulation 2 is shown for every part (owner, 25 Dec 2026: "there is no simulation 2 in this"): where no mould is filled, with the reason
   const notNeeded = () => steps && part && steps.part_id === part.id && (steps.steps || []).find((x) => x.step === "sim2")?.state === "N/A";
@@ -149,7 +156,8 @@ window.PartTabs = (function () {
       if (!v.length) return [{ rev: 0, name: no(0), current: true, word: steps.gate?.blocked?.length ? "Blocked" : "Not made yet" }];
       const last = v.map((x) => x.status).lastIndexOf("done");      // a pack still being made does not replace the finished one
       return v.map((x, i) => ({ rev: i, name: x.rev, set: x, current: i === v.length - 1,
-        word: i < last ? "Obsolete" : x.status === "done" ? (x.gate?.risks?.length ? "Risk accepted" : "") : { running: "Making", queued: "Waiting", failed: "Failed", stopped: "Stopped" }[x.status] || x.status }));
+        word: i < last ? "Obsolete" : x.status === "done" ? (x.gate?.risks?.length ? "Risk accepted" : "") : { running: "Making", queued: "Waiting", failed: "Failed", stopped: "Stopped" }[x.status] || x.status,
+        state: x.status === "done" ? (x.gate?.risks?.length ? "Risk" : "Pass") : x.status === "failed" ? "Fail" : "" }));
     }
     const s = (steps.steps || []).find((x) => x.step === STEP[k]);
     if (!s || s.state === "N/A") return [];
@@ -157,7 +165,8 @@ window.PartTabs = (function () {
     const running = steps.runner?.running && steps.runner?.step && steps.runner.step === STEP[k];
     const out = v.map((x, i) => {
       const cur = i === v.length - 1 && !again;
-      return { rev: x.rev, name: no(x.rev), current: cur, word: cur ? (s.state === "Risk" ? "Risk accepted" : late ? (running ? "Running" : "Run again") : s.state) : "Obsolete" };
+      return { rev: x.rev, name: no(x.rev), current: cur, word: cur ? (s.state === "Risk" ? "Risk accepted" : late ? (running ? "Running" : "Run again") : s.state) : "Obsolete",
+        state: cur ? (late ? "Out of date" : s.state) : "" };
     });
     // a calculation that waits gets a new revision only when its result differs; a check made on an older tool design: its next revision is still to be run (owner: "FEA Rev.00 Obsolete, new tab Rev.01 to run again")
     if (again) out.push({ rev: null, name: no(v.length ? v[v.length - 1].rev + 1 : 0), current: true, run: true, word: running ? "Running" : v.length ? "Run again" : k === "stages" && document.querySelector("#sgBox[data-making]") && active === k ? "Making" : "Not run yet" });
@@ -499,5 +508,5 @@ window.PartTabs = (function () {
   }
 
   const costPage = () => ["tool", "gross", "costing"].includes(active);
-  return { costPage, layout, header, first, designNo, open, toActive, clear, steps: setSteps };
+  return { costPage, layout, header, first, designNo, open, toActive, clear, steps: setSteps, look };
 })();
