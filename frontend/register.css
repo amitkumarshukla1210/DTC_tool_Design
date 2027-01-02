@@ -205,8 +205,25 @@ label.choice { display: inline-flex; align-items: center; gap: 4px; margin: 0 12
   font-weight: 600; color: var(--ink-soft); cursor: pointer; }
 .pp-step small { display: block; font-size: 11px; font-weight: 500; color: var(--grey); }
 .pp-step:hover { border-color: var(--brand); background: var(--blue-soft); }
+/* owner, 1 Jan 2027: a done step (Pass, or Risk accepted) has its own colour, green with a tick; Watch amber, Fail dark grey with white text
+   (no red anywhere); the open step stays dark navy, with the tick when it is done */
+.pp-step[data-look] { border-left-width: 4px; padding-left: 9px; }
+.pp-step .pp-word { font-style: normal; font-weight: 700; border-radius: 999px; padding: 0 6px; }
+.pp-step.st-done, .pp-step.st-risk { background: #f0fdf4; border-color: #86efac; border-left-color: #16a34a; color: #14532d; }
+.pp-step.st-done:not(.on):hover, .pp-step.st-risk:not(.on):hover { background: #dcfce7; border-color: #16a34a; }
+.pp-step.st-done .pp-word { background: #dcfce7; color: #166534; }
+.pp-step.st-risk .pp-word { background: #fef3c7; color: #92400e; }
+.pp-step.st-watch { border-left-color: #f59e0b; }
+.pp-step.st-watch .pp-word { background: #fef9c3; color: #854d0e; }
+.pp-step.st-fail { border-left-color: #4b5563; }
+.pp-step.st-fail .pp-word { background: #4b5563; color: #fff; }
+.pp-tick { float: right; width: 17px; height: 17px; margin-left: 6px; border-radius: 50%; background: #16a34a; color: #fff; font-size: 11px; font-style: normal;
+  font-weight: 800; line-height: 17px; text-align: center; }
 .pp-step.on { background: var(--brand-dark); border-color: var(--brand-dark); color: var(--white); }
 .pp-step.on small { color: var(--white); }
+.pp-step.on.st-done, .pp-step.on.st-risk { border-left-color: #22c55e; }
+.pp-step.on.st-watch { border-left-color: #f59e0b; }
+.pp-step.on.st-fail { border-left-color: #9ca3af; }
 .pp-revs { position: relative; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: thin; padding: 2px 0 10px; }
 .pp-revs[hidden] { display: none; }
 .pp-revs-of { font-weight: 800; color: var(--ink); margin-right: 6px; white-space: nowrap; }

@@ -3173,3 +3173,12 @@ dimensions and ISO 2768-m tolerances, density, volume and the software weight. W
   goes through the normal Import to Parts.
 - The four limits are rows of Master data → Parameters (part type `all`), added once if missing, never changed.
 - Code: `backend/app/image_to_3d.py`, `frontend/image-to-3d.html/.js`. Tests: `tests/test_image_to_3d.py` (made-up photos only).
+
+## Done steps in their own colour (2 Jan 2027)
+
+- In the step list on the left of the part page a step that is **done** (Pass, or Risk accepted: you went with the risk on its
+  not-OK points) is light green with a green tick, so you see at a glance which steps are done.
+- **Watch** (points to look at, no decision taken) has an amber bar and is not counted as done; **Fail** is dark grey with white
+  text (no red); a step not run, out of date or without a result stays plain. The open step stays dark navy and keeps its tick.
+
+Tests: `tests/test_done_steps_colour.py` (the list drawn from the steps, without a browser; the browser check runs where Chromium is installed).
