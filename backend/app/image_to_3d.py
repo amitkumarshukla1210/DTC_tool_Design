@@ -118,25 +118,204 @@ def _open_image(content: bytes) -> Image.Image:
     return im
 
 
-def silhouette(im: Image.Image) -> np.ndarray:
-    """Boolean mask of the part: far from the border (background) colour, largest piece, holes filled."""
+def _background(a: np.ndarray) -> tuple[np.ndarray, float]:
+    """The background light of the photo, as a smooth surface fitted to the border (uneven light, a lighter corner), and
+    its noise. Border pixels far from the fit (a part or a light spot touching the border) are left out of the fit."""
+    h, w = a.shape[:2]
+    b = max(3, int(min(h, w) * 0.05))
+    ring = np.zeros((h, w), bool)
+    ring[:b] = ring[-b:] = True
+    ring[:, :b] = ring[:, -b:] = True
+    yy, xx = np.mgrid[0:h, 0:w]
+
+    def terms(x, y):
+        return np.column_stack([np.ones(x.size), x, y, x * x, y * y, x * y])
+    X, Xa = terms(xx[ring] / w, yy[ring] / h), terms(xx.ravel() / w, yy.ravel() / h)
+    out = np.zeros_like(a)
+    keep = np.ones(int(ring.sum()), bool)
+    for _ in range(3):
+        res = []
+        for c in range(3):
+            coef, *_ = np.linalg.lstsq(X[keep], a[ring][keep, c], rcond=None)
+            out[..., c] = (Xa @ coef).reshape(h, w)
+            res.append(np.abs(a[ring][:, c] - X @ coef))
+        r = np.max(res, axis=0)
+        keep = r < max(float(np.percentile(r, 80)) * 2, 6.0)
+    noise = float(np.median(np.sqrt(((a[ring] - out[ring]) ** 2).sum(1))[keep]))
+    return out, noise
+
+
+def _colour_mask(a: np.ndarray) -> np.ndarray:
+    """Part = pixels far from the border colour (works when the part and background differ in colour or brightness)."""
     from scipy import ndimage
-    a = np.asarray(im, dtype=float)
     h, w = a.shape[:2]
     b = max(2, int(min(h, w) * 0.04))
     ring = np.concatenate([a[:b].reshape(-1, 3), a[-b:].reshape(-1, 3), a[:, :b].reshape(-1, 3), a[:, -b:].reshape(-1, 3)])
     bg = np.median(ring, axis=0)
     dist = np.sqrt(((a - bg) ** 2).sum(axis=2))
     spread = np.median(np.sqrt(((ring - bg) ** 2).sum(axis=1)))
-    thr = max(_otsu(dist), spread * 3 + 12)      # never closer to the background than its own noise
-    mask = dist > thr
+    mask = dist > max(_otsu(dist), spread * 3 + 12)      # never closer to the background than its own noise
     mask = ndimage.binary_opening(mask, iterations=2)
     mask = ndimage.binary_closing(mask, iterations=3)
     lab, n = ndimage.label(mask)
     if n == 0:
-        raise Image3DError("No part was found in a photo. Please use a plain background of a different colour from the part.")
+        return mask
     sizes = ndimage.sum(mask, lab, range(1, n + 1))
-    keep = lab == (int(np.argmax(sizes)) + 1)
+    return lab == (int(np.argmax(sizes)) + 1)
+
+
+def _edge_mask(a: np.ndarray, seed_at, grow: np.ndarray | None = None,
+               seed_mask: np.ndarray | None = None) -> tuple[np.ndarray, float]:
+    """Part = what is inside its strongest closed edge around the seed (marker watershed on the colour edges: the border
+    of the photo floods the background, the seed floods the part, they meet on the part's outline). A light spot or a
+    shadow on the table has soft edges, so it floods with the background. Returns the mask and how strong its outline is
+    compared with the noise of the photo."""
+    from scipy import ndimage
+    h, w = a.shape[:2]
+    sm = ndimage.gaussian_filter(a, (2, 2, 0))
+    grad = np.max([np.hypot(ndimage.sobel(sm[..., c], 0), ndimage.sobel(sm[..., c], 1)) for c in range(3)], axis=0)
+    top = max(float(np.percentile(grad, 98)), 1e-6)
+    g8 = np.clip(grad / top * 255, 0, 255).astype(np.uint8)
+    markers = np.zeros((h, w), np.int16)
+    b = max(3, int(min(h, w) * 0.02))
+    markers[:b] = markers[-b:] = 1
+    markers[:, :b] = markers[:, -b:] = 1
+    yy, xx = np.mgrid[0:h, 0:w]
+    if grow is not None:                                # second pass: the part found so far floods again
+        markers[ndimage.binary_erosion(grow, iterations=2)] = 2
+    else:
+        disc = ((yy - seed_at[0]) ** 2 + (xx - seed_at[1]) ** 2) < (0.08 * min(h, w)) ** 2
+        if seed_mask is not None and seed_mask[seed_at]:
+            disc &= seed_mask                              # a thin part (a plate seen from the side) is thinner than the disc
+        markers[disc] = 2
+    m = ndimage.watershed_ift(g8, markers) == 2
+    m = ndimage.binary_opening(ndimage.binary_fill_holes(m), iterations=2)   # also cuts thin leaks along a weak edge
+    lab, n = ndimage.label(m)
+    if n == 0:
+        return m, 0.0
+    m = lab == (int(np.argmax(ndimage.sum(m, lab, range(1, n + 1)))) + 1)
+    edge = m ^ ndimage.binary_erosion(m, iterations=1)
+    flat = float(np.median(grad)) + 1e-6
+    return m, float(np.median(grad[edge])) / flat if edge.any() else 0.0
+
+
+def _refine_edge(m: np.ndarray, a: np.ndarray, bg: np.ndarray, noise: float) -> np.ndarray:
+    """The edge flood puts the outline on the blurred edge, a few pixels outside the part; on a thin part seen from the side
+    (a 4 mm plate) that was +30 %. Near the outline each pixel now goes to the part only if its colour is more than half way
+    from the background to the part's own colour next to it. Where part and background look the same, the flood stays."""
+    from scipy import ndimage
+    k = max(3, int(0.008 * min(m.shape)))
+    inner = ndimage.binary_erosion(m, iterations=2 * k)
+    if inner.sum() < 50:
+        inner = ndimage.binary_erosion(m, iterations=1)
+        if inner.sum() < 10:
+            return m
+    wsum = ndimage.gaussian_filter(inner.astype(float), 3 * k) + 1e-9
+    part = np.dstack([ndimage.gaussian_filter(a[..., c] * inner, 3 * k) / wsum for c in range(3)])
+    band = ndimage.binary_dilation(m, iterations=k) & ~ndimage.binary_erosion(m, iterations=k)
+    full = np.sqrt(((part - bg) ** 2).sum(2))
+    here = np.sqrt(((a - bg) ** 2).sum(2))
+    sure = band & (full > max(6 * noise, 15)) & (wsum > 0.02)
+    out = m.copy()
+    out[sure] = here[sure] > 0.5 * full[sure]
+    out = ndimage.binary_fill_holes(ndimage.binary_opening(out, iterations=1))
+    lab, n = ndimage.label(out)
+    if n > 1:
+        out = lab == (int(np.argmax(ndimage.sum(out, lab, range(1, n + 1)))) + 1)
+    return out if out.sum() > 0.5 * m.sum() else m
+
+
+def _add_colour_bands(m: np.ndarray, a: np.ndarray, noise: float, bg: np.ndarray) -> np.ndarray:
+    """A strongly coloured band of the part (a gold rim, a printed band) can stop the edge flood; such pieces that touch
+    the part and lie within its own width are part of it. Pieces reaching far outside the part (a light spot) are not."""
+    from scipy import ndimage
+    dist = np.sqrt(((a - bg) ** 2).sum(2))
+    # a shadow or a light spot only makes the table darker or lighter; a band of the part has its own colour
+    chroma = a.max(2) - a.min(2) - (bg.max(2) - bg.min(2))
+    strong = ndimage.binary_opening((dist > max(noise * 8, 30)) & (chroma > 20), iterations=1)
+    lab, n = ndimage.label(strong)
+    if not n or not m.any():
+        return m
+    ys, xs = np.nonzero(m)
+    H, W = ys.max() - ys.min() + 1, xs.max() - xs.min() + 1
+    y0, y1 = ys.min() - 0.08 * H, ys.max() + 0.08 * H
+    x0, x1 = xs.min() - 0.03 * W, xs.max() + 0.03 * W
+    near = ndimage.binary_dilation(m, iterations=max(3, int(0.012 * min(m.shape))))
+    out = m.copy()
+    for k, sl in enumerate(ndimage.find_objects(lab), 1):
+        if sl is None:
+            continue
+        piece = lab[sl] == k
+        if sl[0].start >= y0 and sl[0].stop <= y1 and sl[1].start >= x0 and sl[1].stop <= x1 and (near[sl] & piece).any():
+            out[sl] |= lab[sl] == k
+    return ndimage.binary_fill_holes(ndimage.binary_closing(out, iterations=2))
+
+
+def _through_holes(m: np.ndarray, a: np.ndarray, bg: np.ndarray, noise: float, strength: float) -> np.ndarray:
+    """The edge flood fills a hole through the part (the background seen through it) because no background marker is
+    inside it. A through-hole looks like the background AND has a sharp outline all round; a shaded area of a light part
+    that happens to be near the table colour has soft edges, so it stays part of the part."""
+    from scipy import ndimage
+    sm = ndimage.gaussian_filter(a, (2, 2, 0))
+    grad = np.max([np.hypot(ndimage.sobel(sm[..., c], 0), ndimage.sobel(sm[..., c], 1)) for c in range(3)], axis=0)
+    flat = float(np.median(grad)) + 1e-6
+    like_bg = np.sqrt(((a - bg) ** 2).sum(2)) < max(noise * 3, 12)
+    inner = ndimage.binary_erosion(m, iterations=3)
+    cand = ndimage.binary_opening(like_bg & inner, iterations=2)
+    lab, n = ndimage.label(cand)
+    out = m.copy()
+    area = m.sum()
+    for k in range(1, n + 1):
+        piece = lab == k
+        if piece.sum() < 0.002 * area or piece.sum() > 0.4 * area:
+            continue
+        ring = ndimage.binary_dilation(piece, iterations=2) & ~piece
+        if float(np.median(grad[ring])) / flat >= max(4.0, 0.5 * strength):
+            out &= ~ndimage.binary_dilation(piece, iterations=1)
+    return out
+
+
+def silhouette(im: Image.Image) -> np.ndarray:
+    """Boolean mask of the part, largest piece.
+
+    Gap found on 2 Jan 2027 (his 5 photos of a white footed cup on a grey table): the part was found only by its colour
+    difference from the photo border. Root cause: in shade the white cup was as bright as the grey table (both about 150
+    of 255), and the table had light spots and shadows, so the colour method picked the gold band, the inside of the cup, a
+    shadow and a light spot. Now the outline is found by its EDGES (watershed from the part's middle), with the
+    background light modelled as a smooth surface; the colour method is used when the edges are too weak to trust."""
+    from scipy import ndimage
+    a = np.asarray(im, dtype=float)
+    h, w = a.shape[:2]
+    bg, noise = _background(a)
+    colour = _colour_mask(a)
+    seeds = [(h // 2, w // 2)]                          # a photo is taken with the part in its middle
+    if colour.any():                                    # else the middle of the part found by colour
+        core = ndimage.binary_erosion(colour, iterations=3)
+        ys, xs = np.nonzero(core if core.any() else colour)
+        k = np.argsort(ys * w + xs)[len(ys) // 2]
+        seeds.append((int(ys[k]), int(xs[k])))
+    keep = colour
+    for seed in seeds:
+        edge, strength = _edge_mask(a, seed, seed_mask=ndimage.binary_erosion(colour, iterations=2))
+        # Gap found on 2 Jan 2027 (an L bracket): the photo's middle was just off the part, so the seed disc itself, a piece
+        # of table, stayed in the mask. Flood once more from the part found WITHOUT the disc: a disc on the table then goes
+        # to the background, a disc inside the part stays (the part is all round it).
+        disc = ndimage.binary_dilation(((np.mgrid[0:h, 0:w][0] - seed[0]) ** 2 + (np.mgrid[0:h, 0:w][1] - seed[1]) ** 2)
+                                       < (0.08 * min(h, w)) ** 2, iterations=3)
+        rest = edge & ~disc
+        if rest.sum() > 2 * (edge & disc).sum():
+            again, s2 = _edge_mask(a, seed, grow=rest)
+            if again.sum() > 0.5 * edge.sum():
+                edge = again
+        if strength >= 4.0 and 0.02 <= edge.sum() / (h * w) <= 0.9:
+            banded = _add_colour_bands(edge, a, noise, bg)
+            if (banded & ~edge).any():                  # a band stopped the flood: flood again from part + band
+                again, _ = _edge_mask(a, seed, grow=banded)
+                banded = again | banded
+            keep = _through_holes(_refine_edge(banded, a, bg, noise), a, bg, noise, strength)
+            break
+    if not keep.any():
+        raise Image3DError("No part was found in a photo. Please use a plain background of a different colour from the part.")
     if keep.sum() < 0.01 * h * w:
         raise Image3DError("The part is too small in a photo. Please fill most of the photo with the part.")
     return keep
@@ -172,8 +351,9 @@ def _symmetry(m: np.ndarray) -> tuple[float, float, np.ndarray]:
     # whose extra width is all on the same side count as symmetric body + side feature.
     diff = (right[ok] - xc) - (xc - left[ok])
     tol = max(2.0, 0.03 * w)
-    if score >= 0.5:
-        score = min(1.0, score + max(float((diff > tol).mean()), float((diff < -tol).mean())))
+    one = max(float((diff > tol).mean()), float((diff < -tol).mean()))
+    if score >= 0.25 and one <= 0.6:                    # a handle spans part of the height; more is a half-read body
+        score = min(1.0, score + one)
     half = np.where(ok, np.minimum(xc - left, right - xc), 0.0)
     return score, float(xc), np.clip(half, 0, None)
 
@@ -198,10 +378,27 @@ def read_photo(content: bytes) -> dict:
     sym, xc, half = _symmetry(m)
     # Gap found in testing: a cup side view (trapezoid, w/h 1.18) passed as a "round top view" by its fill ratio alone.
     # A top view must be near a circle in its box: width = height within 10 % and the silhouette matching the inscribed ellipse.
-    yy, xx = np.mgrid[0:h, 0:w]
-    ell = ((xx - (w - 1) / 2) / (w / 2)) ** 2 + ((yy - (h - 1) / 2) / (h / 2)) ** 2 <= 1.0
-    iou = float((m & ell).sum() / max((m | ell).sum(), 1))
-    round_top = 0.9 <= w / h <= 1.11 and iou >= 0.93
+    # Gap found on 2 Jan 2027: the handle of his cup stuck out of both top views, so neither was seen as round and a top view
+    # was used as the side profile (the egg shape). A thin handle is taken off (opening) before the circle test.
+    from scipy import ndimage
+    k = max(2, int(min(h, w) * 0.06))
+    disk = np.hypot(*np.mgrid[-k:k + 1, -k:k + 1]) <= k
+    body = ndimage.binary_opening(m, structure=disk)
+    if body.sum() < 0.5 * m.sum():
+        body = m
+    bc = _crop(body)
+    bh, bw = bc.shape
+    yy, xx = np.mgrid[0:bh, 0:bw]
+    ell = ((xx - (bw - 1) / 2) / (bw / 2)) ** 2 + ((yy - (bh - 1) / 2) / (bh / 2)) ** 2 <= 1.0
+    iou = float((bc & ell).sum() / max((bc | ell).sum(), 1))
+    round_top = 0.9 <= bw / bh <= 1.11 and iou >= 0.93
+    # the symmetry of a side view is judged on the body too (the open handle loop and a thin shadow tail taken off)
+    side_body = ndimage.binary_fill_holes(ndimage.binary_opening(raw_c, structure=disk))
+    if side_body.sum() >= 0.5 * m.sum():
+        sb = np.zeros_like(m)
+        sb[:] = side_body
+        sym_body, _, _ = _symmetry(sb)
+        sym = max(sym, sym_body)
     return {"image": im, "mask": raw, "filled": full, "box": (int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())),
             "w_px": w, "h_px": h, "aspect": h / w, "fill": area / (w * h), "symmetry": sym, "axis_px": xc, "half": half,
             "round_top": bool(round_top), "crop": m, "raw_crop": raw_c}
@@ -211,9 +408,23 @@ def read_photo(content: bytes) -> dict:
 
 def _profile(half: np.ndarray, n: int = 36) -> list[list[float]]:
     """Normalised side profile [z 0..1 from the bottom, r 0..1] with n points, lightly smoothed."""
+    # Gap found on 2 Jan 2027: his side photo had the handle's top curl above the rim, so the top rows held only the handle
+    # (body width 0) and the profile closed to a point at the top ("wall too big"). Rows at the top or bottom with almost
+    # no body are not part of the body outline.
+    half = np.asarray(half, dtype=float)
+    big = np.nonzero(half >= 0.15 * half.max())[0]
+    if len(big) >= 4:
+        half = half[big.min():big.max() + 1]
     rows = len(half)
     r = half[::-1].astype(float)                           # bottom first
-    k = max(1, rows // 60)
+    # Gap found on 2 Jan 2027 (his cup): the foot's bottom edge is seen a little from above, so its outline rounds in over
+    # the last rows and the foot came out half its real size (22 instead of 46 % of the rim). The bottom 4 % of rows takes
+    # the widest width there.
+    nb = max(2, rows * 4 // 100)
+    r[:nb] = r[:nb + 1].max()
+    from scipy import ndimage
+    r = ndimage.median_filter(r, size=max(3, rows // 25), mode="nearest")   # a missing bit of rim or a speck: no kink
+    k = max(1, rows // 40)
     r = np.convolve(np.pad(r, k, mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="valid")
     rmax = max(r.max(), 1e-9)
     zs = np.linspace(0, 1, n)
@@ -253,7 +464,8 @@ def _handle(sp: dict) -> dict | None:
     if run:
         runs.append(run)
     bar = float(runs[-1]) if len(runs) >= 2 else float(out[mid]) / 3      # outer run = the bar; a filled blob: a third of it
-    reach = float(out.max()) + float(half[mid])
+    # (2 Jan 2027: was the largest reach of one row plus the body width of another row, 2.5 x the radius on his cup)
+    reach = float((out + half)[rows].max())
     z1, z2 = 1 - top / (h - 1), 1 - bot / (h - 1)                       # from the bottom, 0..1
     return {"side": "right" if side_r else "left", "z_top": round(min(z1, 0.94), 4), "z_bottom": round(max(z2, 0.06), 4),
             "reach": round(reach / R, 4), "bar": round(min(max(bar / R, 0.06), 0.4), 4)}
@@ -332,7 +544,8 @@ def read_photos(contents: list[bytes], shape: str = "auto") -> tuple[dict, list[
     if shape == "auto":
         # Gap found in testing: a plate (rectangles are mirror-symmetric too) was read as ROUND. Root cause: two symmetric
         # photos were enough. Now a round part needs a round top view AND a symmetric side view.
-        good_side = photos[side]["symmetry"] >= 0.85 and not photos[side]["round_top"]
+        # (2 Jan 2027: a real side photo, with a handle on one side and a shadow on the other, scores about 0.75)
+        good_side = photos[side]["symmetry"] >= 0.7 and not photos[side]["round_top"]
         shape = "round" if good_side and tops else "flat"
         notes.append(f"Shape read as {'ROUND (turned)' if shape == 'round' else 'FLAT / BOX'}: the best side view is "
                      f"{photos[side]['symmetry'] * 100:.0f} % mirror-symmetric"
@@ -353,7 +566,9 @@ def read_photos(contents: list[bytes], shape: str = "auto") -> tuple[dict, list[
         sp = photos[side]
         reading["side_photo"] = side + 1
         reading["profile"] = _profile(sp["half"])
-        reading["photo_h_over_d"] = round(sp["h_px"] / max(2 * float(sp["half"].max()), 1), 4)
+        hb = np.nonzero(sp["half"] >= 0.15 * sp["half"].max())[0]
+        body_h = (hb.max() - hb.min() + 1) if len(hb) >= 4 else sp["h_px"]
+        reading["photo_h_over_d"] = round(body_h / max(2 * float(sp["half"].max()), 1), 4)
         handle = _handle(sp)
         if handle:
             reading["handle"] = handle
@@ -363,6 +578,10 @@ def read_photos(contents: list[bytes], shape: str = "auto") -> tuple[dict, list[
         top = photos[0]
         reading["top_photo"] = 1
         reading["outline"] = _outline(top["mask"])
+        others = [q for q in photos[1:]]
+        if others:                                      # the flattest other photo is the side view: height / length
+            sv = min(others, key=lambda q: q["h_px"] / max(q["w_px"], 1))
+            reading["side_h_over_l"] = round(sv["h_px"] / max(sv["w_px"], 1), 4)
         o = reading["outline"]
         kind = "a rectangle" if o["rectangle"] else f"{len(o['outer']) - 1} straight lines"
         notes.append(f"Top view outline: {kind}; through holes: {len(o['circles'])} round, {len(o['holes'])} other.")
@@ -463,23 +682,45 @@ def _resample(pts: np.ndarray, n: int) -> list[tuple[float, float]]:
     return [(float(np.interp(v, s, pts[:, 0])), float(np.interp(v, s, pts[:, 1]))) for v in t]
 
 
-def _inner(outer: np.ndarray, t: float, H: float) -> np.ndarray:
+class OutlineError(Image3DError):
+    """The inside cannot be made because of the outline (not the wall): said with the photo it came from."""
+
+
+def _closing_text(outer: np.ndarray, t: float, where: str) -> str:
+    """Plain words for 'nothing left inside' (2 Jan 2027: he was told his 2.5 mm wall was too big when the real cause was a
+    wrong outline). A wall under a quarter of the widest radius is a normal wall, so the outline is blamed, with its photo."""
+    if t < 0.25 * float(outer[:, 0].max()):
+        return (f"The outline read from {where} is very narrow at one place, so the inside closes up there. Your wall "
+                f"({t:g} mm) is fine. Please check the outline of {where} (Check the outline, below) or choose Body: Solid.")
+    return f"The wall thickness ({t:g} mm) is too big for this part: nothing is left inside."
+
+
+def _inner(outer: np.ndarray, t: float, H: float, where: str = "the side photo") -> np.ndarray:
     """The inside curve: the outside moved inwards by the wall t along its normal (true wall thickness), from the floor
     (at least t above the bottom) up to the rim at H."""
     d = np.gradient(outer, axis=0)
     d /= np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-12)[:, None]
     n_in = np.column_stack([-d[:, 1], d[:, 0]])                         # to the inside of the material
     q = outer + t * n_in
-    keep = (q[:, 1] >= t) & (q[:, 1] < H - 1e-6)
+    # a footed part (cup, glass): the inside floor sits at the narrowest point above the foot, not down inside the foot
+    # (2 Jan 2027, his footed cup)
+    low = outer[(outer[:, 1] > 0.05 * H) & (outer[:, 1] < 0.5 * H)]
+    floor = t
+    if len(low):
+        i = int(np.argmin(low[:, 0]))
+        foot = outer[outer[:, 1] < low[i, 1], 0]
+        if len(foot) and foot.max() > low[i, 0] * 1.1 and low[i, 0] < 0.9 * outer[:, 0].max():
+            floor = max(t, float(low[i, 1]))
+    keep = (q[:, 1] >= floor) & (q[:, 1] < H - 1e-6)
     q = q[keep]
     if len(q) < 4:
-        raise Image3DError("The wall thickness is too big for this part: nothing is left inside.")
+        raise OutlineError(_closing_text(outer, t, where))
     k = min(len(q) - 1, 3)
     slope = (q[-1, 0] - q[-1 - k, 0]) / max(q[-1, 1] - q[-1 - k, 1], 1e-9)
     top = (q[-1, 0] + slope * (H - q[-1, 1]), H)
     q = np.vstack([q, top])
     if (q[:, 0] <= 0.3).any():
-        raise Image3DError("The wall thickness is too big for this part: the inside closes up.")
+        raise OutlineError(_closing_text(outer, t, where))
     return q
 
 
@@ -493,7 +734,7 @@ def _round_solid(p: dict):
     wp = cq.Workplane("XZ").moveTo(0, 0).lineTo(o[0][0], 0).spline(o[1:], includeCurrent=True)
     inner = None
     if p["hollow"]:
-        inner = _inner(outer, t, H)
+        inner = _inner(outer, t, H, p.get("outline_from") or "the side photo")
         i = _resample(inner, 12)[::-1]                                  # rim down to the floor
         wp = wp.lineTo(*i[0]).spline(i[1:], includeCurrent=True).lineTo(0, i[-1][1])
     else:
@@ -611,27 +852,69 @@ def quality(shape, step_path: Path) -> list[dict]:
     return out
 
 
+DEFAULT_SIZE_MM = 100.0            # the longest size when none is typed (the photo gives the shape, not the scale)
+
+
+def _default_wall(size: float) -> float:
+    return round(min(4.0, max(1.0, size * 0.03)), 1)
+
+
 def first_params(inputs: dict, reading: dict) -> tuple[dict, list[str]]:
+    """Model parameters from the photos plus whatever sizes he typed. A size he typed is used as it is; a size he did not
+    type comes from the photo ratio; with no size at all the longest size is DEFAULT_SIZE_MM and the 3D is marked
+    "scale not known" until he types one size."""
     notes = []
-    p = {"shape": reading["shape"], "height": inputs["height"], "wall": inputs["thickness"], "density": inputs["density"]}
+    L, H, T = inputs["length"], inputs["height"], inputs["thickness"]
+    p = {"shape": reading["shape"], "density": inputs["density"], "scale_known": bool(L or H)}
     if p["shape"] == "round":
-        p |= {"diameter": inputs["length"], "profile": reading["profile"], "base_diameter": None,
-              "handle": reading.get("handle")}
-        photo_ratio = reading["photo_h_over_d"]
-        given = inputs["height"] / inputs["length"]
-        if abs(photo_ratio - given) / given > 0.15:
-            notes.append(f"Height ÷ diameter is {given:.2f} in your sizes but {photo_ratio:.2f} in the side photo. Please check the "
-                         "sizes or take the side photo straight from the side.")
+        ratio = reading["photo_h_over_d"]                           # height / diameter in the side photo
+        if L and H:
+            if abs(ratio - H / L) / (H / L) > 0.15:
+                notes.append(f"Height ÷ diameter is {H / L:.2f} in your sizes but {ratio:.2f} in side photo "
+                             f"{reading['side_photo']}. Please check the sizes or take the side photo straight from the side.")
+        elif L:
+            H = round(L * ratio, 2)
+            notes.append(f"Height not given: {H:g} mm from the side photo's ratio to your diameter.")
+        elif H:
+            L = round(H / ratio, 2)
+            notes.append(f"Diameter not given: {L:g} mm from the side photo's ratio to your height.")
+        else:
+            L = DEFAULT_SIZE_MM if ratio <= 1 else round(DEFAULT_SIZE_MM / ratio, 2)
+            H = round(L * ratio, 2)
+            notes.append(f"No size given, so the scale is not known: the 3D is drawn {L:g} mm across and {H:g} mm high in the "
+                         "photo's proportions. Type one real size (Not OK → size comparison) and the whole 3D takes that scale.")
+        p |= {"diameter": L, "height": round(float(H), 2), "profile": reading["profile"], "base_diameter": None, "handle": reading.get("handle"),
+              "outline_from": f"photo {reading['side_photo']}"}
+        size = L
     else:
         o = reading["outline"]
-        p |= {"length": inputs["length"], "width": round(inputs["length"] * o["width_ratio"], 2), "outline": o}
+        side = reading.get("side_h_over_l")
+        if not L:
+            L = DEFAULT_SIZE_MM
+            if H and side:
+                L = round(H / side, 2)
+            notes.append(f"Length not given: {L:g} mm" + (" from the side photo's ratio to your height." if H and side else
+                                                          ", so the scale is not known. Type one real size to set it."))
+        if not H:
+            H = round(L * side, 2) if side else round(L * 0.1, 2)
+            notes.append(f"Height not given: {H:g} mm " + ("from the side photo." if side else "assumed (10 % of the length)."))
+        p |= {"length": L, "width": round(L * o["width_ratio"], 2), "height": round(float(H), 2), "outline": o}
+        size = min(L, p["width"])
+    if not T:
+        T = _default_wall(size)
+        notes.append(f"Thickness not given: {T:g} mm assumed (3 % of the size). Type the real one to improve the 3D.")
+    p["wall"] = T
     body = inputs["body"]
-    if body == "auto":
+    if body == "auto" and inputs["weight"] and inputs["density"]:
         solid = _weight_g(p | {"hollow": False, "handle": None})
-        hollow_ok = inputs["thickness"] < min(p["height"], p.get("diameter") or p.get("width")) / 2
+        hollow_ok = T < min(p["height"], p.get("diameter") or p.get("width")) / 2
         p["hollow"] = bool(inputs["weight"] < solid * 0.8 and hollow_ok)
         notes.append(f"A solid part would weigh {solid:,.1f} g; your part weighs {inputs['weight']:,.1f} g, so it is made "
                      + ("HOLLOW (open top, wall = thickness)." if p["hollow"] else "SOLID.") + " Change Body if this is wrong.")
+    elif body == "auto":
+        p["hollow"] = p["shape"] == "round"
+        notes.append("No weight and material given, so the body is taken as " + ("HOLLOW with an open top (cup, bowl, bottle)."
+                     if p["hollow"] else "SOLID.") + " Change Body if this is wrong.")
     else:
         p["hollow"] = body == "hollow"
     return p, notes
@@ -640,18 +923,22 @@ def first_params(inputs: dict, reading: dict) -> tuple[dict, list[str]]:
 # ---------------------------------------------------------------- the dimensions that make the 3D
 
 def dims(p: dict, actual_weight: float | None = None) -> list[dict]:
-    """The 4-5 dimensions he can correct (D1 ...), with their ISO 2768-m tolerance."""
+    """The 5 sizes he can correct, always all 5 (his rule, 2 Jan 2027), with their ISO 2768-m tolerance.
+    Round: D1 rim diameter, D2 foot diameter, D3 height, D4 wall, W weight. Flat: length, width, height, wall, weight.
+    A solid part shows the wall as "—": typing a wall makes it hollow with that wall."""
     if p["shape"] == "round":
         base = float(_dense_outer(p)[0, 0]) * 2
-        rows = [("diameter", "Outside diameter (max)", p["diameter"]), ("height", "Height", p["height"]),
-                ("base_diameter", "Base / foot diameter", round(base, 2))]
+        rows = [("diameter", "Rim / outside diameter", p["diameter"]), ("base_diameter", "Foot diameter", round(base, 2)),
+                ("height", "Height", p["height"])]
     else:
         rows = [("length", "Length", p["length"]), ("width", "Width", p["width"]),
                 ("height", "Height" if p["hollow"] else "Height / plate thickness", p["height"])]
-    if p["hollow"]:
-        rows.append(("wall", "Wall thickness", p["wall"]))
+    rows.append(("wall", "Wall thickness" if p["hollow"] else "Wall thickness (solid now)", p["wall"] if p["hollow"] else None))
     out = []
     for i, (key, label, val) in enumerate(rows, 1):
+        if val is None:
+            out.append({"no": f"D{i}", "key": key, "label": label, "value": None, "tol": None, "min": None, "max": None})
+            continue
         t = tolerance(val)
         out.append({"no": f"D{i}", "key": key, "label": label, "value": round(val, 2), "tol": t,
                     "min": round(val - t, 3), "max": round(val + t, 3)})
@@ -811,7 +1098,7 @@ def _pdf(path: Path, job: dict, rev: dict, shape, vs: list[dict]) -> None:
         dim_line(tx, ty - 10, tx + top["w"] * sc, ty - 10, ds["length"]["no"], lab("length"))
         dim_line(tx - 12, ty, tx - 12, ty + top["h"] * sc, ds["width"]["no"], lab("width"))
         dim_line(fx - 12, fy, fx - 12, fy + front["h"] * sc, ds["height"]["no"], lab("height"))
-    if "wall" in ds:
+    if ds.get("wall", {}).get("value") is not None:
         c.setFillColor(ink)
         c.setFont("Helvetica", 7.5)
         c.drawString(sx, sy - 46, f"{ds['wall']['no']}: wall thickness {lab('wall')} (hollow, open top)")
@@ -830,7 +1117,7 @@ def _pdf(path: Path, job: dict, rev: dict, shape, vs: list[dict]) -> None:
     y = ty0 - rowh
     c.setFont("Helvetica", 8)
     for d in rev["dims"]:
-        if d["key"] == "weight":
+        if d["key"] == "weight" or d["value"] is None:
             continue
         y -= rowh
         c.setFillColor(ink)
@@ -842,8 +1129,11 @@ def _pdf(path: Path, job: dict, rev: dict, shape, vs: list[dict]) -> None:
             c.drawString(x + 2, y + 7, str(v))
             x += w
     m, chk = rev["metrics"], rev["check"]
-    lines = [("Material", job["inputs"]["material"]), ("Density", f"{m['density']:g} g/cm³"),
-             ("Volume", f"{m['volume_cm3']:,.2f} cm³"), ("Software weight", f"{m['weight_g']:,.2f} g"),
+    lines = [("Material", job["inputs"]["material"] or "not given"),
+             ("Density", f"{m['density']:g} g/cm³" if m["density"] else "—"),
+             ("Volume", f"{m['volume_cm3']:,.2f} cm³"),
+             ("Software weight", f"{m['weight_g']:,.2f} g" if m["weight_g"] is not None else "— (choose the material)"),
+             ("Scale", "from your sizes" if rev["params"].get("scale_known", True) else "NOT KNOWN: no size given"),
              ("Actual weight (yours)", f"{chk['actual_g']:,.2f} g" if chk["actual_g"] else "—"),
              ("Difference", f"{chk['diff_g']:+,.2f} g, {chk['diff_pct']:+.2f} % (limit ±{chk['tol_pct']:g} %)" if chk["diff_pct"] is not None else "—"),
              ("Weight check", chk["text"]), ("Shape / body", f"{rev['params']['shape']} / {'hollow' if rev['params']['hollow'] else 'solid'}"),
@@ -903,7 +1193,7 @@ def _dxf(path: Path, rev: dict, vs: list[dict]) -> None:
         dim((tx, 0), (tx + top["w"], 0), (tx, -6), 0, ds["length"])
         dim((tx, 0), (tx, top["h"]), (tx - 8, 0), 90, ds["width"])
         dim((fx, 0), (fx, front["h"]), (fx - 8, 0), 90, ds["height"])
-    if "wall" in ds:
+    if ds.get("wall", {}).get("value") is not None:
         msp.add_text(f"{ds['wall']['no']} wall thickness {ds['wall']['value']:g} ±{ds['wall']['tol']:g}",
                      dxfattribs={"layer": "TEXT", "height": 3}).set_placement((0, -20))
     msp.add_text(f"From photos, {rev['rev']}. General tolerances ISO 2768-{TOL_CLASS}. STEP is master.",
@@ -911,9 +1201,12 @@ def _dxf(path: Path, rev: dict, vs: list[dict]) -> None:
     doc.saveas(path)
 
 
-def _check(weight_g: float, actual: float | None) -> dict:
+def _check(weight_g: float | None, actual: float | None) -> dict:
     """His formula: % = (software - actual) / actual x 100; within the master-data limit (start +/- 2 %) is OK."""
     tol = setting("image3d_weight_tol_pct")
+    if weight_g is None:
+        return {"actual_g": actual, "software_g": None, "diff_g": None, "diff_pct": None, "ok": None, "tol_pct": tol,
+                "text": "No weight check yet: choose the material" + ("" if actual else " and type the actual weight")}
     if not actual:
         return {"actual_g": None, "software_g": round(weight_g, 2), "diff_g": None, "diff_pct": None, "ok": None,
                 "tol_pct": tol, "text": "No actual weight given"}
@@ -937,9 +1230,10 @@ def make_revision(job: dict, params: dict, note: str, changes: list[dict]) -> di
     cq.exporters.export(cq.Workplane().add(shape), str(folder / f"{stem}.step"))
     checks = quality(shape, folder / f"{stem}.step")
     vol = shape.Volume() / 1000.0
-    weight = vol * params["density"]
+    weight = vol * params["density"] if params.get("density") else None
     rev = {"rev": rev_name, "n": n, "created": datetime.now().isoformat(timespec="seconds"), "note": note, "changes": changes,
-           "params": params, "metrics": {"density": params["density"], "volume_cm3": round(vol, 3), "weight_g": round(weight, 2),
+           "params": params, "metrics": {"density": params["density"], "volume_cm3": round(vol, 3),
+                                         "weight_g": round(weight, 2) if weight is not None else None,
                                          "bbox_mm": _bbox(shape)},
            "check": _check(weight, job["inputs"].get("weight")), "quality": checks,
            "quality_ok": all(c["ok"] for c in checks), "faces": len(shape.Faces()), "fillets": "none made"}
@@ -967,15 +1261,17 @@ def _photo_previews(folder: Path, photos: list[dict]) -> None:
 # ---------------------------------------------------------------- the flow
 
 def create(contents: list[bytes], form: dict) -> dict:
-    inputs = {"length": _num(form.get("length"), "Length (mm)"), "height": _num(form.get("height"), "Height (mm)"),
-              "thickness": _num(form.get("thickness"), "Thickness (mm)"), "weight": _num(form.get("weight"), "Weight (g)"),
+    # his rule (2 Jan 2027): "app should give 3D ... if i have additional information - i will fill it to improve. but 3D
+    # should be make without this information." Every size, the weight and the material are optional.
+    inputs = {"length": _num(form.get("length"), "Length (mm)", blank_ok=True),
+              "height": _num(form.get("height"), "Height (mm)", blank_ok=True),
+              "thickness": _num(form.get("thickness"), "Thickness (mm)", blank_ok=True),
+              "weight": _num(form.get("weight"), "Weight (g)", blank_ok=True),
               "material": (form.get("material") or "").strip(), "shape": form.get("shape") or "auto",
               "body": form.get("body") or "auto", "name": (form.get("name") or "").strip()[:80]}
-    if not inputs["material"]:
-        raise Image3DError("Please choose the material.")
     if inputs["shape"] not in SHAPES or inputs["body"] not in BODIES:
         raise Image3DError("Shape or body choice is not known.")
-    inputs["density"] = _density(inputs["material"])
+    inputs["density"] = _density(inputs["material"]) if inputs["material"] else None
     reading, photos = read_photos(contents, inputs["shape"])
     params, notes = first_params(inputs, reading)
     reading["notes"] += notes
@@ -986,7 +1282,12 @@ def create(contents: list[bytes], form: dict) -> dict:
         _photo_previews(folder, photos)
         job = {"id": jid, "created": datetime.now().isoformat(timespec="seconds"), "inputs": inputs, "reading": reading,
                "revs": [], "judgement": "", "moved": None}
-        make_revision(job, params, "First 3D from the photos and your sizes", [])
+        try:
+            make_revision(job, params, "First 3D from the photos and your sizes", [])
+        except OutlineError as exc:
+            # his rule: the app gives a 3D. It is made solid and says why, so he can correct the outline and make Rev.01.
+            reading["notes"].append(f"{exc} The 3D is made SOLID for now.")
+            make_revision(job, params | {"hollow": False}, "First 3D from the photos (solid: see the note on the outline)", [])
         return _save(job)
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
@@ -1003,8 +1304,13 @@ def judge(jid: str, ok: bool) -> dict:
     return _save(job)
 
 
+MAIN_SIZES = {"round": ("diameter", "base_diameter", "height"), "flat": ("length", "width", "height")}
+
+
 def new_revision(jid: str, values: dict, note: str = "") -> dict:
-    """values: {dimension key: his actual value or blank}. Blank = keep the 2D value. Nothing else is changed."""
+    """values: {dimension key: his actual value or blank, "material": a Master data material or blank}. Blank = keep the
+    2D value. While no size was ever typed (scale not known), the first size he types sets the scale of the whole 3D;
+    after that only what he types changes."""
     job = load(jid)
     if job.get("moved"):
         raise Image3DError(f"This part is already in Parts as {job['moved']['part_code']}.")
@@ -1012,7 +1318,14 @@ def new_revision(jid: str, values: dict, note: str = "") -> dict:
     p = dict(last["params"])
     old = {d["key"]: d for d in last["dims"]}
     changes = []
-    for key, raw in (values or {}).items():
+    values = dict(values or {})
+    material = (values.pop("material", "") or "").strip()
+    if material and material != job["inputs"].get("material"):
+        density = _density(material)
+        changes.append({"no": "M", "label": "Material", "from": None, "to": None,
+                        "text": f"{job['inputs'].get('material') or 'not given'} → {material} ({density:g} g/cm³)"})
+        job["inputs"]["material"], job["inputs"]["density"], p["density"] = material, density, density
+    for key, raw in values.items():
         if key not in old:
             raise Image3DError(f"Dimension '{key}' is not one of this part.")
         v = _num(raw, old[key]["label"], blank_ok=True)
@@ -1026,13 +1339,146 @@ def new_revision(jid: str, values: dict, note: str = "") -> dict:
         if abs(v - (old[key]["value"] or 0)) > 1e-9:
             changes.append({"no": old[key]["no"], "label": old[key]["label"], "from": old[key]["value"], "to": v})
             p[key] = v
+            if key == "wall" and not p["hollow"]:          # a wall typed on a solid part: he says it is hollow
+                p["hollow"] = True
+                changes[-1]["why"] = "the part is now hollow with this wall"
     if not changes:
         raise Image3DError("Nothing was changed: type at least one actual value that differs from the model.")
+    if not p.get("scale_known", True):
+        typed = [c for c in changes if any(old.get(k, {}).get("no") == c["no"] for k in MAIN_SIZES[p["shape"]])]
+        if typed:
+            key = next(k for k in MAIN_SIZES[p["shape"]] if old.get(k, {}).get("no") == typed[0]["no"])
+            f = typed[0]["to"] / typed[0]["from"]
+            for k in MAIN_SIZES[p["shape"]]:
+                if k != key and not any(old[k]["no"] == c["no"] for c in changes):
+                    new = round(old[k]["value"] * f, 2)
+                    changes.append({"no": old[k]["no"], "label": old[k]["label"], "from": old[k]["value"], "to": new,
+                                    "why": f"scale set by your {old[key]['label'].lower()}"})
+                    p[k] = new
+            p["scale_known"] = True
     # his rule: never change a size, the density or the weight by the software only to reach the limit; only his values
     for c in changes:
         c["diff"] = None if c["from"] is None else round(c["to"] - c["from"], 3)
-    make_revision(job, p, note or "Your sizes: " + ", ".join(f"{c['no']} {c['label']} {c['from']:g} → {c['to']:g}"
-                                                              for c in changes if c["from"] is not None), changes)
+    make_revision(job, p, note or "Your sizes: " + ", ".join(
+        c.get("text") or f"{c['no']} {c['label']} " + (f"{c['from']:g} → " if c["from"] is not None else "") + f"{c['to']:g}"
+        for c in changes), changes)
+    return _save(job)
+
+
+# ---------------------------------------------------------------- check and correct the outline (2 Jan 2027)
+
+ROLES = {"side": "side view", "top": "top or bottom view", "none": "not used"}
+
+
+def _pt(v, w: int, h: int) -> tuple[float, float]:
+    try:
+        x, y = float(v[0]), float(v[1])
+    except (TypeError, ValueError, IndexError):
+        raise Image3DError("A clicked point is not understood.") from None
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        raise Image3DError("A clicked point is outside the photo.")
+    return x * w, y * h
+
+
+def profile_from_points(points: list, other, handle: list | None, w: int, h: int) -> dict:
+    """His clicks on a side photo -> the same outline data the photo code makes: profile [z, r] (0..1), height / diameter
+    and the handle. points: one side of the outline, foot to rim (any order); other: one click on the other side at the
+    widest place; handle: 3 clicks (top joint, outermost point, bottom joint). Coordinates 0..1 of the photo."""
+    pts = sorted((_pt(v, w, h) for v in points or []), key=lambda q: q[1])
+    if len(pts) < 5:
+        raise Image3DError("Please click at least 5 points along one side of the outline, from the foot to the rim.")
+    if other is None:
+        raise Image3DError("Please click once on the other side of the part, at its widest place.")
+    ox, oy = _pt(other, w, h)
+    near = min(pts, key=lambda q: abs(q[1] - oy))
+    axis = (near[0] + ox) / 2
+    ys = np.array([q[1] for q in pts])
+    rs = np.array([max(abs(q[0] - axis), 0.0) for q in pts])
+    if rs.max() <= 0 or ys.max() - ys.min() <= 0:
+        raise Image3DError("The clicked points do not make an outline: click down one side, then once on the other side.")
+    y0, y1, R = ys.min(), ys.max(), rs.max()
+    z = (y1 - ys) / (y1 - y0)                                         # 0 at the foot, 1 at the rim
+    order = np.argsort(z)
+    zs = np.linspace(0, 1, 36)
+    r = np.clip(np.interp(zs, z[order], rs[order]) / R, 0.02, 1.0)
+    out = {"profile": [[round(float(a), 4), round(float(b), 4)] for a, b in zip(zs, r)],
+           "photo_h_over_d": round((y1 - y0) / (2 * R), 4), "handle": None}
+    if handle:
+        if len(handle) != 3:
+            raise Image3DError("For the handle, click 3 points: top joint, outermost point, bottom joint.")
+        (tx, ty), (mx, my), (bx, by) = (_pt(v, w, h) for v in handle)
+        hs = np.sign(mx - axis) or 1.0
+        bar = 0.12
+        out["handle"] = {"side": "right" if hs > 0 else "left",
+                         "z_top": round(float(np.clip((y1 - min(ty, by)) / (y1 - y0), 0.06, 0.94)), 4),
+                         "z_bottom": round(float(np.clip((y1 - max(ty, by)) / (y1 - y0), 0.06, 0.94)), 4),
+                         "reach": round(abs(mx - axis) / R, 4), "bar": bar}
+    return out
+
+
+def correct_outline(jid: str, data: dict) -> dict:
+    """He checks the outline the app read and corrects it: which photo is the side (or top) view, and for a round part
+    optionally his own clicks on the side outline (and 3 on the handle). Makes the next Rev with the same sizes."""
+    job = load(jid)
+    if job.get("moved"):
+        raise Image3DError(f"This part is already in Parts as {job['moved']['part_code']}.")
+    folder = _job_dir(jid)
+    last = job["revs"][-1]
+    p = dict(last["params"])
+    reading = job["reading"]
+    n_photos = len(reading["photos"])
+    roles = {str(k): v for k, v in (data.get("roles") or {}).items()}
+    for k, v in roles.items():
+        if v not in ROLES or not k.isdigit() or not 1 <= int(k) <= n_photos:
+            raise Image3DError("A photo role is not understood.")
+    try:
+        chosen = int(data.get("photo") or 0)
+    except (TypeError, ValueError):
+        raise Image3DError("Please choose a photo.") from None
+    if not chosen:
+        want = "side" if p["shape"] == "round" else "top"
+        chosen = next((int(k) for k, v in roles.items() if v == want), 0)
+    if not 1 <= chosen <= n_photos:
+        raise Image3DError("Please choose the side photo (round part) or the top photo (flat part) in the outline check.")
+    im = Image.open(folder / f"photo{chosen}.png").convert("RGB")
+    w, h = im.size
+    if p["shape"] == "round":
+        if data.get("points"):
+            got = profile_from_points(data["points"], data.get("other"), data.get("handle"), w, h)
+            how = f"your {len(data['points'])} points on photo {chosen}"
+            if not data.get("handle") and not data.get("no_handle"):
+                got["handle"] = p.get("handle")
+        else:
+            ph = read_photo((folder / f"photo{chosen}.png").read_bytes())
+            got = {"profile": _profile(ph["half"]), "handle": None if data.get("no_handle") else _handle(ph)}
+            hb = np.nonzero(ph["half"] >= 0.15 * ph["half"].max())[0]
+            got["photo_h_over_d"] = round(((hb.max() - hb.min() + 1) if len(hb) >= 4 else ph["h_px"]) /
+                                          max(2 * float(ph["half"].max()), 1), 4)
+            how = f"photo {chosen} as the side view"
+        p["profile"], p["handle"] = got["profile"], got["handle"]
+        p["outline_from"] = f"photo {chosen}"
+        typed_d, typed_h = job["inputs"].get("length"), job["inputs"].get("height")
+        if not typed_h:                                  # a height he never typed follows the new outline
+            p["height"] = round(p["diameter"] * got["photo_h_over_d"], 2)
+        elif not typed_d:
+            p["diameter"] = round(p["height"] / got["photo_h_over_d"], 2)
+        p["base_diameter"] = None
+        reading["side_photo"], reading["profile"], reading["photo_h_over_d"] = chosen, got["profile"], got["photo_h_over_d"]
+        reading["handle"] = got["handle"]
+    else:
+        ph = read_photo((folder / f"photo{chosen}.png").read_bytes())
+        p["outline"] = _outline(ph["mask"])
+        p["width"] = round(p["length"] * p["outline"]["width_ratio"], 2)
+        reading["top_photo"], reading["outline"] = chosen, p["outline"]
+        how = f"photo {chosen} as the top view"
+    for ph in reading["photos"]:
+        if str(ph["no"]) in roles:
+            ph["role"] = ROLES[roles[str(ph["no"])]]
+    change = {"no": "O", "label": "Outline", "from": None, "to": None, "diff": None, "text": f"outline from {how}"}
+    try:
+        make_revision(job, p, f"Outline corrected by you: {how}", [change])
+    except OutlineError as exc:
+        raise Image3DError(str(exc)) from None
     return _save(job)
 
 
@@ -1102,3 +1548,311 @@ def photo_path(jid: str, i: int, mask: bool) -> Path:
     if not p.exists():
         raise Image3DError("No such photo.")
     return p
+
+
+# ---------------------------------------------------------------- pictures for each size row (2 Jan 2027, his ask)
+# Each row of the size comparison shows: his photo with that size marked, the 3D with the same size marked, the 2D size.
+
+MARK = (224, 123, 31)          # orange line (no red in his app)
+LABEL_BG, LABEL_FG = (55, 65, 81), (255, 255, 255)
+DIM_KEYS = ("diameter", "base_diameter", "height", "wall", "length", "width", "weight")
+
+
+def _font(size: int):
+    from PIL import ImageFont
+    for name in ("DejaVuSans-Bold.ttf", "Arial Bold.ttf", "arialbd.ttf"):
+        try:
+            return ImageFont.truetype(name, size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def _label(d, xy, text: str, size: int = 15) -> None:
+    f = _font(size)
+    x, y = xy
+    box = d.textbbox((0, 0), text, font=f)
+    w, h = box[2] - box[0], box[3] - box[1]
+    d.rectangle([x - w / 2 - 5, y - h / 2 - 4, x + w / 2 + 5, y + h / 2 + 5], fill=LABEL_BG)
+    d.text((x - w / 2 - box[0], y - h / 2 - box[1]), text, fill=LABEL_FG, font=f)
+
+
+def _arrow_line(d, a, b, width: int = 3) -> None:
+    d.line([a, b], fill=MARK, width=width)
+    for p, q in ((a, b), (b, a)):
+        ang = math.atan2(q[1] - p[1], q[0] - p[0])
+        s = 9
+        d.polygon([p, (p[0] + s * math.cos(ang + 0.45), p[1] + s * math.sin(ang + 0.45)),
+                   (p[0] + s * math.cos(ang - 0.45), p[1] + s * math.sin(ang - 0.45))], fill=MARK)
+
+
+def _mark(d, key: str, no: str, box: dict, wall_at=None) -> None:
+    """Draw the size on a picture. box: left, right, top, bottom of the part; rim / foot: (x0, x1, y) of those rows;
+    side: which side to keep free (the side away from a handle)."""
+    L, R, T, B = box["left"], box["right"], box["top"], box["bottom"]
+    if key in ("diameter", "length"):
+        x0, x1, y = box.get("rim", (L, R, T))
+        y = y - 16
+        d.line([(x0, y + 4), (x0, y + 16)], fill=MARK, width=2)
+        d.line([(x1, y + 4), (x1, y + 16)], fill=MARK, width=2)
+        _arrow_line(d, (x0, y), (x1, y))
+        _label(d, ((x0 + x1) / 2, y - 14), no)
+    elif key == "base_diameter":
+        x0, x1, y = box.get("foot", (L, R, B))
+        y = y + 16
+        d.line([(x0, y - 16), (x0, y - 4)], fill=MARK, width=2)
+        d.line([(x1, y - 16), (x1, y - 4)], fill=MARK, width=2)
+        _arrow_line(d, (x0, y), (x1, y))
+        _label(d, ((x0 + x1) / 2, y + 16), no)
+    elif key == "width":
+        x = L - 18
+        _arrow_line(d, (x, T), (x, B))
+        _label(d, (x - 4, (T + B) / 2), no)
+    elif key == "height":
+        x = (L - 18) if box.get("free") == "left" else (R + 18)
+        d.line([(x - 12, T), (x + 12, T)], fill=MARK, width=2)
+        d.line([(x - 12, B), (x + 12, B)], fill=MARK, width=2)
+        _arrow_line(d, (x, T), (x, B))
+        _label(d, (x, (T + B) / 2), no)
+    elif key == "wall":
+        cx, cy = wall_at or (L, T)
+        r = 16
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=MARK, width=3)
+        _label(d, (cx + r + 22, cy - r - 8), f"{no} wall")
+    elif key == "weight":
+        _label(d, ((L + R) / 2, (T + B) / 2), f"{no}: weigh the real part", 14)
+
+
+def _photo_box(im: Image.Image, shape: str) -> dict:
+    """Where the part is in the photo: its box, the rim row and the foot row (round: body only, no handle)."""
+    from scipy import ndimage
+    m = silhouette(im)
+    body = m
+    if shape == "round":
+        r = max(2, int(0.06 * min(m.shape)))
+        yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+        opened = ndimage.binary_opening(m, structure=(yy ** 2 + xx ** 2) <= r * r)
+        lab, n = ndimage.label(opened)
+        if n:
+            main = lab == (int(np.argmax(ndimage.sum(opened, lab, range(1, n + 1)))) + 1)
+            mx = np.nonzero(main.any(0))[0]
+            keep = np.zeros_like(m)
+            keep[:, mx.min():mx.max() + 1] = True
+            body = m & keep                                # the foot and stem stay, the handle beside the body goes
+    ys, xs = np.nonzero(body)
+    T, B, L, R = int(ys.min()), int(ys.max()), int(xs.min()), int(xs.max())
+    h = B - T + 1
+
+    def row(y):
+        c = np.nonzero(body[y])[0]
+        return (int(c.min()), int(c.max()), y) if len(c) else (L, R, y)
+    def widest(y0, y1):
+        ys_ = range(max(T, y0), min(B, y1) + 1)
+        return max((row(y) for y in ys_), key=lambda q: q[1] - q[0])
+    box = {"left": L, "right": R, "top": T, "bottom": B, "rim": widest(T, T + h // 10), "foot": widest(B - h // 25, B)}
+    hx = np.nonzero(m & ~body)[1]                               # the handle (what the body does not hold)
+    box["free"] = "left" if len(hx) and hx.mean() > (L + R) / 2 else "right"
+    return box
+
+
+def _photo_for(job: dict, key: str) -> int:
+    r = job["reading"]
+    if r["shape"] == "round":
+        return r.get("side_photo") or 1
+    top = r.get("top_photo") or 1
+    if key == "height":
+        return next((ph["no"] for ph in r["photos"] if ph["no"] != top and "not used" not in ph["role"]), top)
+    return top
+
+
+def _dim_photo_png(job: dict, folder: Path, key: str, no: str) -> bytes:
+    from PIL import ImageDraw
+    i = _photo_for(job, key)
+    im = Image.open(folder / f"photo{i}.png").convert("RGB")
+    im.thumbnail((480, 480))
+    box = _photo_box(im, job["reading"]["shape"])
+    pad = 46
+    canvas = Image.new("RGB", (im.width + 2 * pad, im.height + 2 * pad), (243, 244, 246))
+    canvas.paste(im, (pad, pad))
+    box = {k: (tuple(v[j] + pad for j in range(3)) if isinstance(v, tuple) else v + pad if isinstance(v, int) else v)
+           for k, v in box.items()}
+    d = ImageDraw.Draw(canvas)
+    wall_at = (box["rim"][0] + 3, box["rim"][2] + 3) if job["reading"]["shape"] == "round" else (box["left"], (box["top"] + box["bottom"]) / 2)
+    _mark(d, key, no, box, wall_at)
+    _label(d, (pad + 40, 18), f"Photo {i}", 13)
+    return _png_bytes(canvas)
+
+
+def _png_bytes(im: Image.Image) -> bytes:
+    import io
+    b = io.BytesIO()
+    im.save(b, "PNG", optimize=True)
+    return b.getvalue()
+
+
+def _arc3(a, m, b, n: int = 40) -> list[tuple[float, float]]:
+    """Points along the circle arc through a, m, b (straight line if they are in a row)."""
+    (ax, ay), (mx, my), (bx, by) = a, m, b
+    dd = 2 * (ax * (my - by) + mx * (by - ay) + bx * (ay - my))
+    if abs(dd) < 1e-9:
+        return [a, m, b]
+    ux = ((ax * ax + ay * ay) * (my - by) + (mx * mx + my * my) * (by - ay) + (bx * bx + by * by) * (ay - my)) / dd
+    uy = ((ax * ax + ay * ay) * (bx - mx) + (mx * mx + my * my) * (ax - bx) + (bx * bx + by * by) * (mx - ax)) / dd
+    r = math.hypot(ax - ux, ay - uy)
+    t0, tm, t1 = (math.atan2(y - uy, x - ux) for x, y in (a, m, b))
+
+    def between(t, s, e):                                   # is t on the way from s to e counter-clockwise
+        return (t - s) % (2 * math.pi) <= (e - s) % (2 * math.pi)
+    if not between(tm, t0, t1):
+        t0, t1 = t1, t0
+        rev = True
+    else:
+        rev = False
+    span = (t1 - t0) % (2 * math.pi)
+    pts = [(ux + r * math.cos(t0 + span * k / n), uy + r * math.sin(t0 + span * k / n)) for k in range(n + 1)]
+    return pts[::-1] if rev else pts
+
+
+def _model_round_png(p: dict, key: str, no: str) -> bytes:
+    """The revolved 3D seen from the front and a little above, shaded like a turned part, with the size marked."""
+    from PIL import ImageDraw
+    outer = _dense_outer(p)                                  # (r, z) mm
+    R, H = float(outer[:, 0].max()), p["height"]
+    hd = p.get("handle")
+    reach = (hd["reach"] * p["diameter"] / 2) if hd else R
+    W_mm = R + max(R, reach) + 4
+    size_w, size_h = 480, 400
+    sc = min((size_w - 150) / W_mm, (size_h - 130) / (H + 0.3 * R))
+    side = 1 if (hd and hd["side"] == "right") else -1
+    cx = size_w / 2 - side * (max(R, reach) - R) * sc / 2
+    base_y = size_h - 60
+    im = Image.new("RGB", (size_w, size_h), (243, 244, 246))
+    a = np.asarray(im).astype(float).copy()
+    yy, xx = np.mgrid[0:size_h, 0:size_w]
+    z = (base_y - yy) / sc
+    r_at = np.interp(z, outer[:, 1], outer[:, 0], left=-1, right=-1)
+    x = (xx - cx) / sc
+    inside = (np.abs(x) <= r_at) & (z >= 0) & (z <= H)
+    nx = np.clip(x / np.maximum(r_at, 1e-6), -1, 1)
+    shade = 0.35 + 0.65 * np.clip(np.sqrt(1 - nx ** 2) * 0.8 + 0.3 * (-nx), 0, 1)   # light from the upper left
+    body = np.array([176, 190, 206])
+    a[inside] = (body * shade[inside, None]).clip(0, 255)
+    im = Image.fromarray(a.astype("uint8"))
+    d = ImageDraw.Draw(im)
+    rt = float(outer[-1, 0]) * sc
+    ty = base_y - H * sc
+    eh = rt * 0.28
+    d.ellipse([cx - rt, ty - eh, cx + rt, ty + eh], fill=(150, 163, 180), outline=(55, 65, 81), width=2)
+    if p["hollow"]:
+        ri = max(rt - p["wall"] * sc, 2)
+        d.ellipse([cx - ri, ty - eh * ri / rt, cx + ri, ty + eh * ri / rt], fill=(92, 104, 122))
+    if hd:
+        z1, z2 = hd["z_top"] * H, hd["z_bottom"] * H
+        r1 = float(np.interp(z1, outer[:, 1], outer[:, 0]))
+        r2 = float(np.interp(z2, outer[:, 1], outer[:, 0]))
+        zm = (z1 + z2) / 2
+        rm = max(reach - hd["bar"] * p["diameter"] / 4, float(np.interp(zm, outer[:, 1], outer[:, 0])) + 2)
+        pts = _arc3((side * r1, z1), (side * rm, zm), (side * r2, z2))
+        bar = max(hd["bar"] * p["diameter"] / 2 * sc, 4)
+        d.line([(cx + u * sc, base_y - v * sc) for u, v in pts], fill=(150, 163, 180), width=int(bar), joint="curve")
+    # outline of the body
+    left = [(cx - r * sc, base_y - zz * sc) for r, zz in outer]
+    right = [(cx + r * sc, base_y - zz * sc) for r, zz in outer[::-1]]
+    d.line(left, fill=(55, 65, 81), width=2)
+    d.line(right, fill=(55, 65, 81), width=2)
+    d.line([left[0], right[-1]], fill=(55, 65, 81), width=2)
+    rb = float(outer[0, 0]) * sc
+    box = {"left": cx - R * sc, "right": cx + R * sc, "top": ty - eh, "bottom": base_y,
+           "rim": (cx - rt, cx + rt, ty - eh), "foot": (cx - rb, cx + rb, base_y), "free": "left" if side > 0 else "right"}
+    _mark(d, key, no, box, (cx - rt + 3, ty))
+    _label(d, (46, 18), "3D", 13)
+    return _png_bytes(im)
+
+
+def _model_flat_png(p: dict, key: str, no: str) -> bytes:
+    """The extruded 3D in an iso view (outline from the top photo), with the size marked."""
+    from PIL import ImageDraw
+    Lm, Wm, Hm = p["length"], p["width"], p["height"]
+    o = p["outline"]
+    sx, sy = Lm, Wm / max(o["width_ratio"], 1e-6)            # same scaling as the solid
+    pts = np.array(o["outer"], dtype=float)
+    pts[:, 0] *= sx
+    pts[:, 1] *= sy
+    c30, s30 = math.cos(math.radians(30)), math.sin(math.radians(30))
+
+    def iso(x, y, z):
+        return ((x - y) * c30, (x + y) * s30 - z)
+    allp = [iso(x, y, z) for x, y in pts for z in (0, Hm)]
+    xs, ys = [q[0] for q in allp], [q[1] for q in allp]
+    size_w, size_h = 480, 400
+    sc = min((size_w - 140) / (max(xs) - min(xs) or 1), (size_h - 130) / (max(ys) - min(ys) or 1))
+    ox, oy = size_w / 2 - (max(xs) + min(xs)) / 2 * sc, size_h / 2 - (max(ys) + min(ys)) / 2 * sc + 10
+    P = lambda x, y, z: (ox + iso(x, y, z)[0] * sc, oy + iso(x, y, z)[1] * sc)
+    im = Image.new("RGB", (size_w, size_h), (243, 244, 246))
+    d = ImageDraw.Draw(im)
+    edges = list(zip(pts[:-1], pts[1:]))
+    edges.sort(key=lambda e: -(e[0][0] + e[0][1] + e[1][0] + e[1][1]))        # far faces first
+    for (x0, y0), (x1, y1) in edges:
+        nx, ny = (y1 - y0), -(x1 - x0)
+        light = 0.55 + 0.35 * (1 if nx + ny > 0 else 0.4)
+        col = tuple(int(c * light) for c in (176, 190, 206))
+        d.polygon([P(x0, y0, 0), P(x1, y1, 0), P(x1, y1, Hm), P(x0, y0, Hm)], fill=col, outline=(55, 65, 81))
+    d.polygon([P(x, y, Hm) for x, y in pts], fill=(196, 208, 222), outline=(55, 65, 81))
+    for c in o.get("circles", []):
+        cxm, cym, rr = c[0] * sx, c[1] * sy, c[2] * (sx + sy) / 2
+        ring = [P(cxm + rr * math.cos(t), cym + rr * math.sin(t), Hm) for t in np.linspace(0, 2 * math.pi, 40)]
+        d.polygon(ring, fill=(92, 104, 122))
+    for hole in o.get("holes", []):
+        d.polygon([P(x * sx, y * sy, Hm) for x, y in hole], fill=(92, 104, 122))
+    if p["hollow"]:
+        from shapely.geometry import Polygon
+        inner = Polygon(pts[:-1]).buffer(-p["wall"], join_style=2)
+        if not inner.is_empty and inner.geom_type == "Polygon":
+            d.polygon([P(x, y, Hm) for x, y in inner.exterior.coords], fill=(92, 104, 122))
+    x0s, x1s = float(pts[:, 0].min()), float(pts[:, 0].max())
+    y0s, y1s = float(pts[:, 1].min()), float(pts[:, 1].max())
+    if key == "length":
+        a, b = P(x0s, y1s, 0), P(x1s, y1s, 0)
+        a, b = (a[0], a[1] + 22), (b[0], b[1] + 22)
+        _arrow_line(d, a, b)
+        _label(d, ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2 + 16), no)
+    elif key == "width":
+        a, b = P(x1s, y0s, 0), P(x1s, y1s, 0)
+        a, b = (a[0] + 22, a[1]), (b[0] + 22, b[1])
+        _arrow_line(d, a, b)
+        _label(d, ((a[0] + b[0]) / 2 + 20, (a[1] + b[1]) / 2), no)
+    elif key == "height":
+        a, b = P(x0s, y1s, 0), P(x0s, y1s, Hm)
+        a, b = (a[0] - 18, a[1]), (b[0] - 18, b[1])
+        _arrow_line(d, a, b)
+        _label(d, (a[0] - 16, (a[1] + b[1]) / 2), no)
+    else:
+        L_, R_ = min(q[0] for q in map(lambda q: P(*q, Hm), pts)), max(q[0] for q in map(lambda q: P(*q, Hm), pts))
+        box = {"left": L_, "right": R_, "top": 60, "bottom": size_h - 60}
+        _mark(d, key, no, box, P(x0s, (y0s + y1s) / 2, Hm))
+    _label(d, (46, 18), "3D", 13)
+    return _png_bytes(im)
+
+
+def dim_picture(jid: str, n: int, key: str, kind: str) -> Path:
+    """PNG of one size row: kind 'photo' (his photo, size marked) or 'model' (the 3D, same size marked). Cached."""
+    if kind not in ("photo", "model") or key not in DIM_KEYS:
+        raise Image3DError("No such picture.")
+    job = load(jid)
+    if not 0 <= n < len(job["revs"]):
+        raise Image3DError("No such revision.")
+    rev = job["revs"][n]
+    d = next((x for x in rev["dims"] if x["key"] == key), None)
+    if d is None:
+        raise Image3DError("No such size for this part.")
+    folder = _job_dir(jid)
+    path = folder / f"rev{n:02d}" / f"size_{key}_{kind}.png"
+    if not path.exists():
+        if kind == "photo":
+            data = _dim_photo_png(job, folder, key, d["no"])
+        elif rev["params"]["shape"] == "round":
+            data = _model_round_png(rev["params"], key, d["no"])
+        else:
+            data = _model_flat_png(rev["params"], key, d["no"])
+        path.write_bytes(data)
+    return path

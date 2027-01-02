@@ -2943,6 +2943,13 @@ class Image3DJudge(BaseModel):
     ok: bool
 
 
+@app.get("/api/image3d/{jid}/rev/{n}/size/{key}/{kind}.png")
+def image3d_size_picture(jid: str, n: int, key: str, kind: str):
+    """One row of the size comparison: his photo with that size marked, or the 3D with the same size marked."""
+    from . import image_to_3d as i3
+    return FileResponse(_i3d(i3.dim_picture, jid, n, key, kind), media_type="image/png")
+
+
 @app.post("/api/image3d/{jid}/judge")
 def image3d_judge(jid: str, inp: Image3DJudge):
     from . import image_to_3d as i3
@@ -2958,6 +2965,13 @@ class Image3DRev(BaseModel):
 async def image3d_revision(jid: str, inp: Image3DRev):
     from . import image_to_3d as i3
     return await run_in_threadpool(_i3d, i3.new_revision, jid, inp.values, inp.note)
+
+
+@app.post("/api/image3d/{jid}/outline")
+async def image3d_outline(jid: str, data: dict):
+    """Check and correct the outline (2 Jan 2027): photo roles, the side / top photo, his clicked points."""
+    from . import image_to_3d as i3
+    return await run_in_threadpool(_i3d, i3.correct_outline, jid, data)
 
 
 @app.post("/api/image3d/{jid}/to-parts")

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import cadquery as cq
 import ezdxf
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
@@ -354,7 +355,7 @@ def test_move_to_parts_needs_ok_first_and_all_fields():
     ([P.blank(), P.blank(), P.blank()], {}, "no part was found"),
     ([P.cut_off(), P.cup_side(), P.cup_top()], {}, "Photo 1: the part touches the edge of the photo"),
     ([P.cup_top()] * 3, {"material": "Unobtainium"}, "not in Master data"),
-    ([P.cup_top()] * 3, {"weight": ""}, "Weight"),
+    ([P.cup_top()] * 3, {"weight": "abc"}, "must be a number"),
     ([P.cup_top()] * 3, {"length": "-5"}, "more than 0"),
 ])
 def test_wrong_input_gives_a_plain_message(photos, form, msg):
@@ -395,3 +396,183 @@ def test_master_data_without_the_rows_gets_them_once(monkeypatch):
     assert i3.setting("image3d_max_faces") == 40                       # read -> the missing rows are added
     assert i3.seed() == 0
     assert sum(r["parameter"].startswith("image3d_") for r in master_data.tables()["Parameters"]) == 4
+
+
+# ---- 2 Jan 2027: his rules "the app should give 3D from the photos; sizes only improve it" and "all 5 sizes in the
+# size table, each row with the size marked on my photo and on the 3D, and I fill as many as I can" ----
+
+CUP3 = [P.cup_side(), P.cup_side(handle=False), P.cup_top()]
+CUP_LEFT = [(-23, 0), (-23, 6), (-18, 14), (-30, 20), (-40, 45), (-43, 73)]      # the drawn cup, 5 px/mm, 600 x 600
+
+
+def _px(x, y):
+    return [(300 + x * 5) / 600, (520 - y * 5) / 600]
+
+
+def test_photos_alone_give_a_3d_with_no_sizes_weight_or_material():
+    r = _make(CUP3)
+    assert r.status_code == 200, r.text
+    job = r.json()
+    rev = job["revs"][0]
+    p = rev["params"]
+    assert job["reading"]["shape"] == "round" and p["scale_known"] is False
+    assert p["diameter"] == 100 and p["height"] == pytest.approx(100 * 73 / 86, rel=0.06)   # the photo's proportions
+    assert any("scale is not known" in n for n in job["reading"]["notes"])
+    assert rev["metrics"]["density"] is None and rev["metrics"]["weight_g"] is None and rev["metrics"]["volume_cm3"] > 0
+    assert rev["check"]["ok"] is None and "No weight check yet" in rev["check"]["text"]
+    assert job["judgement"] == ""
+    _quality_ok(rev)
+    for kind in ("step", "dxf", "pdf", "png"):
+        assert _get(job, 0, kind)
+    assert "Scale" in "".join(pg.extract_text() for pg in PdfReader(io.BytesIO(_get(job, 0, "pdf"))).pages)
+
+
+def test_one_typed_size_sets_the_scale():
+    job = _make(CUP3, height=73).json()
+    p = job["revs"][0]["params"]
+    assert p["scale_known"] is True and p["height"] == 73
+    assert p["diameter"] == pytest.approx(86, rel=0.06)
+
+
+def test_size_table_has_all_5_sizes_each_with_a_photo_and_a_3d_picture():
+    job = _make(CUP3).json()
+    rev = job["revs"][0]
+    assert [(d["no"], d["key"]) for d in rev["dims"]] == [("D1", "diameter"), ("D2", "base_diameter"), ("D3", "height"),
+                                                          ("D4", "wall"), ("W", "weight")]
+    assert rev["dims"][1]["value"] == pytest.approx(100 * 23 / 43, rel=0.12)     # foot read from the photo
+    for d in rev["dims"]:
+        for kind in ("photo", "model"):
+            r = client.get(f"/api/image3d/{job['id']}/rev/0/size/{d['key']}/{kind}.png")
+            assert r.status_code == 200 and r.content[:4] == b"\x89PNG", (d["key"], kind)
+    assert client.get(f"/api/image3d/{job['id']}/rev/0/size/bogus/photo.png").status_code == 400
+    assert client.get(f"/api/image3d/{job['id']}/rev/0/size/height/other.png").status_code == 400
+    plate = _plate()
+    dm = {d["key"]: d for d in plate["revs"][0]["dims"]}
+    assert list(dm) == ["length", "width", "height", "wall", "weight"] and dm["wall"]["value"] is None   # solid plate
+    for key in dm:
+        assert client.get(f"/api/image3d/{plate['id']}/rev/0/size/{key}/model.png").status_code == 200
+
+
+def test_he_fills_only_some_sizes_and_the_next_3d_is_still_made():
+    job = _make(CUP3).json()
+    h0 = job["revs"][0]["params"]["height"]
+    r = client.post(f"/api/image3d/{job['id']}/revision", json={"values": {"diameter": "86", "base_diameter": "",
+                                                                           "height": "", "wall": "2.5", "weight": ""}})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    r1 = job["revs"][1]
+    p = r1["params"]
+    assert p["diameter"] == 86 and p["scale_known"] is True and p["wall"] == 2.5
+    assert p["height"] == pytest.approx(h0 * 0.86, abs=0.05)              # the first typed size set the scale
+    ch = {x["label"]: x for x in r1["changes"]}
+    assert "scale" in ch["Height"]["why"] and "scale" in ch["Foot diameter"]["why"]
+    r = client.post(f"/api/image3d/{job['id']}/revision", json={"values": {"material": ABS, "weight": "50"}})
+    assert r.status_code == 200, r.text
+    r2 = r.json()["revs"][2]
+    assert r2["metrics"]["density"] == pytest.approx(i3._density(ABS)) and r2["check"]["diff_pct"] is not None
+    assert r2["params"]["diameter"] == 86 and r2["params"]["height"] == p["height"]      # sizes kept
+
+
+def test_a_wall_typed_on_a_solid_part_makes_it_hollow():
+    job = _plate()
+    r = client.post(f"/api/image3d/{job['id']}/revision", json={"values": {"wall": "1.5"}})
+    assert r.status_code == 200, r.text
+    r1 = r.json()["revs"][1]
+    assert r1["params"]["hollow"] is True and r1["params"]["wall"] == 1.5
+    assert r1["metrics"]["volume_cm3"] < job["revs"][0]["metrics"]["volume_cm3"]
+    assert {d["key"]: d for d in r1["dims"]}["wall"]["value"] == 1.5
+
+
+def test_wall_too_big_for_the_outline_names_the_photo_and_still_gives_a_solid_3d():
+    r = _make(CUP3, length=86, thickness=60, body="hollow")
+    assert r.status_code == 200, r.text
+    job = r.json()
+    assert job["revs"][0]["params"]["hollow"] is False
+    assert any("photo 1" in n for n in job["reading"]["notes"]), job["reading"]["notes"]
+    outer = np.array([[10.0, 0.0], [40.0, 50.0]])
+    assert "Your wall (2.5 mm) is fine" in i3._closing_text(outer, 2.5, "photo 4")
+
+
+def test_he_can_choose_which_photo_is_the_side_view():
+    job = _make(CUP3, length=86).json()
+    r = client.post(f"/api/image3d/{job['id']}/outline", json={"roles": {"1": "none", "2": "side", "3": "top"}, "photo": 2})
+    assert r.status_code == 200, r.text
+    job = r.json()
+    r1 = job["revs"][1]
+    assert r1["rev"] == "Rev.01" and r1["params"]["outline_from"] == "photo 2" and r1["params"]["diameter"] == 86
+    assert "outline from photo 2" in r1["changes"][0]["text"]
+    assert job["reading"]["photos"][0]["role"] == i3.ROLES["none"]
+    assert job["reading"]["handle"] is None                              # photo 2 has no handle
+    _quality_ok(r1)
+    r = client.post(f"/api/image3d/{job['id']}/outline", json={"roles": {"1": "bogus"}, "photo": 1})
+    assert r.status_code == 400
+
+
+def test_his_clicked_outline_and_handle_points_make_the_3d():
+    job = _make(CUP3, length=86).json()
+    body = {"roles": {"1": "side"}, "photo": 1, "points": [_px(x, y) for x, y in CUP_LEFT], "other": _px(43, 73),
+            "handle": [_px(48, 62), _px(58, 47), _px(48, 32)]}
+    r = client.post(f"/api/image3d/{job['id']}/outline", json=body)
+    assert r.status_code == 200, r.text
+    r1 = r.json()["revs"][1]
+    p = r1["params"]
+    assert p["diameter"] == 86 and p["height"] == pytest.approx(73, abs=0.6)   # height from his clicks: 365 / 430 px
+    assert p["handle"]["side"] == "right" and p["handle"]["reach"] == pytest.approx(58 / 43, abs=0.02)
+    assert p["handle"]["z_top"] > p["handle"]["z_bottom"]
+    assert p["profile"][0][1] == pytest.approx(23 / 43, abs=0.03) and p["profile"][-1][1] == pytest.approx(1, abs=0.01)
+    assert "your 6 points" in r1["changes"][0]["text"]
+    _quality_ok(r1)
+    r = client.post(f"/api/image3d/{job['id']}/outline", json=body | {"points": body["points"][:3]})
+    assert r.status_code == 400 and "at least 5 points" in r.json()["detail"]
+    r = client.post(f"/api/image3d/{job['id']}/outline", json=body | {"other": None})
+    assert r.status_code == 400 and "other side" in r.json()["detail"]
+
+
+def test_light_part_on_a_grey_table_is_read_by_its_edges():
+    """His white cup on a grey table (2 Jan 2027), made up: the colour method alone found a fifth of it."""
+    from PIL import Image, ImageDraw
+    im = Image.open(io.BytesIO(P.pale_cup_side())).convert("RGB")
+    truth = Image.new("L", im.size, 0)
+    ImageDraw.Draw(truth).polygon([(300 + x * 5, 520 - y * 5) for x, y in CUP_LEFT + [(-x, y) for x, y in reversed(CUP_LEFT)]], fill=1)
+    t = np.array(truth) > 0
+    m = i3.silhouette(im)
+    c = i3._colour_mask(np.asarray(im, dtype=float))
+    iou = (m & t).sum() / (m | t).sum()
+    assert iou >= 0.85 and iou > 2 * (c & t).sum() / (c | t).sum()
+    ys, xs = np.nonzero(m)
+    assert ys.max() <= 525 and xs.min() >= 80 and xs.max() <= 520       # not the light spot, not the shadow
+
+
+# ---- 2 Jan 2027: "the cup is only an example, many shapes will come": other made-up shapes, photos only + one size ----
+
+@pytest.mark.parametrize("photos, form, shape, truth_cm3, tol_pct", [
+    ([P.shaft_side(), P.shaft_top(), P.shaft_side()], {"length": 40, "body": "solid"}, "round",
+     (3.14159265 * 20 ** 2 * 30 + 3.14159265 * 12.5 ** 2 * 50) / 1000, 5),
+    ([P.plate_top(), P.plate_side(), P.plate_side()], {"length": 100}, "flat", (100 * 50 * 6 - 2 * 3.14159265 * 25 * 6) / 1000, 6),
+    ([P.box_top_real(), P.box_side(), P.box_side()], {"length": 120}, "flat", 120 * 80 * 40 / 1000, 4),
+    ([P.bracket_top(), P.bracket_side(), P.bracket_side()], {"length": 100}, "flat",
+     (100 * 25 + 25 * 35 - 2 * 3.14159265 * 16) * 4 / 1000, 8),
+])
+def test_other_shapes_from_photos_and_one_size(photos, form, shape, truth_cm3, tol_pct):
+    r = _make(photos, **form)
+    assert r.status_code == 200, r.text
+    job = r.json()
+    rev = job["revs"][0]
+    assert job["reading"]["shape"] == shape
+    assert rev["metrics"]["volume_cm3"] == pytest.approx(truth_cm3, rel=tol_pct / 100)
+    assert [d["no"] for d in rev["dims"]] == ["D1", "D2", "D3", "D4", "W"]
+    _quality_ok(rev)
+
+
+def test_l_bracket_outline_is_6_lines_and_2_round_holes():
+    job = _make([P.bracket_top(), P.bracket_side(), P.bracket_side()], length=100).json()
+    o = job["reading"]["outline"]
+    assert len(o["outer"]) - 1 == 6 and len(o["circles"]) == 2 and not o["holes"]
+
+
+def test_odd_flat_part_keeps_its_slot_as_a_hole():
+    job = _make([P.odd_top(), P.odd_side(), P.odd_side()], length=120).json()
+    o = job["reading"]["outline"]
+    assert len(o["holes"]) == 1 and not o["circles"] and not o["rectangle"]
+    assert job["revs"][0]["params"]["height"] == pytest.approx(10, rel=0.08)
+    _quality_ok(job["revs"][0])
