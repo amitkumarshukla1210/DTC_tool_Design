@@ -117,6 +117,7 @@ window.PartTabs = (function () {
   function stepFilesBar() {
     let box = $("ppStepFiles");
     if (!box) {
+      if (!$("ppPanes")?.before || typeof document.createElement !== "function") return;   // the page is not drawn yet
       box = document.createElement("div");
       box.id = "ppStepFiles";
       $("ppPanes")?.before(box);
@@ -128,7 +129,7 @@ window.PartTabs = (function () {
   }
   function loadStepFiles() {
     const id = part?.id;
-    if (!id) return;
+    if (!id || !$("ppPanes") || typeof fetch !== "function") return;
     fetch(`/api/parts/${id}/step-files`).then((r) => (r.ok ? r.json() : null)).then((d) => {
       if (!d || part?.id !== id) return;
       const same = stepDl && stepDl.part === id && JSON.stringify(stepDl.data) === JSON.stringify(d);
