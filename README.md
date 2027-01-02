@@ -279,7 +279,8 @@ it with `backup.py --restore` or `DTC_Restore.bat`), and in server mode only an 
 
 **Every table has column filters:** the ▾ in a column header opens a search box and the column's values as tick boxes
 (multi-select, with Select all, Clear all and Reset). Filters on several columns combine; *Clear all filters* above the
-table shows every row again. Then bring in the parts on **Import**:
+table shows every row again. The heading text and its ▾ sit side by side, centred on one level in every column; in the
+parts list the long headings (Volume, Net RM cost, Tool cost) go on two lines. Then bring in the parts on **Import**:
 
 - **3D file (part or assembly):** upload a STEP file. An assembly is split into its parts automatically:
   - The tree shows every part with a thumbnail, its quantity in the parent and its total quantity.
